@@ -68,3 +68,10 @@ services:
         sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS
         sync: false
+      # Play Console dashboard (epic 28): the dashboard's own service account
+      # JSON, inline. Never CI's key. PLAY_SYNC_ENABLED=true turns on the
+      # nightly snapshot + reviews sync (slots in play-sync.config.ts).
+      - key: GOOGLE_CONSOLE_CREDENTIALS
+        sync: false
+      - key: PLAY_SYNC_ENABLED
+        sync: false

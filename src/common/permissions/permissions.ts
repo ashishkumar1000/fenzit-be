@@ -55,6 +55,9 @@ export type Permission =
   | 'places.search'
   // app roadblocks (platform only, super admin)
   | 'app_config.manage'
+  // Play Console dashboard (epic 28, platform only)
+  | 'play_console.read'
+  | 'play_console.manage'
   | 'tenant.validity.manage';
 
 /** Permissions that make sense without a company (everything else needs one). */
@@ -65,6 +68,8 @@ export const PLATFORM_WIDE_PERMISSIONS: ReadonlySet<Permission> =
     'user.manage',
     'audit.read',
     'app_config.manage',
+    'play_console.read',
+    'play_console.manage',
     'tenant.validity.manage',
   ]);
 
@@ -97,6 +102,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, ReadonlySet<Permission>>> =
       'user.disable',
       'user.manage',
       'app_config.manage',
+      'play_console.read',
+      'play_console.manage',
       'tenant.validity.manage',
     ]),
     // invite_sms.resend sits outside ADMIN_PERMISSIONS, so a platform admin (not a company member) does not get it.

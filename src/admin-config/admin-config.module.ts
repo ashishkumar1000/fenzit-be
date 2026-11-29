@@ -4,15 +4,11 @@ import { AdminConfigController } from './admin-config.controller';
 import { AdminConfigService } from './admin-config.service';
 import { AdminTenantValidityController } from './admin-tenant-validity.controller';
 import { AdminTenantValidityService } from './admin-tenant-validity.service';
-import { PlayConsoleVersionService } from '../play-console/play-console-version.service';
+import { PlayConsoleModule } from '../play-console/play-console.module';
 
 @Module({
-  imports: [SupabaseModule],
+  imports: [SupabaseModule, PlayConsoleModule],
   controllers: [AdminConfigController, AdminTenantValidityController],
-  providers: [
-    AdminConfigService,
-    AdminTenantValidityService,
-    PlayConsoleVersionService,
-  ],
+  providers: [AdminConfigService, AdminTenantValidityService],
 })
 export class AdminConfigModule {}

@@ -149,6 +149,8 @@ export enum ErrorCode {
   /** Google Play could not be asked for the live Android version (502).
    *  Retryable; a roadblock save that needs the check is refused, not guessed. */
   PLAY_UPSTREAM_ERROR = 'PLAY_UPSTREAM_ERROR',
+  /** The production rollout moved on since the staff page loaded (409). */
+  ROLLOUT_STALE = 'ROLLOUT_STALE',
   /** The payroll month is permanently locked (409): re-running it, editing
    *  its payslips, staging off-cycle lines against it, or correcting its
    *  pre-cut-off attendance dates is refused. A lock has no unlock in v1. */

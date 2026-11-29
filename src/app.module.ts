@@ -187,6 +187,12 @@ import { TelemetryShutdown } from './telemetry';
           .positive()
           .max(2147483)
           .default(5),
+        // Play Console dashboard (epic 28). The dashboard's own service
+        // account JSON (inline), never CI's PLAY_SERVICE_ACCOUNT_JSON. Unset =
+        // the Play cards show "not connected" and the min-version guard 502s.
+        GOOGLE_CONSOLE_CREDENTIALS: Joi.string().optional(),
+        // The nightly Play snapshot/reviews sync (play-sync.config.ts). Off unless set to true.
+        PLAY_SYNC_ENABLED: Joi.boolean().default(false),
         PUSH_MAX_AGE_MINUTES: Joi.number()
           .integer()
           .positive()

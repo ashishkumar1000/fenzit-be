@@ -5,6 +5,8 @@ import {
   PlayUnavailableError,
   versionFromCode,
 } from './play-console-version.service';
+import { PlayAuthService } from './play-auth.service';
+import { PlayEditSession } from './play-edit-session';
 
 const TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const PKG = 'com.fenzit';
@@ -65,11 +67,13 @@ describe('versionFromCode / compareVersionNames', () => {
 describe('PlayConsoleVersionService', () => {
   let service: PlayConsoleVersionService;
   let fetchMock: jest.SpyInstance;
-  const originalEnv = process.env['PLAY_SERVICE_ACCOUNT_JSON'];
+  const originalEnv = process.env['GOOGLE_CONSOLE_CREDENTIALS'];
 
   beforeEach(() => {
-    process.env['PLAY_SERVICE_ACCOUNT_JSON'] = SERVICE_ACCOUNT;
-    service = new PlayConsoleVersionService();
+    process.env['GOOGLE_CONSOLE_CREDENTIALS'] = SERVICE_ACCOUNT;
+    service = new PlayConsoleVersionService(
+      new PlayEditSession(new PlayAuthService()),
+    );
     fetchMock = jest.spyOn(globalThis, 'fetch');
   });
 
@@ -77,8 +81,8 @@ describe('PlayConsoleVersionService', () => {
     fetchMock.mockRestore();
     jest.useRealTimers();
     if (originalEnv === undefined)
-      delete process.env['PLAY_SERVICE_ACCOUNT_JSON'];
-    else process.env['PLAY_SERVICE_ACCOUNT_JSON'] = originalEnv;
+      delete process.env['GOOGLE_CONSOLE_CREDENTIALS'];
+    else process.env['GOOGLE_CONSOLE_CREDENTIALS'] = originalEnv;
   });
 
   /** The recorded fetch calls, with the URL as a string and typed init. */
@@ -163,7 +167,8 @@ describe('PlayConsoleVersionService', () => {
     expect(claimsJson).toEqual(
       expect.objectContaining({
         iss: 'release-bot@fenzit-play.iam.gserviceaccount.com',
-        scope: 'https://www.googleapis.com/auth/androidpublisher',
+        scope:
+          'https://www.googleapis.com/auth/androidpublisher https://www.googleapis.com/auth/playdeveloperreporting',
         aud: TOKEN_URI,
       }),
     );
@@ -207,7 +212,7 @@ describe('PlayConsoleVersionService', () => {
   });
 
   it('reports unavailable when the service account env var is missing, without calling Google', async () => {
-    delete process.env['PLAY_SERVICE_ACCOUNT_JSON'];
+    delete process.env['GOOGLE_CONSOLE_CREDENTIALS'];
 
     await expect(service.latestLiveAndroidVersion()).rejects.toBeInstanceOf(
       PlayUnavailableError,
@@ -216,7 +221,7 @@ describe('PlayConsoleVersionService', () => {
   });
 
   it('reports unavailable for a malformed key, and never echoes the key in the message', async () => {
-    process.env['PLAY_SERVICE_ACCOUNT_JSON'] =
+    process.env['GOOGLE_CONSOLE_CREDENTIALS'] =
       '{"client_email":"x","private_key":"SECRET-KEY-MATERIAL"}';
 
     const error: unknown = await service
@@ -297,7 +302,7 @@ describe('PlayConsoleVersionService', () => {
   });
 
   it('reports unavailable, not a raw crypto error, when the private key cannot sign', async () => {
-    process.env['PLAY_SERVICE_ACCOUNT_JSON'] = JSON.stringify({
+    process.env['GOOGLE_CONSOLE_CREDENTIALS'] = JSON.stringify({
       client_email: 'x@y.iam.gserviceaccount.com',
       private_key: 'not-a-pem-key',
       token_uri: TOKEN_URI,

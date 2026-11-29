@@ -14,6 +14,7 @@ import {
   PlayUnavailableError,
 } from '../play-console/play-console-version.service';
 import { AppRoadblocksConfigDto } from './dto/app-roadblocks-config.dto';
+import { lastChanges } from './last-changes';
 
 /** The app_config keys behind the roadblock screens, per platform. */
 const KEYS = {
@@ -28,7 +29,16 @@ const KEYS = {
     storeUrl: 'store_url_ios',
   },
   support: { email: 'support_email', phone: 'support_phone' },
+  app: { banner: 'maintenance_banner', timeout: 'api_timeout_ms' },
 } as const;
+
+/** Which keys belong to which settings card, for "last changed by". */
+const SECTION_KEYS: Record<string, string[]> = {
+  android: Object.values(KEYS.android),
+  ios: Object.values(KEYS.ios),
+  support: Object.values(KEYS.support),
+  app: Object.values(KEYS.app),
+};
 
 const ALL_KEYS: string[] = [
   KEYS.android.minVersion,
@@ -39,6 +49,8 @@ const ALL_KEYS: string[] = [
   KEYS.ios.storeUrl,
   KEYS.support.email,
   KEYS.support.phone,
+  KEYS.app.banner,
+  KEYS.app.timeout,
 ];
 
 /** Read shape (and PUT echo): values are null when a row is missing. */
@@ -54,6 +66,12 @@ export interface AppRoadblocksConfigView {
     storeUrl: string | null;
   };
   support: { email: string | null; phone: string | null };
+  app: { maintenanceBanner: string | null; apiTimeoutMs: number | null };
+  /** Newest change per card: when and by whom (null = never saved here). */
+  lastChange: Record<
+    'android' | 'ios' | 'support' | 'app',
+    { at: string; byName: string | null } | null
+  >;
   /**
    * The Android version live on Google Play, or null when Play cannot be asked
    * right now. Read-only. Absent on a save response: a save does not ask Play.
@@ -96,7 +114,7 @@ export class AdminConfigService {
     const { data, error } = await this.supabaseFactory
       .createAdmin()
       .from('app_config')
-      .select('key, value')
+      .select('key, value, updated_at, updated_by')
       .in('key', ALL_KEYS);
     if (error || !data) {
       this.logger.error('Failed to read roadblock config:', { error });
@@ -105,26 +123,44 @@ export class AdminConfigService {
         message: 'Failed to read the roadblock config',
       });
     }
-    const values = new Map<string, string | null>();
-    for (const row of data as Array<{ key: string; value: unknown }>) {
-      values.set(row.key, typeof row.value === 'string' ? row.value : null);
-    }
-    const get = (key: string) => values.get(key) ?? null;
+    const rows = data as Array<{
+      key: string;
+      value: unknown;
+      updated_at: string;
+      updated_by: string | null;
+    }>;
+    const values = new Map(rows.map((r) => [r.key, r.value]));
+    const text = (key: string) => {
+      const v = values.get(key);
+      return typeof v === 'string' ? v : null;
+    };
+    // The app drops a timeout that is not a number, so read it back as one only.
+    const timeout = values.get(KEYS.app.timeout);
     return {
       android: {
-        minVersion: get(KEYS.android.minVersion),
-        message: get(KEYS.android.message),
-        storeUrl: get(KEYS.android.storeUrl),
+        minVersion: text(KEYS.android.minVersion),
+        message: text(KEYS.android.message),
+        storeUrl: text(KEYS.android.storeUrl),
       },
       ios: {
-        minVersion: get(KEYS.ios.minVersion),
-        message: get(KEYS.ios.message),
-        storeUrl: get(KEYS.ios.storeUrl),
+        minVersion: text(KEYS.ios.minVersion),
+        message: text(KEYS.ios.message),
+        storeUrl: text(KEYS.ios.storeUrl),
       },
       support: {
-        email: get(KEYS.support.email),
-        phone: get(KEYS.support.phone),
+        email: text(KEYS.support.email),
+        phone: text(KEYS.support.phone),
       },
+      app: {
+        maintenanceBanner: text(KEYS.app.banner),
+        apiTimeoutMs: typeof timeout === 'number' ? timeout : null,
+      },
+      lastChange: await lastChanges(
+        this.supabaseFactory,
+        this.logger,
+        SECTION_KEYS,
+        rows,
+      ),
     };
   }
 
@@ -147,7 +183,7 @@ export class AdminConfigService {
     }
 
     const now = new Date().toISOString();
-    const pairs: Array<[string, string]> = [
+    const pairs: Array<[string, unknown]> = [
       [KEYS.android.minVersion, dto.android.minVersion],
       [KEYS.android.message, dto.android.message],
       [KEYS.android.storeUrl, dto.android.storeUrl],
@@ -157,7 +193,23 @@ export class AdminConfigService {
       [KEYS.support.email, dto.support.email],
       [KEYS.support.phone, dto.support.phone],
     ];
-    const rows = pairs.map(([key, value]) => ({ key, value, updated_at: now }));
+    // Older clients leave `app` out; then those two keys are not touched.
+    if (dto.app) {
+      pairs.push(
+        [KEYS.app.banner, dto.app.maintenanceBanner],
+        [KEYS.app.timeout, dto.app.apiTimeoutMs],
+      );
+    }
+    // Only keys whose value changed are written, so "last changed by" stays honest.
+    const current = await this.readRawValues();
+    const changed = pairs.filter(([key, value]) => current.get(key) !== value);
+    if (changed.length === 0) return this.readStoredRoadblocks();
+    const rows = changed.map(([key, value]) => ({
+      key,
+      value,
+      updated_at: now,
+      updated_by: actorId,
+    }));
 
     const { error } = await this.supabaseFactory
       .createAdmin()
@@ -173,10 +225,30 @@ export class AdminConfigService {
 
     // Audit line: who changed which keys. Values are not logged.
     this.logger.log(
-      `Roadblock config saved by ${actorId}; keys: ${pairs.map(([k]) => k).join(', ')}`,
+      `Roadblock config saved by ${actorId}; keys: ${changed.map(([k]) => k).join(', ')}`,
     );
     // The save answers with the stored values only; it does not ask Google Play.
     return this.readStoredRoadblocks();
+  }
+
+  private async readRawValues(): Promise<Map<string, unknown>> {
+    const { data, error } = await this.supabaseFactory
+      .createAdmin()
+      .from('app_config')
+      .select('key, value')
+      .in('key', ALL_KEYS);
+    if (error || !data) {
+      throw new InternalServerErrorException({
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+        message: 'Failed to read the roadblock config',
+      });
+    }
+    return new Map(
+      (data as Array<{ key: string; value: unknown }>).map((r) => [
+        r.key,
+        r.value,
+      ]),
+    );
   }
 
   /**

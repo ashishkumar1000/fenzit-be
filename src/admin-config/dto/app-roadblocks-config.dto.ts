@@ -1,13 +1,17 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsDefined,
   IsEmail,
+  IsInt,
+  IsOptional,
   IsString,
   IsUrl,
   Length,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { trim } from '../../common/utils/trim.transformer';
@@ -88,6 +92,27 @@ export class SupportContactDto {
   phone: string;
 }
 
+/** Messages and limits every app shows or obeys, not tied to a store. */
+export class AppBehaviourDto {
+  @ApiProperty({
+    example: 'Planned maintenance tonight 11 PM.',
+    description: 'Empty hides the banner',
+  })
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  @Matches(/^[^<>\p{Cc}]*$/u, {
+    message: 'maintenanceBanner must be plain text',
+  })
+  maintenanceBanner: string;
+
+  @ApiProperty({ example: 30000, description: 'Milliseconds, 5000 to 120000' })
+  @IsInt()
+  @Min(5000)
+  @Max(120000)
+  apiTimeoutMs: number;
+}
+
 /** PUT /admin/config/app-roadblocks: the full set, replaced in one write. */
 export class AppRoadblocksConfigDto {
   @ApiProperty({ type: AndroidRoadblockDto })
@@ -107,4 +132,13 @@ export class AppRoadblocksConfigDto {
   @ValidateNested()
   @Type(() => SupportContactDto)
   support: SupportContactDto;
+
+  @ApiPropertyOptional({
+    type: AppBehaviourDto,
+    description: 'Left out by older clients; those keys are then not touched',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AppBehaviourDto)
+  app?: AppBehaviourDto;
 }
