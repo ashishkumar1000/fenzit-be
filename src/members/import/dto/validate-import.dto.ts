@@ -13,7 +13,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { MAX_CELL_CHARS, MAX_ROWS } from '../employee-import.columns';
+import {
+  IMPORT_COLUMNS,
+  MAX_CELL_CHARS,
+  MAX_ROWS,
+} from '../employee-import.columns';
 
 /** One row of the review screen. `rowNumber` is the stable id; the cell keys mirror the catalogue. */
 export class ImportRowDto {
@@ -25,6 +29,22 @@ export class ImportRowDto {
   @Min(2)
   @Max(1_000_000)
   rowNumber!: number;
+
+  /**
+   * Catalogue keys whose cell held a number where text was required (leading
+   * zeros and digits past 15 are already lost). Echoed back from the parse so
+   * a re-check, the error-rows file and the commit keep the same verdict.
+   */
+  @ApiPropertyOptional({
+    description:
+      'Catalogue keys that were numeric cells in the original sheet.',
+    example: ['bankAccount'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(IMPORT_COLUMNS.length)
+  @IsString({ each: true })
+  numericColumns?: string[];
 
   @ApiPropertyOptional()
   @IsOptional()

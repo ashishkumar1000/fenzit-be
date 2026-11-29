@@ -1,9 +1,16 @@
-import { IMPORT_COLUMNS } from './employee-import.columns';
+import { IMPORT_COLUMNS, type ImportColumn } from './employee-import.columns';
 import { cleanMobile } from './employee-import.fields';
 import type { ParsedRow } from './employee-import.parse';
 import type { ImportRowDto } from './dto/validate-import.dto';
 
-/** Browser rows (text cells only) in the parser's row shape. */
+const CATALOGUE_KEYS = new Set<string>(IMPORT_COLUMNS.map((c) => c.key));
+
+/**
+ * Browser rows (text cells only) in the parser's row shape. A cell that was a
+ * number in the sheet keeps that verdict: the browser echoes `numericColumns`
+ * from the parse, so a re-check, the error-rows file and the commit all reach
+ * the same conclusion as the first review.
+ */
 export function dtoToParsedRows(rows: ImportRowDto[]): ParsedRow[] {
   return rows.map((r) => {
     const values: ParsedRow['values'] = {};
@@ -11,7 +18,10 @@ export function dtoToParsedRows(rows: ImportRowDto[]): ParsedRow[] {
       const v = (r as unknown as Record<string, unknown>)[c.key];
       if (typeof v === 'string') values[c.key] = v;
     }
-    return { rowNumber: r.rowNumber, values, numericColumns: [] };
+    const numericColumns = (r.numericColumns ?? []).filter(
+      (key): key is ImportColumn['key'] => CATALOGUE_KEYS.has(key),
+    );
+    return { rowNumber: r.rowNumber, values, numericColumns };
   });
 }
 

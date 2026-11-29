@@ -44,8 +44,8 @@ export class EmployeeImportCheckService {
 
   /**
    * Validates rows the browser sends back (after the user fixed some cells).
-   * A browser row carries no numeric-cell flags: the browser holds text only,
-   * so a number that lost its digits in Excel was already caught on parse.
+   * The browser echoes `numericColumns` from the parse, so a number that lost
+   * its digits in Excel stays an error until that cell is retyped as text.
    */
   async validateRows(
     user: RequestUser,
