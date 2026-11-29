@@ -36,8 +36,14 @@ describe('buildCorsOptions', () => {
     expect(buildCorsOptions(['https://fenzit.com']).credentials).toBe(false);
   });
 
-  it('allows the headers the web app sends, including the idempotency and client tags', () => {
-    const allowed = buildCorsOptions(['https://fenzit.com']).allowedHeaders;
+  it('allows every header the web app sends, so no call fails its preflight', () => {
+    // Keep in step with fenzit-web: services/api.ts sends the correlation and
+    // session ids, features/admin/adminApi.ts sends X-Client, and
+    // bulkImport/importApi.ts sends X-Company-Id and X-Idempotency-Key. The
+    // browser refuses the whole request when one header is missing here, so
+    // the session bootstrap (GET /users/me) was the first casualty.
+    const allowed =
+      buildCorsOptions(['https://fenzit.com']).allowedHeaders ?? [];
 
     expect(allowed).toEqual(CORS_ALLOWED_HEADERS);
     expect(allowed).toEqual(
@@ -47,27 +53,8 @@ describe('buildCorsOptions', () => {
         CORRELATION_HEADER,
         SESSION_HEADER,
         'x-idempotency-key',
+        'X-Company-Id',
         'X-Client',
-      ]),
-    );
-  });
-
-  it('allows every header the web app actually sends, so no call fails its preflight', () => {
-    // The browser refuses the whole request when one header is missing here,
-    // and the session bootstrap (GET /users/me) is the first casualty.
-    const allowed = (buildCorsOptions(['https://fenzit.com']).allowedHeaders ?? []).map(
-      (header) => header.toLowerCase(),
-    );
-
-    expect(allowed).toEqual(
-      expect.arrayContaining([
-        'authorization',
-        'content-type',
-        'x-client',
-        'x-correlation-id',
-        'x-session-id',
-        'x-company-id',
-        'x-idempotency-key',
       ]),
     );
   });
