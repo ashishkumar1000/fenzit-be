@@ -130,7 +130,7 @@ export function PurgeApp(props: PurgeUiProps) {
           <Text bold color={C.amber}>  total rows: {enIN(props.total)}</Text>
           <Text> </Text>
           <Text backgroundColor={C.amber} color="#0A0A0A" bold>
-            {' '}⚠ DESTRUCTIVE — backup goes to tmp/ first · LOGINS NEVER RESTORABLE{' '}
+            {' '}⚠ DESTRUCTIVE — backup goes to tmp/ first · LOGINS + REPORTING LINKS NEVER RESTORABLE{' '}
           </Text>
           <Text> </Text>
           <Box>

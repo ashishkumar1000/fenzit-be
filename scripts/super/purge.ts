@@ -40,8 +40,10 @@ export interface Step {
   /** This step touches audit_log — needs the append-only triggers suspended. */
   audit?: boolean;
   /** When set, the step UPDATEs rows instead of deleting them (e.g. clearing
-   *  memberships.invited_by so other people keep their membership). Not
-   *  backed up (nothing is lost) and not counted in the deleted total. */
+   *  memberships.invited_by / manager_id so other people keep their
+   *  membership). The cleared reference is NOT backed up — a restore does not
+   *  bring those links back — and the step is not counted in the deleted
+   *  total. */
   updateSet?: string;
 }
 
@@ -49,9 +51,10 @@ export interface Step {
  * 2026-11-25 snapshot (originally 2026-11-07) of every RESTRICT / NO-ACTION
  * foreign key that references users, memberships, tenants, jobs or customers,
  * plus the 2026-11 plan tables themselves (invite_sms_audit, the payroll lock
- * and off-cycle tables, report_queue_pauses). Compared sorted (column order
- * in pg_constraint differs between environments) and CASCADE edges are
- * ignored — they can never block a delete.
+ * and off-cycle tables, report_queue_pauses). The memberships reporting
+ * tree's self-reference joined the snapshot on 2026-11-26. Compared sorted
+ * (column order in pg_constraint differs between environments) and CASCADE
+ * edges are ignored — they can never block a delete.
  * Checked, not trusted: any mismatch aborts the run.
  */
 export const EXPECTED_EDGES: readonly string[] = [
@@ -96,6 +99,7 @@ export const EXPECTED_EDGES: readonly string[] = [
   'leave_requests|created_by|users|r',
   'leave_requests|employee_id,tenant_id|memberships|r',
   'memberships|invited_by|users|r',
+  'memberships|manager_id,tenant_id|memberships|r',
   'memberships|tenant_id|tenants|r',
   'memberships|user_id|users|r',
   'notifications|tenant_id|tenants|a',
@@ -181,6 +185,13 @@ export function personPlan(userId: string): Step[] {
     // backup holds them.
     one('payroll_off_cycle_lines', 'created_by = $1 or membership_id in (select id from public.memberships where user_id = $1)'),
     { table: 'report_queue_pauses', where: 'paused_by = $1', params: [u], updateSet: 'paused_by = NULL' },
+    // The person's reports keep their memberships; their link into the person
+    // being purged clears first, because memberships (manager_id, tenant_id)
+    // RESTRICTs the membership row. Unlike the product's own removal path
+    // (member-remove.ts re-parents reports to the next manager), a purge takes
+    // the manager away entirely — the link clears and approvals fall back to
+    // the company's admins. Like invited_by, it is not preserved by restore.
+    { table: 'memberships', where: 'manager_id = $1', params: [u], updateSet: 'manager_id = NULL' },
     { table: 'memberships', where: 'invited_by = $1', params: [u], updateSet: 'invited_by = NULL' },
     one('memberships', 'user_id = $1'),
     one('users', 'id = $1'),
@@ -299,6 +310,10 @@ export function companyPlan(tenantId: string, memberIds: string[]): Step[] {
     byTenant('payroll_off_cycle_lines'),
     byTenant('report_queue_pauses'),
     { table: 'user_skills', where: 'user_id = ANY($1::uuid[])', params: [m] },
+    // Reporting links into a departing member clear everywhere — including the
+    // rows this plan deletes next (harmless there), which keeps the delete
+    // independent of the statement-end timing of RESTRICT checks.
+    { table: 'memberships', where: 'manager_id = ANY($1::uuid[])', params: [m], updateSet: 'manager_id = NULL' },
     byTenant('memberships'),
     { table: 'memberships', where: 'user_id = ANY($1::uuid[]) and tenant_id <> $2', params: [m, t] },
     // Members may have invited people whose memberships live on (in this or
@@ -310,8 +325,9 @@ export function companyPlan(tenantId: string, memberIds: string[]): Step[] {
 }
 
 /** Abort unless the live FK graph still matches the snapshot this plan was built from.
- *  Covers edges INTO the roots (users/memberships/tenants/jobs/customers) AND
- *  edges between the plan's own tables — both decide the delete order. */
+ *  Covers edges INTO the roots (users/memberships/tenants/jobs/customers), edges
+ *  between the plan's own tables, and self-references (memberships reporting to
+ *  itself) — all of them decide the delete order. */
 export async function checkSchemaDrift(db: Db): Promise<string[]> {
   const { rows } = await db.query(`
     select src.relname as table_name,
@@ -466,9 +482,10 @@ export async function deleteAuthIdentities(ids: string[]): Promise<{ deleted: nu
 }
 
 /** Snapshots every row the purge would delete into tmp/, so restore can bring
- *  them back. UpdateSet steps are skipped — they only clear a reference
- *  (memberships.invited_by), and that link is deliberately NOT preserved
- *  across purge/restore, like logins. */
+ *  them back. UpdateSet steps are skipped — they clear a reference
+ *  (memberships.invited_by, memberships.manager_id, report_queue_pauses.
+ *  paused_by), and those links are deliberately NOT preserved across
+ *  purge/restore, like logins. */
 export async function backupPlan(
   db: Db,
   steps: Step[],

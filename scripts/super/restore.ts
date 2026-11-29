@@ -10,9 +10,10 @@ import type { Db } from './db';
  * restoring walks them in REVERSE: parents (users, tenants) before the
  * tables that point at them. Inserts are ON CONFLICT DO NOTHING, so a
  * re-run or a partially-present database never errors — it just fills the
- * gaps. Login identities (auth.users) are NOT restored: the tool cannot
- * mint them, so restored people stay logged out until they OTP again (which
- * mints a fresh identity on the same phone).
+ * gaps (a parent row missing entirely still fails the transaction, like any
+ * foreign key). Login identities (auth.users) are NOT restored: the tool
+ * cannot mint them, so restored people stay logged out until they OTP again
+ * (which mints a fresh identity on the same phone).
  *
  * Safety mirrors purge: preview by default, --apply to write. Everything
  * happens in one transaction — a failed restore leaves nothing behind.
@@ -30,6 +31,10 @@ interface Backup {
 }
 
 const BACKUP_DIR = 'tmp';
+
+/** The one table whose rows can point at each other (the reporting tree) —
+ *  its link is deferred until every row is in. */
+const MEMBERSHIPS = 'memberships';
 
 export interface BackupInfo {
   file: string;
@@ -192,11 +197,19 @@ export async function applyRestore(
   const sections = [...(backup.sections ?? [])].reverse();
   const inserted = await db.transaction(async (tx) => {
     let n = 0;
+    // memberships.manager_id points at ANOTHER row of the same section (the
+    // reporting tree). Rows come back in heap order, so a report can be
+    // inserted before its manager and the (manager_id, tenant_id) RESTRICT FK
+    // would abort the whole restore. Insert the edge as NULL, then set it
+    // once every membership row is in.
+    const deferredManagers: Array<{ id: unknown; managerId: unknown }> = [];
     for (const section of sections) {
       assertPlainTable(section.table);
       const cols = await insertableColumns(tx, section.table);
       for (const row of section.rows ?? []) {
-        const keys = Object.keys(row).filter((k) => cols.has(k));
+        let keys = Object.keys(row).filter((k) => cols.has(k));
+        const holdsManager = section.table === MEMBERSHIPS && row['manager_id'] != null && row['id'] != null && keys.includes('manager_id');
+        if (holdsManager) keys = keys.filter((k) => k !== 'manager_id');
         if (keys.length === 0) continue;
         const placeholders = keys.map((k, i) => (isJsonCol(cols.get(k)) ? `$${i + 1}::jsonb` : `$${i + 1}`));
         const res = await tx.query(
@@ -206,7 +219,15 @@ export async function applyRestore(
           keys.map((k) => (isJsonCol(cols.get(k)) ? JSON.stringify(row[k] ?? null) : row[k])),
         );
         n += res.rowCount;
+        // Only a row this restore actually inserted gets its edge back — a row
+        // that was already here keeps its own reporting link.
+        if (holdsManager && res.rowCount > 0) {
+          deferredManagers.push({ id: row['id'], managerId: row['manager_id'] });
+        }
       }
+    }
+    for (const link of deferredManagers) {
+      await tx.query(`UPDATE public.${MEMBERSHIPS} SET manager_id = $1 WHERE id = $2`, [link.managerId, link.id]);
     }
     return n;
   });
@@ -257,5 +278,5 @@ export async function runRestore(db: Db, fileArg?: string, apply = false): Promi
   console.log(backupDeleted
     ? `Backup consumed and deleted: ${backupPath}`
     : `Backup kept: ${backupPath}`);
-  console.log('Logins and inviter links are not restored — each person\'s next OTP mints a fresh identity on the same number.');
+  console.log('Logins, inviter links and cleared reporting links are not restored — each person\'s next OTP mints a fresh identity on the same number.');
 }

@@ -29,7 +29,26 @@ function expectChildrenFirst(label: string, plan: ReturnType<typeof personPlan>)
     at.set(step.table, [...(at.get(step.table) ?? []), i]);
   });
   for (const edge of EXPECTED_EDGES) {
-    const { src, ref } = parseEdge(edge);
+    const { src, cols, ref } = parseEdge(edge);
+    if (src === ref) {
+      // A self-reference can never pass a "child before parent" check — it is
+      // safe only when a step clears the referencing column before any delete
+      // on that table (the plan NULLs memberships.manager_id).
+      const col = cols.split(',')[0]!;
+      const deletes = plan.filter((s) => s.table === src && !s.updateSet);
+      const clearing = plan.filter((s) => s.table === src && s.updateSet === `${col} = NULL`);
+      if (deletes.length > 0 && clearing.length === 0) {
+        throw new Error(`${label}: self-referencing ${edge} needs a step setting ${col} = NULL first`);
+      }
+      for (const c of clearing) {
+        for (const d of deletes) {
+          if (plan.indexOf(c) >= plan.indexOf(d)) {
+            throw new Error(`${label}: ${src} clears ${col} after a delete on the same table — RESTRICT aborts: ${edge}`);
+          }
+        }
+      }
+      continue;
+    }
     const srcAll = at.get(src);
     const refAll = at.get(ref);
     if (!srcAll || !refAll) continue;
@@ -61,23 +80,38 @@ describe('purge plans', () => {
     ]);
     // The plan has two families (own-tenant and cross-tenant twins of the
     // same tables) — ordering is validated within each family; a row only
-    // ever references parents in its own tenant.
+    // ever references parents in its own tenant. The unscoped reporting-link
+    // clear runs once for every tenant, so it belongs to BOTH families.
+    const clearingManagerLinks = (s: { updateSet?: string }) => s.updateSet === 'manager_id = NULL';
     expectChildrenFirst('companyPlan/own', plan.filter((s) => !s.where.includes('tenant_id <> $2')));
-    expectChildrenFirst('companyPlan/cross', plan.filter((s) => s.where.includes('tenant_id <> $2')));
+    expectChildrenFirst(
+      'companyPlan/cross',
+      plan.filter((s) => s.where.includes('tenant_id <> $2') || clearingManagerLinks(s)),
+    );
   });
 
   test('company plan deletes members by tenant, then their other-tenant history, then users', () => {
     const plan = companyPlan('t', ['m1', 'm2']);
     const membershipSteps = plan.filter((s) => s.table === 'memberships');
-    expect(membershipSteps).toHaveLength(3);
-    expect(membershipSteps[0]!.where).toBe('tenant_id = $1');
-    expect(membershipSteps[1]!.where).toBe('user_id = ANY($1::uuid[]) and tenant_id <> $2');
-    expect(membershipSteps[1]!.params).toEqual([['m1', 'm2'], 't']);
+    expect(membershipSteps).toHaveLength(4);
+    // The reporting link clears in EVERY tenant (params: the members only) —
+    // unscoped on purpose, so the delete never depends on RESTRICT timing.
+    expect(membershipSteps[0]!.where).toBe('manager_id = ANY($1::uuid[])');
+    expect(membershipSteps[0]!.params).toEqual([['m1', 'm2']]);
+    expect(membershipSteps[0]!.updateSet).toBe('manager_id = NULL');
+    expect(membershipSteps[1]!.where).toBe('tenant_id = $1');
+    expect(membershipSteps[2]!.where).toBe('user_id = ANY($1::uuid[]) and tenant_id <> $2');
+    expect(membershipSteps[2]!.params).toEqual([['m1', 'm2'], 't']);
     // Other people's memberships invited by our members are NULLed, not deleted.
-    expect(membershipSteps[2]!.where).toBe('invited_by = ANY($1::uuid[])');
-    expect(membershipSteps[2]!.updateSet).toBe('invited_by = NULL');
+    expect(membershipSteps[3]!.where).toBe('invited_by = ANY($1::uuid[])');
+    expect(membershipSteps[3]!.updateSet).toBe('invited_by = NULL');
     const usersAt = plan.findIndex((s) => s.table === 'users');
     for (const s of membershipSteps) expect(plan.indexOf(s)).toBeLessThan(usersAt);
+    // The reporting link of every surviving subordinate is cleared BEFORE
+    // both membership deletes it RESTRICT-blocks.
+    for (const del of [membershipSteps[1]!, membershipSteps[2]!]) {
+      expect(plan.indexOf(membershipSteps[0]!)).toBeLessThan(plan.indexOf(del));
+    }
     // The FULL cross-tenant family exists (a dropped step passes the order
     // check vacuously because every table also has a byTenant twin).
     const crossTables = [
@@ -154,14 +188,20 @@ describe('purge plans', () => {
     const membershipSteps = plan.filter((s) => s.table === 'memberships');
     const deletes = membershipSteps.filter((s) => !s.updateSet);
     const updates = membershipSteps.filter((s) => s.updateSet);
-    // Own memberships are deleted; invited_by references are NULLed so the
-    // invited people keep their membership (and the RESTRICT edge stays happy).
+    // Own memberships are deleted; invited_by and manager_id references are
+    // NULLed so the invited/reporting people keep their membership (and the
+    // RESTRICT edges stay happy).
     expect(deletes.map((s) => s.where)).toEqual(['user_id = $1']);
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.where).toBe('invited_by = $1');
-    expect(updates[0]!.updateSet).toBe('invited_by = NULL');
-    // The update runs before the users delete (the FK needs it gone first).
-    expect(plan.indexOf(updates[0]!)).toBeLessThan(plan.findIndex((s) => s.table === 'users'));
+    expect(updates.map((s) => `${s.where} -> ${s.updateSet}`)).toEqual([
+      'manager_id = $1 -> manager_id = NULL',
+      'invited_by = $1 -> invited_by = NULL',
+    ]);
+    // No tenant filter: a person can manage reports in ANY company they belong
+    // to, and every one of those links must clear before the memberships go.
+    expect(updates[0]!.params).toEqual(['u']);
+    expect(updates[0]!.where).not.toContain('tenant_id');
+    // Both updates run before the memberships delete they unblock.
+    for (const s of updates) expect(plan.indexOf(s)).toBeLessThan(plan.indexOf(deletes[0]!));
   });
 });
 
@@ -207,6 +247,10 @@ describe('EXPECTED_EDGES snapshot hygiene', () => {
     ]) {
       expect(EXPECTED_EDGES, edge).toContain(edge);
     }
+  });
+
+  test('snapshot includes the memberships reporting-tree edge (self-reference, 2026-11-26)', () => {
+    expect(EXPECTED_EDGES).toContain('memberships|manager_id,tenant_id|memberships|r');
   });
 
   // The stub-based tests above can only pin self-consistency — a mis-transcribed

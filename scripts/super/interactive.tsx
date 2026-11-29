@@ -153,7 +153,7 @@ function RestoreView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
     setApplying(true);
     try {
       const { inserted, total, backupDeleted, backupPath } = await applyRestore(db, picked);
-      setResult(`${inserted.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')} rows back${backupDeleted ? ` — backup consumed (${backupPath})` : ` — backup kept (${backupPath})`}. Logins and inviter links are not restored; the next OTP mints a fresh identity.`);
+      setResult(`${inserted.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')} rows back${backupDeleted ? ` — backup consumed (${backupPath})` : ` — backup kept (${backupPath})`}. Logins, inviter links and cleared reporting links are not restored; the next OTP mints a fresh identity.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
