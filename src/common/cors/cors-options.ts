@@ -20,6 +20,9 @@ export const CORS_ALLOWED_HEADERS = [
   IDEMPOTENCY_HEADER,
   // Fenzit staff name the company they act on with this header.
   'X-Company-Id',
+  // Tags which client made the call ('web' from the web app, 'app' from the
+  // phone app). CORS matches header names case-insensitively.
+  'X-Client',
 ];
 
 /**
