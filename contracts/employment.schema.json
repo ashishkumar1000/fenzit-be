@@ -63,7 +63,8 @@
       "type": "string",
       "example": "101234567890",
       "nullable": true,
-      "maxLength": 20
+      "maxLength": 12,
+      "pattern": "^\\d{12}$"
     },
     "designation": {
       "type": "string",
@@ -81,7 +82,8 @@
       "type": "string",
       "example": "1234567890",
       "nullable": true,
-      "maxLength": 35
+      "maxLength": 18,
+      "pattern": "^\\d{9,18}$"
     },
     "ifscCode": {
       "type": "string",

@@ -21,6 +21,7 @@ export async function assertManagerAssignable(
   tenantId: string,
   memberUserId: string,
   managerId: string,
+  opts: { allowInvited?: boolean } = {},
 ): Promise<void> {
   if (managerId === memberUserId) {
     throw new UnprocessableEntityException({
@@ -51,7 +52,12 @@ export async function assertManagerAssignable(
       message: 'Not found',
     });
   }
-  if (manager.status !== 'active' || manager.disabled) {
+  // The import (Q-3) may name a manager still on their invite; the single
+  // invite and PATCH keep the active-only rule.
+  const liveStatus =
+    manager.status === 'active' ||
+    (opts.allowInvited === true && manager.status === 'invited');
+  if (!liveStatus || manager.disabled) {
     throw new UnprocessableEntityException({
       error_code: ErrorCode.MANAGER_NOT_ACTIVE,
       message:

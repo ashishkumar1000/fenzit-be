@@ -919,6 +919,10 @@ describe('AuthService', () => {
     }
 
     interface TxOpts {
+      /** Catalogue skills the in-tx check finds (default: the one test skill). */
+      validSkills?: { id: string }[];
+      /** The skills lookup itself fails (a database error, not a bad id). */
+      skillsLookupError?: boolean;
       /** The caller-check row: absent = caller missing (no user row). */
       callerMissing?: boolean;
       callerPlatformAdmin?: boolean;
@@ -1158,6 +1162,16 @@ describe('AuthService', () => {
               rowCount: 1,
             });
           }
+          if (sql.includes('public.skills')) {
+            if (opts.skillsLookupError)
+              return Promise.reject(
+                Object.assign(new Error('relation does not exist'), {
+                  code: '42P01',
+                }),
+              );
+            const found = opts.validSkills ?? [{ id: SKILL_ID }];
+            return Promise.resolve({ rows: found, rowCount: found.length });
+          }
           if (sql.includes('user_skills'))
             return Promise.resolve({ rows: [], rowCount: 0 });
           return Promise.reject(new Error(`unclassified invite SQL: ${sql}`));
@@ -1208,9 +1222,11 @@ describe('AuthService', () => {
       expect(sqls.some((s) => s.includes('pg_advisory_xact_lock'))).toBe(true);
       expect(sqls.some((s) => s.includes('attendance_lock_tenant'))).toBe(true);
       // Story 4.2 — validation runs against the global catalog, not
-      // tenant_skills, and only active skills are assignable.
-      expect(admin.from).toHaveBeenCalledWith('skills');
-      expect(admin.skillCheckEq).toHaveBeenCalledWith('is_active', true);
+      // tenant_skills, and only active skills are assignable. It runs inside
+      // the transaction (plan 5 P4), so the import re-checks at its commit.
+      const skillsLookup = sqls.find((s) => s.includes('public.skills'));
+      expect(skillsLookup).toContain('and is_active');
+      expect(admin.from).not.toHaveBeenCalledWith('skills');
       // The mint: one counter bump for a fresh number, free code on insert.
       expect(world.bumps).toEqual([4]);
       // Story 24-8: no manager chosen means the company's default manager.
@@ -1451,7 +1467,10 @@ describe('AuthService', () => {
         ...dto,
         skillIds: [SKILL_ID, SKILL_ID],
       });
-      expect(admin.skillCheckIn).toHaveBeenCalledWith('id', [SKILL_ID]);
+      const lookup = (world.tx.query.mock.calls as unknown[][]).find(([sql]) =>
+        String(sql).includes('public.skills'),
+      );
+      expect(lookup?.[1]).toEqual([[SKILL_ID]]);
       const skillsCall = world.tx.query.mock.calls.find(([sql]: string[]) =>
         sql.includes('user_skills'),
       );
@@ -1468,12 +1487,13 @@ describe('AuthService', () => {
     });
 
     it('should throw BadRequestException when skillIds are not in the global catalog (AC5)', async () => {
-      const admin = makeInviteAdmin({ validSkills: [] });
-      supabaseClientFactory.createAdmin.mockReturnValue(admin as never);
+      const world = makeInviteTx({ validSkills: [] });
+      currentTx = world.tx;
       await expect(service.inviteMember(adminUser, dto)).rejects.toThrow(
         BadRequestException,
       );
-      expect(withTransaction).not.toHaveBeenCalled();
+      expect(world.membershipInserts).toHaveLength(0);
+      expect(world.bumps).toHaveLength(0);
     });
 
     it('should throw BadRequestException when only some skillIds are valid (AC5 partial)', async () => {
@@ -1481,27 +1501,21 @@ describe('AuthService', () => {
         ...dto,
         skillIds: [SKILL_ID, '550e8400-e29b-41d4-a716-446655440002'],
       };
-      const admin = makeInviteAdmin({ validSkills: [{ id: SKILL_ID }] });
-      supabaseClientFactory.createAdmin.mockReturnValue(admin as never);
+      const world = makeInviteTx({ validSkills: [{ id: SKILL_ID }] });
+      currentTx = world.tx;
       await expect(service.inviteMember(adminUser, dtoWithTwo)).rejects.toThrow(
         BadRequestException,
       );
-      expect(withTransaction).not.toHaveBeenCalled();
+      expect(world.membershipInserts).toHaveLength(0);
     });
 
     it('should throw InternalServerErrorException when skill validation DB query fails', async () => {
-      supabaseClientFactory.createAdmin.mockReturnValue(
-        makeInviteAdmin({
-          validSkillsError: {
-            code: '42P01',
-            message: 'relation does not exist',
-          },
-        }) as never,
-      );
+      const world = makeInviteTx({ skillsLookupError: true });
+      currentTx = world.tx;
       await expect(service.inviteMember(adminUser, dto)).rejects.toThrow(
         InternalServerErrorException,
       );
-      expect(withTransaction).not.toHaveBeenCalled();
+      expect(world.membershipInserts).toHaveLength(0);
     });
 
     it('refuses a caller who is not an active company_admin of the company (403)', async () => {

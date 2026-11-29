@@ -11,6 +11,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { FASTIFY_ROUTER_OPTIONS } from './common/fastify-adapter-options';
 import { allowBodilessDelete } from './common/allow-bodiless-delete';
+import { applyRouteBodyLimits } from './common/route-body-limits';
 import { acceptXlsxBody } from './common/xlsx-body-parser';
 import { addRequestMetricsHooks, initTelemetry } from './telemetry';
 import fastifyCors from '@fastify/cors';
@@ -65,6 +66,9 @@ async function bootstrap(): Promise<void> {
   // The bulk-holiday upload posts the filled .xlsx as a raw body — Fastify
   // has no parser for that MIME and would 415 before the guards.
   acceptXlsxBody(app.getHttpAdapter().getInstance());
+
+  // The employee import's JSON routes carry up to 500 rows: 3 MB for those only.
+  applyRouteBodyLimits(app.getHttpAdapter().getInstance());
 
   // Route every Logger.log/... call (framework + `new Logger(...)` instances)
   // through the correlation-aware logger — see story 13.1.

@@ -73,6 +73,9 @@ export const EXPECTED_EDGES: readonly string[] = [
   'audit_log|actor_user_id|users|r',
   'audit_log|target_user_id|users|r',
   'audit_log|tenant_id|tenants|r',
+  'employee_import_batches|created_by|users|r',
+  'employee_import_batches|undone_by|users|r',
+  'employee_import_rows|membership_user_id,tenant_id|memberships|r',
   'attendance_corrections|employee_id,work_date|attendance_day_overrides|r',
   'attendance_office_assignments|office_id,tenant_id|attendance_offices|r',
   'attendance_office_rules|office_id|attendance_offices|r',
@@ -167,6 +170,11 @@ export function personPlan(userId: string): Step[] {
     // name them NOT NULL; a report-queue pause they set keeps running with
     // the authorship dropped (the row itself is the company's state).
     one('invite_sms_audit', 'membership_user_id = $1'),
+    // Bulk-import outcomes: the person's own row points at their membership;
+    // batches they started or undid name them NOT NULL / RESTRICT. A batch's
+    // rows cascade with it, so they are taken first to land in the backup.
+    one('employee_import_rows', 'membership_user_id = $1 or batch_id in (select id from public.employee_import_batches where created_by = $1 or undone_by = $1)'),
+    one('employee_import_batches', 'created_by = $1 or undone_by = $1'),
     one('payroll_month_locks', 'locked_by = $1'),
     // Lines on the person's memberships that OTHERS staged (owner bonuses,
     // recovery) cascade away with the membership — take them here so the
@@ -242,6 +250,8 @@ export function companyPlan(tenantId: string, memberIds: string[]): Step[] {
     // delete; off-cycle lines name them NOT NULL; a report-queue pause a
     // member set in another company keeps running with the authorship dropped.
     ct('invite_sms_audit', 'membership_user_id = ANY($1::uuid[])'),
+    ct('employee_import_rows', 'membership_user_id = ANY($1::uuid[]) or batch_id in (select id from public.employee_import_batches where created_by = ANY($1::uuid[]) or undone_by = ANY($1::uuid[]))'),
+    ct('employee_import_batches', 'created_by = ANY($1::uuid[]) or undone_by = ANY($1::uuid[])'),
     ct('payroll_month_locks', 'locked_by = ANY($1::uuid[])'),
     // Others' staged lines on the members' cross-tenant memberships cascade
     // with those memberships — backed up here.
@@ -283,6 +293,8 @@ export function companyPlan(tenantId: string, memberIds: string[]): Step[] {
     // rows RESTRICT the memberships delete; locks and off-cycle lines and the
     // queue pause would cascade away with the tenant unbacked otherwise.
     byTenant('invite_sms_audit'),
+    byTenant('employee_import_rows'),
+    byTenant('employee_import_batches'),
     byTenant('payroll_month_locks'),
     byTenant('payroll_off_cycle_lines'),
     byTenant('report_queue_pauses'),
@@ -322,7 +334,8 @@ export async function checkSchemaDrift(db: Db): Promise<string[]> {
          'attendance_office_rules','attendance_offices','holidays',
          'user_skills','report_requests','attendance_settings','attendance_setup_progress',
          'attendance_weekly_off_defaults','idempotency_log','job_sequences','employee_sequences',
-         'invite_sms_audit','payroll_month_locks','payroll_off_cycle_lines','report_queue_pauses')
+         'invite_sms_audit','payroll_month_locks','payroll_off_cycle_lines','report_queue_pauses',
+         'employee_import_batches','employee_import_rows')
        and con.confdeltype in ('r','a')`);
   // The same columns can carry two constraints (e.g. r and a) — keep the strongest.
   const strongest = new Map<string, string>();

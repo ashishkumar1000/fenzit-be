@@ -1,6 +1,18 @@
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  BANK_ACCOUNT_SHAPE,
+  IFSC_SHAPE,
+  PAN_SHAPE,
+  UAN_SHAPE,
+} from '../employment-rules';
 
 /**
  * A body key that is present means "set it", absent means "leave it alone",
@@ -20,9 +32,12 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
+/** Shape-checked fields: null, absent or empty-after-trim is a clear, so skip the shape rule. */
+const unlessClear = ValidateIf(
+  (_: unknown, v: unknown) => v !== null && v !== undefined && v !== '',
+);
+
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
-const PAN_SHAPE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-const IFSC_SHAPE = /^[A-Z]{4}[A-Z0-9]{7}$/;
 
 const DATE_MESSAGE = 'must be a real calendar date written as YYYY-MM-DD';
 
@@ -32,10 +47,10 @@ const MAX = {
   motherName: 100,
   spouseName: 100,
   pfAccountNumber: 50,
-  uanNumber: 20,
+  uanNumber: 12,
   designation: 100,
   department: 100,
-  bankAccountNumber: 35,
+  bankAccountNumber: 18,
   bankName: 100,
 } as const;
 
@@ -85,6 +100,7 @@ export class UpdateEmploymentDto {
   })
   @IsOptional()
   @Transform(trim)
+  @unlessClear
   @Matches(PAN_SHAPE, {
     message:
       'pan must be 5 letters, then 4 digits, then 1 letter, in caps (like ABCDE1234F)',
@@ -157,13 +173,13 @@ export class UpdateEmploymentDto {
     example: '101234567890',
     nullable: true,
     maxLength: MAX.uanNumber,
+    pattern: UAN_SHAPE.source,
   })
   @IsOptional()
   @Transform(trim)
+  @unlessClear
   @IsString({ message: 'uanNumber must be text' })
-  @MaxLength(MAX.uanNumber, {
-    message: `uanNumber must be at most ${MAX.uanNumber} characters`,
-  })
+  @Matches(UAN_SHAPE, { message: 'uanNumber must be exactly 12 digits' })
   uanNumber?: string | null;
 
   @ApiPropertyOptional({
@@ -196,12 +212,14 @@ export class UpdateEmploymentDto {
     example: '1234567890',
     nullable: true,
     maxLength: MAX.bankAccountNumber,
+    pattern: BANK_ACCOUNT_SHAPE.source,
   })
   @IsOptional()
   @Transform(trim)
+  @unlessClear
   @IsString({ message: 'bankAccountNumber must be text' })
-  @MaxLength(MAX.bankAccountNumber, {
-    message: `bankAccountNumber must be at most ${MAX.bankAccountNumber} characters`,
+  @Matches(BANK_ACCOUNT_SHAPE, {
+    message: 'bankAccountNumber must be 9 to 18 digits',
   })
   bankAccountNumber?: string | null;
 
@@ -213,6 +231,7 @@ export class UpdateEmploymentDto {
   })
   @IsOptional()
   @Transform(trim)
+  @unlessClear
   @Matches(IFSC_SHAPE, {
     message:
       'ifscCode must be 4 letters followed by 7 letters or digits (like HDFC0001234)',

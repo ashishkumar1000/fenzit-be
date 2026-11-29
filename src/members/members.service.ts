@@ -22,20 +22,19 @@ import {
   MemberHierarchy,
   emptyHierarchy,
   readMemberHierarchy,
-  readSubtreeMemberIds,
 } from '../common/members/hierarchy';
 import { assertManagerAssignable } from '../common/members/manager-assignment';
 import { resolveDefaultManager } from '../common/members/default-manager';
+import { insertAuditRows } from '../common/members/audit-rows';
 import {
-  affectedApprovalRequesters,
-  emitApproverSetChanges,
-  emitJobApproverSetChanges,
-  readPendingApprovalSnapshots,
-  readPendingJobSnapshots,
-  type PendingApprovalSnapshot,
-  type PendingJobSnapshot,
-} from '../attendance/approval-reassignment';
-import { loadApprovalTree } from '../attendance/approval-routing';
+  approvalRequesters,
+  assertAnotherActiveAdmin,
+  assertCompanyExists,
+  assertMayManageCompany,
+  captureApprovalSnapshots,
+  emitApprovalChanges,
+  removeInTx,
+} from './member-remove';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { memberRpcException } from '../common/members/member-rpc-error';
 import {
@@ -45,7 +44,15 @@ import {
 import { StorageService } from '../storage/storage.service';
 import { MembersPageQueryDto } from './dto/members-page-query.dto';
 import { UpdateEmploymentDto } from './dto/update-employment.dto';
+import { istTodayIso } from '../reports/registry/report-params.util';
 import { EmploymentView } from './dto/employment-view.dto';
+import {
+  EmploymentRow,
+  buildEmploymentUpdate,
+  duplicateCodeConflict,
+  readEmploymentInTx,
+  writeEmploymentInTx,
+} from './employment-write';
 
 /**
  * Membership roles arrive from Postgres as plain text; pin the enum value as a
@@ -127,54 +134,6 @@ export interface AuditLogEntry {
   details: Record<string, unknown>;
 }
 
-interface EmploymentRow {
-  user_id: string;
-  employee_code: string;
-  join_date: string | null;
-  exit_date: string | null;
-  pan: string | null;
-  date_of_birth: string | null;
-  father_name: string | null;
-  mother_name: string | null;
-  spouse_name: string | null;
-  pf_account_number: string | null;
-  uan_number: string | null;
-  designation: string | null;
-  department: string | null;
-  bank_account_number: string | null;
-  ifsc_code: string | null;
-  bank_name: string | null;
-}
-
-const EMPLOYMENT_COLUMNS =
-  'user_id, employee_code, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, designation, department, bank_account_number, ifsc_code, bank_name';
-
-/** DTO key → column, for the plain text fields (trim, empty after trim clears). */
-const EMPLOYMENT_TEXT_FIELDS: Array<
-  [keyof UpdateEmploymentDto, keyof EmploymentRow]
-> = [
-  ['pan', 'pan'],
-  ['fatherName', 'father_name'],
-  ['motherName', 'mother_name'],
-  ['spouseName', 'spouse_name'],
-  ['pfAccountNumber', 'pf_account_number'],
-  ['uanNumber', 'uan_number'],
-  ['designation', 'designation'],
-  ['department', 'department'],
-  ['bankAccountNumber', 'bank_account_number'],
-  ['ifscCode', 'ifsc_code'],
-  ['bankName', 'bank_name'],
-];
-
-/** DTO key → column, for the calendar dates. */
-const EMPLOYMENT_DATE_FIELDS: Array<
-  [keyof UpdateEmploymentDto, keyof EmploymentRow]
-> = [
-  ['joinDate', 'join_date'],
-  ['exitDate', 'exit_date'],
-  ['dateOfBirth', 'date_of_birth'],
-];
-
 function toEmploymentView(row: EmploymentRow): EmploymentView {
   return {
     userId: row.user_id,
@@ -194,46 +153,6 @@ function toEmploymentView(row: EmploymentRow): EmploymentView {
     ifscCode: row.ifsc_code,
     bankName: row.bank_name,
   };
-}
-
-/** Absent stays absent; a trimmed-empty string becomes a clear (null). */
-function normalisedText(
-  value: string | null | undefined,
-): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
-}
-
-/**
- * A `YYYY-MM-DD` string that names a real calendar day, returned unchanged;
- * `null` when the day does not exist (2026-02-30) or the shape is off. The
- * shape is already checked by the DTO; this re-check keeps the service honest
- * when it is called from anywhere else.
- */
-function realCalendarDate(value: string): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (
-    day.getUTCFullYear() !== y ||
-    day.getUTCMonth() !== mo - 1 ||
-    day.getUTCDate() !== d
-  ) {
-    return null;
-  }
-  return value;
-}
-
-/** Absent → undefined (untouched), null or a parsed real date; null if fake. */
-function normalisedDate(
-  value: string | null | undefined,
-): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  return realCalendarDate(value);
 }
 
 const DEFAULT_AUDIT_LIMIT = 50;
@@ -533,14 +452,14 @@ export class MembersService {
       }
       // Capture the requesters BEFORE the write: a removal re-parents the
       // reports, so the post-write subtree no longer contains them.
-      const requesterIds = await this.approvalRequesters(
+      const requesterIds = await approvalRequesters(
         tx,
         tenantId,
         memberUserId,
         row.role === ADMIN_ROLE,
       );
       const { approval: approvalBefore, jobs: jobBefore } =
-        await this.captureApprovalSnapshots(tx, tenantId, requesterIds);
+        await captureApprovalSnapshots(tx, tenantId, requesterIds);
       const updated = await tx.query<{ status: string }>(
         `update public.memberships set status = $1, updated_at = now()
           where user_id = $2 and tenant_id = $3 and status = $4
@@ -574,7 +493,7 @@ export class MembersService {
           [tenantId, memberUserId, nextManager],
         );
         if (reports.rowCount !== null && reports.rowCount > 0) {
-          await this.insertAuditRows(tx, {
+          await insertAuditRows(tx, this.logger, {
             actorUserId: caller.userId,
             tenantId,
             action: 'member.reparent',
@@ -587,7 +506,7 @@ export class MembersService {
           });
         }
       }
-      await this.emitApprovalChanges(
+      await emitApprovalChanges(
         tx,
         tenantId,
         requesterIds,
@@ -652,12 +571,12 @@ export class MembersService {
       // The former change_member_role function, now a transaction: the caller
       // is checked before the wait and again after it, under the same
       // exclusive tenant lock as every other membership mutation.
-      await this.assertMayManageCompany(tx, caller, tenantId);
-      await this.assertCompanyExists(tx, tenantId);
+      await assertMayManageCompany(tx, caller, tenantId);
+      await assertCompanyExists(tx, tenantId);
       await tx.query('select public.attendance_lock_tenant($1, true)', [
         tenantId,
       ]);
-      await this.assertMayManageCompany(tx, caller, tenantId);
+      await assertMayManageCompany(tx, caller, tenantId);
 
       const memberRes = await tx.query<{
         id: string;
@@ -684,19 +603,19 @@ export class MembersService {
       }
 
       if (member.role === 'company_admin' && member.status === 'active') {
-        await this.assertAnotherActiveAdmin(tx, tenantId, member.id);
+        await assertAnotherActiveAdmin(tx, tenantId, member.id);
       }
 
       // Capture the requesters BEFORE the write: a removal re-parents the
       // reports, so the post-write subtree no longer contains them.
-      const requesterIds = await this.approvalRequesters(
+      const requesterIds = await approvalRequesters(
         tx,
         tenantId,
         memberUserId,
         member.role === ADMIN_ROLE || nextRole === ADMIN_ROLE,
       );
       const { approval: approvalBefore, jobs: jobBefore } =
-        await this.captureApprovalSnapshots(tx, tenantId, requesterIds);
+        await captureApprovalSnapshots(tx, tenantId, requesterIds);
 
       // D1: an admin sits at the top of the tree, so a promotion clears the
       // member's own pointer in the same write. Their reports stay under them.
@@ -715,14 +634,14 @@ export class MembersService {
         new_role: newRole,
       };
       if (clearsManager) details['cleared_manager_id'] = member.manager_id;
-      await this.insertAuditRows(tx, {
+      await insertAuditRows(tx, this.logger, {
         actorUserId: caller.userId,
         tenantId,
         action: 'member.role_change',
         targetUserIds: [memberUserId],
         details,
       });
-      await this.emitApprovalChanges(
+      await emitApprovalChanges(
         tx,
         tenantId,
         requesterIds,
@@ -812,108 +731,15 @@ export class MembersService {
     }
     const tenantId = caller.tenantId;
 
-    await this.pgPool.withTransaction(async (tx) => {
-      await this.assertMayManageCompany(tx, caller, tenantId);
-      await this.assertCompanyExists(tx, tenantId);
-      await tx.query('select public.attendance_lock_tenant($1, true)', [
-        tenantId,
-      ]);
-      await this.assertMayManageCompany(tx, caller, tenantId);
-
-      const memberRes = await tx.query<{
-        id: string;
-        role: string;
-        status: string;
-        manager_id: string | null;
-      }>(
-        `select id, role, status, manager_id from public.memberships
-          where user_id = $1 and tenant_id = $2 and status <> 'removed'
-          for update`,
-        [memberUserId, tenantId],
-      );
-      const member = memberRes.rows[0];
-      if (!member) {
-        throw new NotFoundException({
-          error_code: ErrorCode.RESOURCE_NOT_FOUND,
-          message: 'The person is not a member of this company',
-        });
-      }
-
-      if (member.role === 'company_admin' && member.status === 'active') {
-        await this.assertAnotherActiveAdmin(tx, tenantId, member.id);
-      }
-
-      // Capture the requesters BEFORE the write: a removal re-parents the
-      // reports, so the post-write subtree no longer contains them.
-      const requesterIds = await this.approvalRequesters(
-        tx,
-        tenantId,
-        memberUserId,
-        member.role === ADMIN_ROLE,
-      );
-      const { approval: approvalBefore, jobs: jobBefore } =
-        await this.captureApprovalSnapshots(tx, tenantId, requesterIds);
-
-      // Only a manager who can still serve keeps the reports; otherwise they
-      // go to the company's default manager (story 24-8), never a dead pointer
-      // and never nothing.
-      const nextManager = await nextManagerForReports(
-        tx,
-        tenantId,
-        memberUserId,
-        member.manager_id,
-      );
-
-      const reports = await tx.query<{ user_id: string }>(
-        `update public.memberships
-            set manager_id = $3
-          where tenant_id = $1 and manager_id = $2 and status <> 'removed'
-          returning user_id`,
-        [tenantId, memberUserId, nextManager],
-      );
-
-      await tx.query(
-        `update public.memberships
-            set status = 'removed', manager_id = null
-          where id = $1`,
-        [member.id],
-      );
-
-      await this.insertAuditRows(tx, {
+    await this.pgPool.withTransaction((tx) =>
+      removeInTx(tx, {
         actorUserId: caller.userId,
         tenantId,
-        action: 'member.remove',
-        targetUserIds: [memberUserId],
-        details: {
-          old_role: member.role,
-          old_status: member.status,
-          old_manager_id: member.manager_id,
-        },
-      });
-
-      const reportIds = reports.rows.map((row) => row.user_id);
-      if (reportIds.length > 0) {
-        await this.insertAuditRows(tx, {
-          actorUserId: caller.userId,
-          tenantId,
-          action: 'member.reparent',
-          targetUserIds: reportIds,
-          details: {
-            old_manager_id: memberUserId,
-            new_manager_id: nextManager,
-            removed_manager_id: memberUserId,
-          },
-        });
-      }
-      await this.emitApprovalChanges(
-        tx,
-        tenantId,
-        requesterIds,
-        approvalBefore,
-        jobBefore,
-        caller.userId,
-      );
-    });
+        memberUserId,
+        caller,
+        logger: this.logger,
+      }),
+    );
   }
 
   /**
@@ -945,12 +771,12 @@ export class MembersService {
     const tenantId = caller.tenantId;
 
     await this.pgPool.withTransaction(async (tx) => {
-      await this.assertMayManageCompany(tx, caller, tenantId);
-      await this.assertCompanyExists(tx, tenantId);
+      await assertMayManageCompany(tx, caller, tenantId);
+      await assertCompanyExists(tx, tenantId);
       await tx.query('select public.attendance_lock_tenant($1, true)', [
         tenantId,
       ]);
-      await this.assertMayManageCompany(tx, caller, tenantId);
+      await assertMayManageCompany(tx, caller, tenantId);
 
       const memberRes = await tx.query<{
         id: string;
@@ -1002,18 +828,14 @@ export class MembersService {
 
       // Capture the requesters BEFORE the write so the before/after diff
       // walks the same set (the walk itself re-derives the current tree).
-      const requesterIds = await this.approvalRequesters(
-        tx,
-        tenantId,
-        memberUserId,
-      );
+      const requesterIds = await approvalRequesters(tx, tenantId, memberUserId);
       const { approval: approvalBefore, jobs: jobBefore } =
-        await this.captureApprovalSnapshots(tx, tenantId, requesterIds);
+        await captureApprovalSnapshots(tx, tenantId, requesterIds);
       await tx.query(
         `update public.memberships set manager_id = $2 where id = $1`,
         [member.id, targetManagerId],
       );
-      await this.insertAuditRows(tx, {
+      await insertAuditRows(tx, this.logger, {
         actorUserId: caller.userId,
         tenantId,
         action: 'member.manager_change',
@@ -1023,7 +845,7 @@ export class MembersService {
           new_manager_id: targetManagerId,
         },
       });
-      await this.emitApprovalChanges(
+      await emitApprovalChanges(
         tx,
         tenantId,
         requesterIds,
@@ -1034,97 +856,6 @@ export class MembersService {
     });
 
     return this.getMember(caller, memberUserId);
-  }
-
-  /**
-   * The pending-request requesters whose walk can move when `memberUserId`'s
-   * position changes: the member themself plus their subtree, captured
-   * BEFORE the write (24-3/CAP-4). A removal re-parents the reports, so this
-   * list is the only way the after-read can still see their requests.
-   *
-   * `adminAffected` widens it to every live member: an admin is the fallback
-   * approver for every request whose walk ends without a manager, and those
-   * requesters are not in the admin's subtree. The diff drops the ones whose
-   * set did not actually move.
-   */
-  private async approvalRequesters(
-    tx: PoolClient,
-    tenantId: string,
-    memberUserId: string,
-    adminAffected = false,
-  ): Promise<string[]> {
-    const subtree = await readSubtreeMemberIds(tx, tenantId, memberUserId);
-    const ids = affectedApprovalRequesters(memberUserId, subtree);
-    if (!adminAffected) return ids;
-    const active = await tx.query<{ user_id: string }>(
-      `select m.user_id from public.memberships m
-         join public.users u on u.id = m.user_id
-        where m.tenant_id = $1 and m.status = 'active' and not u.disabled`,
-      [tenantId],
-    );
-    return [...new Set([...ids, ...active.rows.map((row) => row.user_id)])];
-  }
-
-  /** One tree read, both entity snapshots (24-3 + 24-4). */
-  private async captureApprovalSnapshots(
-    tx: PoolClient,
-    tenantId: string,
-    requesterIds: string[],
-  ): Promise<{
-    approval: Map<string, PendingApprovalSnapshot>;
-    jobs: Map<string, PendingJobSnapshot>;
-  }> {
-    const tree = await loadApprovalTree(tx, tenantId);
-    const approval = await readPendingApprovalSnapshots(
-      tx,
-      tenantId,
-      requesterIds,
-      tree,
-    );
-    const jobs = await readPendingJobSnapshots(
-      tx,
-      tenantId,
-      requesterIds,
-      tree,
-    );
-    return { approval, jobs };
-  }
-
-  /**
-   * The set-difference notices for the SAME requesters, re-read after the
-   * write — leave and jobs both, so one tree write tells every affected
-   * approver about every pending request that moved.
-   */
-  private async emitApprovalChanges(
-    tx: PoolClient,
-    tenantId: string,
-    requesterIds: string[],
-    before: Map<string, PendingApprovalSnapshot>,
-    jobBefore: Map<string, PendingJobSnapshot>,
-    actorId: string,
-  ): Promise<void> {
-    const tree = await loadApprovalTree(tx, tenantId);
-    const after = await readPendingApprovalSnapshots(
-      tx,
-      tenantId,
-      requesterIds,
-      tree,
-    );
-    const jobAfter = await readPendingJobSnapshots(
-      tx,
-      tenantId,
-      requesterIds,
-      tree,
-    );
-    await emitApproverSetChanges(tx, tenantId, before, after, tree);
-    await emitJobApproverSetChanges(
-      tx,
-      tenantId,
-      jobBefore,
-      jobAfter,
-      tree,
-      actorId,
-    );
   }
 
   /** The company's hierarchy fields for the named members, in one query. */
@@ -1138,171 +869,26 @@ export class MembersService {
   }
 
   /**
-   * The caller check the former member functions ran: a live, enabled person
-   * who either is fenzit staff or manages THIS company. Repeated after the
-   * tenant lock, because the caller may have been demoted or removed while
-   * the transaction waited.
-   */
-  private async assertMayManageCompany(
-    tx: PoolClient,
-    caller: RequestUser,
-    tenantId: string,
-  ): Promise<void> {
-    const res = await tx.query<{
-      platform_admin: boolean;
-      disabled: boolean;
-      is_company_admin: boolean;
-    }>(
-      `select u.platform_admin, u.disabled, exists (
-         select 1 from public.memberships m
-          where m.user_id = u.id and m.tenant_id = $2
-            and m.status = 'active' and m.role = 'company_admin'
-       ) as is_company_admin
-         from public.users u
-        where u.id = $1`,
-      [caller.userId, tenantId],
-    );
-    const row = res.rows[0];
-    if (
-      !row ||
-      row.disabled ||
-      (!row.platform_admin && !row.is_company_admin)
-    ) {
-      throw new ForbiddenException({
-        error_code: ErrorCode.FORBIDDEN,
-        message: 'You do not have permission to do that',
-      });
-    }
-  }
-
-  private async assertCompanyExists(
-    tx: PoolClient,
-    tenantId: string,
-  ): Promise<void> {
-    const tenant = await tx.query(
-      'select 1 from public.tenants where id = $1',
-      [tenantId],
-    );
-    if (tenant.rowCount === 0) {
-      throw new NotFoundException({
-        error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'Not found',
-      });
-    }
-  }
-
-  /** Another admin who can actually sign in must remain. */
-  private async assertAnotherActiveAdmin(
-    tx: PoolClient,
-    tenantId: string,
-    memberRowId: string,
-  ): Promise<void> {
-    const others = await tx.query<{ n: number }>(
-      `select count(*)::int as n from public.memberships m
-         join public.users u on u.id = m.user_id
-        where m.tenant_id = $1 and m.role = 'company_admin'
-          and m.status = 'active' and m.id <> $2 and not u.disabled`,
-      [tenantId, memberRowId],
-    );
-    if ((others.rows[0]?.n ?? 0) === 0) {
-      throw new ConflictException({
-        error_code: ErrorCode.LAST_ADMIN,
-        message: 'The company must keep at least one active admin',
-      });
-    }
-  }
-
-  /**
-   * A direct audit insert, reproducing write_audit_row's column contract AND
-   * its guards (the actor exists and is enabled and holds this company, the
-   * target user exists) — the epic calls no function. One statement covers a
-   * whole re-parent fan-out, so a large team cannot blow the 10 s timeout.
-   */
-  private async insertAuditRows(
-    tx: PoolClient,
-    entry: {
-      actorUserId: string;
-      tenantId: string;
-      action: string;
-      targetUserIds: string[];
-      details: Record<string, unknown>;
-    },
-  ): Promise<void> {
-    if (entry.targetUserIds.length === 0) return;
-    // Reproduces write_audit_row's guards: a non-blank action of at most 80
-    // characters, a known un-disabled actor, live targets, and — for a company
-    // action — an actor who is platform staff or active in that company. The
-    // platform flag is read from the users row, never from the caller's JWT.
-    const action = entry.action.trim();
-    if (action.length === 0 || action.length > 80) {
-      this.logger.error('Refusing a blank or oversized audit action', {
-        action: entry.action,
-      });
-      throw new InternalServerErrorException({
-        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-        message: 'Failed to record the change',
-      });
-    }
-    const inserted = await tx.query(
-      `insert into public.audit_log
-         (actor_user_id, actor_is_platform_admin, tenant_id, action,
-          target_user_id, details)
-       select a.id, a.platform_admin, $2, $3, t.user_id, $5::jsonb
-         from public.users a
-         cross join unnest($4::uuid[]) as t(user_id)
-         join public.users tu on tu.id = t.user_id
-        where a.id = $1 and not a.disabled
-          and (a.platform_admin or exists (
-            select 1 from public.memberships m
-             where m.user_id = a.id and m.tenant_id = $2
-               and m.status = 'active'
-          ))`,
-      [
-        entry.actorUserId,
-        entry.tenantId,
-        action,
-        entry.targetUserIds,
-        JSON.stringify(entry.details),
-      ],
-    );
-    if (inserted.rowCount !== entry.targetUserIds.length) {
-      this.logger.error('Failed to write the membership audit rows', {
-        action: entry.action,
-        expected: entry.targetUserIds.length,
-        written: inserted.rowCount,
-      });
-      throw new InternalServerErrorException({
-        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-        message: 'Failed to record the change',
-      });
-    }
-  }
-
-  /**
    * The membership read behind GET/PATCH employment. Read straight from the
    * table by (user_id, tenant_id) with NO status filter: a removed member's
    * exit date is exactly what the owner fixes here, so unlike the member
    * lists this read must not hide removed rows.
    */
-  private async readEmploymentRow(
-    admin: ReturnType<SupabaseClientFactory['createAdmin']>,
+  private readEmploymentRow(
     tenantId: string,
     memberUserId: string,
   ): Promise<EmploymentRow | null> {
-    const { data, error } = await admin
-      .from('memberships')
-      .select(EMPLOYMENT_COLUMNS)
-      .eq('user_id', memberUserId)
-      .eq('tenant_id', tenantId)
-      .maybeSingle<EmploymentRow>();
-    if (error) {
-      this.logger.error('Failed to read the employment record:', { error });
-      throw new InternalServerErrorException({
-        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-        message: 'Failed to read the employment record',
+    return this.pgPool
+      .withTransaction((tx) => readEmploymentInTx(tx, tenantId, memberUserId))
+      .catch((err: unknown) => {
+        this.logger.error('Failed to read the employment record:', {
+          code: (err as { code?: string }).code,
+        });
+        throw new InternalServerErrorException({
+          error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+          message: 'Failed to read the employment record',
+        });
       });
-    }
-    return data ?? null;
   }
 
   async getEmployment(
@@ -1315,11 +901,7 @@ export class MembersService {
         message: 'Company setup required before managing members',
       });
     }
-    const row = await this.readEmploymentRow(
-      this.supabaseFactory.createAdmin(),
-      caller.tenantId,
-      memberUserId,
-    );
+    const row = await this.readEmploymentRow(caller.tenantId, memberUserId);
     if (!row) {
       throw new NotFoundException({
         error_code: ErrorCode.RESOURCE_NOT_FOUND,
@@ -1350,158 +932,45 @@ export class MembersService {
       });
     }
     const tenantId = caller.tenantId;
-    const admin = this.supabaseFactory.createAdmin();
-    const row = await this.readEmploymentRow(admin, tenantId, memberUserId);
-    if (!row) {
-      throw new NotFoundException({
-        error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'The person is not a member of this company',
-      });
-    }
-
-    // 1. Dates must name real calendar days (2026-02-30 is not one).
-    const parsedDates = new Map<string, string | null | undefined>();
-    for (const [dtoKey, column] of EMPLOYMENT_DATE_FIELDS) {
-      const parsed = normalisedDate(dto[dtoKey]);
-      if (
-        parsed === null &&
-        dto[dtoKey] !== null &&
-        dto[dtoKey] !== undefined
-      ) {
-        throw new UnprocessableEntityException({
-          error_code: ErrorCode.VALIDATION_ERROR,
-          message: `${String(dtoKey)} is not a real calendar date — write it as YYYY-MM-DD`,
-        });
-      }
-      parsedDates.set(column, parsed);
-    }
-
-    // 2. The employee code is permanent: null or blank is an attempted clear.
-    const newCode = normalisedText(dto.employeeCode);
-    if (newCode === null && dto.employeeCode !== undefined) {
-      throw new UnprocessableEntityException({
-        error_code: ErrorCode.VALIDATION_ERROR,
-        message:
-          'The employee code is permanent — it can be edited but never removed',
-      });
-    }
-
-    // 3. Exit rules on the post-write state.
-    const resultJoin =
-      parsedDates.get('join_date') === undefined
-        ? row.join_date
-        : (parsedDates.get('join_date') ?? null);
-    const resultExit =
-      parsedDates.get('exit_date') === undefined
-        ? row.exit_date
-        : (parsedDates.get('exit_date') ?? null);
-    if (resultExit !== null && resultJoin === null) {
-      throw new UnprocessableEntityException({
-        error_code: ErrorCode.VALIDATION_ERROR,
-        message:
-          'An exit date needs a joining date — set the joining date first',
-      });
-    }
-    if (resultExit !== null && resultJoin !== null && resultExit < resultJoin) {
-      throw new UnprocessableEntityException({
-        error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'The exit date cannot be before the joining date',
-      });
-    }
-
-    // The payload is built column by column — the body is never spread onto
-    // the update, so a future DTO field cannot silently become a column write.
-    const updates: Record<string, string | null> = {};
-    const changedFields: string[] = [];
-    const put = (column: keyof EmploymentRow, value: string | null) => {
-      if (row[column] === value) return;
-      updates[column] = value;
-      changedFields.push(column);
-    };
-
-    if (newCode !== undefined && newCode !== row.employee_code) {
-      updates['employee_code'] = newCode;
-      changedFields.push('employee_code');
-    }
-    for (const [, column] of EMPLOYMENT_DATE_FIELDS) {
-      const parsed = parsedDates.get(column);
-      if (parsed !== undefined) put(column, parsed);
-    }
-    for (const [dtoKey, column] of EMPLOYMENT_TEXT_FIELDS) {
-      const value = normalisedText(dto[dtoKey]);
-      if (value !== undefined) put(column, value);
-    }
-
-    // A save that changes nothing writes no row and no audit entry.
-    if (changedFields.length === 0) {
-      return toEmploymentView(row);
-    }
-
-    // 4. A changed code must stay unique inside this company. The probe
-    //    names the conflict; the unique-violation mapping below is the
-    //    backstop for a race between the probe and the write.
-    if (updates['employee_code'] !== undefined) {
-      const { data: clash, error: probeError } = await admin
-        .from('memberships')
-        .select('user_id')
-        .eq('tenant_id', tenantId)
-        .eq('employee_code', updates['employee_code'])
-        .maybeSingle<{ user_id: string }>();
-      if (probeError) {
-        this.logger.error('Failed to probe the employee code:', {
-          error: probeError,
-        });
-        throw new InternalServerErrorException({
-          error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-          message: 'Failed to save the employment record',
-        });
-      }
-      if (clash && clash.user_id !== memberUserId) {
-        throw new ConflictException({
-          error_code: ErrorCode.DUPLICATE_RESOURCE,
-          message: `Employee code ${updates['employee_code']} is already used by another member of your company`,
-        });
-      }
-    }
-
-    const { data: updated, error: updateError } = await admin
-      .from('memberships')
-      .update(updates)
-      .eq('user_id', memberUserId)
-      .eq('tenant_id', tenantId)
-      .select(EMPLOYMENT_COLUMNS)
-      .single<EmploymentRow>();
-    if (updateError) {
-      if (updateError.code === '23505') {
-        throw new ConflictException({
-          error_code: ErrorCode.DUPLICATE_RESOURCE,
-          message: `Employee code ${updates['employee_code']} is already used by another member of your company`,
-        });
-      }
-      if (updateError.code === 'PGRST116') {
-        // The member was deleted between this read and the write.
+    // Read, rules, code probe and write in one transaction on the pg path the
+    // import uses too (plan 5 P3): one error mapping for both.
+    const saved = await this.pgPool.withTransaction(async (tx) => {
+      const row = await readEmploymentInTx(tx, tenantId, memberUserId);
+      if (!row) {
         throw new NotFoundException({
           error_code: ErrorCode.RESOURCE_NOT_FOUND,
           message: 'The person is not a member of this company',
         });
       }
-      if (updateError.code === '23514') {
-        // A CHECK backstop tripped: another writer moved join/exit between
-        // this read and the write.
-        throw new ConflictException({
-          error_code: ErrorCode.EMPLOYMENT_RECORD_CHANGED,
-          message:
-            'The employment record changed since it was read — reload and try again',
-        });
+      // Rules and changed columns: employment-write.ts holds the one copy.
+      const update = buildEmploymentUpdate(row, dto, istTodayIso());
+      // A save that changes nothing writes no row and no audit entry.
+      if (update.changedFields.length === 0) return { row, updated: null };
+      // A changed code must stay unique inside this company. The probe names
+      // the conflict; the write's 23505 mapping backstops a race.
+      const code = update.updates['employee_code'];
+      if (code !== undefined) {
+        const clash = await tx.query<{ user_id: string }>(
+          `select user_id::text as user_id from public.memberships
+            where tenant_id = $1 and employee_code = $2`,
+          [tenantId, code],
+        );
+        const other = clash.rows[0];
+        if (other && other.user_id !== memberUserId) {
+          throw duplicateCodeConflict(String(code));
+        }
       }
-      this.logger.error('Failed to save the employment record:', {
-        error: updateError,
-      });
-      throw new InternalServerErrorException({
-        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-        message: 'Failed to save the employment record',
-      });
-    }
+      const updated = await writeEmploymentInTx(
+        tx,
+        tenantId,
+        memberUserId,
+        update,
+      );
+      return { row, updated, changedFields: update.changedFields };
+    });
+    if (!saved.updated) return toEmploymentView(saved.row);
+    const { row, updated, changedFields } = saved;
+    const admin = this.supabaseFactory.createAdmin();
 
     // Audit: what changed, never the values behind it (no PAN, DOB or bank
     // details are copied into the log). A failed audit entry must not undo

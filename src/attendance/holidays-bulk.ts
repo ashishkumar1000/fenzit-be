@@ -1,8 +1,10 @@
 import ExcelJS from 'exceljs';
 import {
-  HOLIDAY_DESCRIPTION_MAX,
-  HOLIDAY_NAME_MAX,
-} from './dto/holiday.dto';
+  cellText,
+  dateCellToIso,
+  readDateCell,
+} from '../common/spreadsheet/cell-read';
+import { HOLIDAY_DESCRIPTION_MAX, HOLIDAY_NAME_MAX } from './dto/holiday.dto';
 
 /**
  * The bulk-holiday sheet (console redesign 2026-11-26): the BE generates the
@@ -39,7 +41,9 @@ export interface HolidayBulkRowError {
 
 export class HolidayBulkParseError extends Error {
   constructor(readonly errors: HolidayBulkRowError[]) {
-    super(`The sheet has ${errors.length} problem${errors.length === 1 ? '' : 's'}`);
+    super(
+      `The sheet has ${errors.length} problem${errors.length === 1 ? '' : 's'}`,
+    );
     this.name = 'HolidayBulkParseError';
   }
 }
@@ -79,18 +83,22 @@ export async function buildHolidayTemplate(
   const sheet = workbook.addWorksheet(DATA_SHEET);
   const reference = workbook.addWorksheet(REFERENCE_SHEET);
 
-  sheet.columns = [
-    { width: 14 },
-    { width: 34 },
-    { width: 42 },
-    { width: 38 },
-  ];
+  sheet.columns = [{ width: 14 }, { width: 34 }, { width: 42 }, { width: 38 }];
   const header = sheet.getRow(1);
-  header.values = ['Date', 'Holiday Name', 'Description (optional)', 'Offices (optional)'];
+  header.values = [
+    'Date',
+    'Holiday Name',
+    'Description (optional)',
+    'Offices (optional)',
+  ];
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   header.height = 22;
   header.eachCell((cell) => {
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2148DD' } };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF2148DD' },
+    };
     cell.alignment = { vertical: 'middle' };
   });
   sheet.getCell('A1').note =
@@ -174,14 +182,17 @@ export async function parseHolidayWorkbook(
     workbook = new ExcelJS.Workbook();
     // exceljs's own .d.ts pins an older global Buffer shape than the repo's
     // @types/node — the cast names exceljs's contract, not a weakening.
-    await workbook.xlsx.load(file as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    await workbook.xlsx.load(
+      file as unknown as Parameters<typeof workbook.xlsx.load>[0],
+    );
   } catch {
     throw new HolidayBulkParseError([
       {
         row: 0,
         date: null,
         name: null,
-        message: 'This file could not be read as an Excel (.xlsx) sheet. Download the template and fill it.',
+        message:
+          'This file could not be read as an Excel (.xlsx) sheet. Download the template and fill it.',
       },
     ]);
   }
@@ -223,13 +234,17 @@ export async function parseHolidayWorkbook(
     const name = cellText(nameCell);
     const description = cellText(descriptionCell);
     const officesRaw = cellText(officesCell);
-    const whollyEmpty = dateCell === null && name === null && officesRaw === null;
+    const whollyEmpty =
+      dateCell === null && name === null && officesRaw === null;
     if (whollyEmpty) return; // a blank filler row is not a problem
 
     // The error table names the row by its sheet position.
     const problem = (message: string): HolidayBulkRowError => ({
       row: rowNumber,
-      date: typeof dateCell === 'object' && dateCell instanceof Date ? dateCellToIso(dateCell) : null,
+      date:
+        typeof dateCell === 'object' && dateCell instanceof Date
+          ? dateCellToIso(dateCell)
+          : null,
       name,
       message,
     });
@@ -238,7 +253,11 @@ export async function parseHolidayWorkbook(
       // One cap error for the sheet, not one per row past the cap — a
       // 10k-row sheet would otherwise return ten thousand messages.
       if (!capReported) {
-        errors.push(problem(`The sheet holds more than ${MAX_BULK_ROWS} holidays — upload the rest in a second sheet.`));
+        errors.push(
+          problem(
+            `The sheet holds more than ${MAX_BULK_ROWS} holidays — upload the rest in a second sheet.`,
+          ),
+        );
         capReported = true;
       }
       return;
@@ -246,24 +265,48 @@ export async function parseHolidayWorkbook(
 
     const date = readDateCell(dateCell);
     if (date === null) {
-      errors.push(problem('Use the date as 2026-08-15 (or let Excel format the cell as a date).'));
+      errors.push(
+        problem(
+          'Use the date as 2026-08-15 (or let Excel format the cell as a date).',
+        ),
+      );
       return;
     }
     if (name === null) {
-      errors.push({ row: rowNumber, date, name: null, message: 'Give the holiday a name.' });
+      errors.push({
+        row: rowNumber,
+        date,
+        name: null,
+        message: 'Give the holiday a name.',
+      });
       return;
     }
     if (name.length > HOLIDAY_NAME_MAX) {
-      errors.push({ row: rowNumber, date, name, message: `The name is over ${HOLIDAY_NAME_MAX} letters — shorten it.` });
+      errors.push({
+        row: rowNumber,
+        date,
+        name,
+        message: `The name is over ${HOLIDAY_NAME_MAX} letters — shorten it.`,
+      });
       return;
     }
     if (description !== null && description.length > HOLIDAY_DESCRIPTION_MAX) {
-      errors.push({ row: rowNumber, date, name, message: `The description is over ${HOLIDAY_DESCRIPTION_MAX} letters — shorten it.` });
+      errors.push({
+        row: rowNumber,
+        date,
+        name,
+        message: `The description is over ${HOLIDAY_DESCRIPTION_MAX} letters — shorten it.`,
+      });
       return;
     }
     const earlierRow = seenDates.get(date);
     if (earlierRow !== undefined) {
-      errors.push({ row: rowNumber, date, name, message: `This date is already on row ${earlierRow} of this sheet.` });
+      errors.push({
+        row: rowNumber,
+        date,
+        name,
+        message: `This date is already on row ${earlierRow} of this sheet.`,
+      });
       return;
     }
 
@@ -273,95 +316,4 @@ export async function parseHolidayWorkbook(
 
   if (errors.length > 0) throw new HolidayBulkParseError(errors);
   return rows;
-}
-
-/** Trims a cell into text; null when the cell carries nothing readable. */
-function cellText(value: ExcelJS.CellValue): string | null {
-  if (value === null || value === undefined) return null;
-  if (value instanceof Date) return dateCellToIso(value);
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed === '' ? null : trimmed;
-  }
-  if (typeof value === 'number') return String(value);
-  if (typeof value === 'object') {
-    if ('richText' in value && Array.isArray(value.richText)) {
-      return joinRichText(value.richText);
-    }
-    if ('text' in value && value.text !== undefined && value.text !== null) {
-      // hyperlink cells
-      const trimmed = String(value.text).trim();
-      return trimmed === '' ? null : trimmed;
-    }
-    if ('result' in value) {
-      // formula cells — read the cached result
-      return cellText((value as { result: ExcelJS.CellValue }).result);
-    }
-  }
-  return null;
-}
-
-function joinRichText(parts: { text?: string }[]): string | null {
-  const joined = parts.map((part) => part.text ?? '').join('').trim();
-  return joined === '' ? null : joined;
-}
-
-/**
- * A date cell → YYYY-MM-DD, or null when it is not a real date. ExcelJS
- * surfaces date-formatted cells as JS Dates; the serial-based conversion can
- * land on UTC midnight or local midnight depending on the producer, so read
- * whichever parts the value itself declares (a zero-UTC-time reads UTC parts,
- * anything else reads local parts).
- */
-function readDateCell(value: ExcelJS.CellValue): string | null {
-  if (value instanceof Date) return dateCellToIso(value);
-  const text = cellText(value);
-  if (text === null) return null;
-
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
-  if (iso !== null) {
-    return normalizeParts(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  }
-  // D/M/YYYY — the day-first form India writes by hand. D-M and D/M/Y2 too.
-  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/.exec(text);
-  if (dmy !== null) {
-    const yearRaw = Number(dmy[3]);
-    const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
-    return normalizeParts(year, Number(dmy[2]), Number(dmy[1]));
-  }
-  // A bare Excel date serial (a number in a date column lost its format) —
-  // bounded to 1950–2099 (serials 18264–73050). Floor the DAY count first:
-  // a fractional serial is time-of-day, and rounding it into the ms value
-  // misses UTC midnight → dateCellToIso falls back to LOCAL parts, which a
-  // non-UTC server reads as a shifted date.
-  const serial = /^\d{4,6}(\.\d+)?$/.test(text) ? Number(text) : null;
-  if (serial !== null && serial >= 18264 && serial <= 73050) {
-    return dateCellToIso(new Date(Math.floor(serial - 25569) * 86400000));
-  }
-  return null;
-}
-
-function dateCellToIso(value: Date): string | null {
-  const utcMidnight =
-    value.getUTCHours() === 0 &&
-    value.getUTCMinutes() === 0 &&
-    value.getUTCSeconds() === 0;
-  const year = utcMidnight ? value.getUTCFullYear() : value.getFullYear();
-  const month = utcMidnight ? value.getUTCMonth() + 1 : value.getMonth() + 1;
-  const day = utcMidnight ? value.getUTCDate() : value.getDate();
-  return normalizeParts(year, month, day);
-}
-
-/** YYYY-MM-DD only when the parts name a REAL calendar date (no rollover). */
-function normalizeParts(year: number, month: number, day: number): string | null {
-  const probe = new Date(Date.UTC(year, month - 1, day));
-  if (
-    probe.getUTCFullYear() !== year ||
-    probe.getUTCMonth() !== month - 1 ||
-    probe.getUTCDate() !== day
-  ) {
-    return null;
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${String(year).padStart(4, '0')}-${pad(month)}-${pad(day)}`;
 }

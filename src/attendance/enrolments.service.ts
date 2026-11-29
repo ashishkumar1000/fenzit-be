@@ -171,43 +171,56 @@ export class EnrolmentsService {
   ): Promise<AccessStateResponse> {
     const tenantId = requireTenant(user);
     return this.inTransaction(async (tx) => {
-      const today = await this.openLifecycle(tx, tenantId, employeeId);
-      // AD-8 step 1: a past date is clamped to today, never a 422.
-      const start =
-        dto.startDate && dto.startDate > today ? dto.startDate : today;
-
-      await this.requireTenantEmployee(tx, tenantId, employeeId);
-      const office = await readOffice(tx, tenantId, dto.officeId);
-      if (office.archived_at) {
-        throw this.archivedOffice(office.name);
-      }
-
-      // Assignments first: the guard validates the full invariant at
-      // COMMIT, so both halves land together — this order just keeps any
-      // statement-level failure from ever leaving an assignment behind.
-      await this.applyPlan(
-        tx,
-        employeeId,
-        dto.officeId,
-        tenantId,
-        start,
-        true,
-        true,
-      );
-      await this.applyPlan(
-        tx,
-        employeeId,
-        dto.officeId,
-        tenantId,
-        start,
-        true,
-        false,
-      );
-
+      await this.enrolInTx(tx, tenantId, employeeId, dto);
       return toAccessStateResponse(
         await readAccessState(tx, tenantId, employeeId),
       );
     });
+  }
+
+  /**
+   * The enrolment writes, inside the caller's transaction (plan 5 scope 3).
+   * The import calls this per row and owns the commit, so the coverage
+   * trigger's 23514 surfaces at its COMMIT and the row runner maps it.
+   */
+  async enrolInTx(
+    tx: Tx,
+    tenantId: string,
+    employeeId: string,
+    dto: SetEnrolmentDto,
+  ): Promise<void> {
+    const today = await this.openLifecycle(tx, tenantId, employeeId);
+    // AD-8 step 1: a past date is clamped to today, never a 422.
+    const start =
+      dto.startDate && dto.startDate > today ? dto.startDate : today;
+
+    await this.requireTenantEmployee(tx, tenantId, employeeId);
+    const office = await readOffice(tx, tenantId, dto.officeId);
+    if (office.archived_at) {
+      throw this.archivedOffice(office.name);
+    }
+
+    // Assignments first: the guard validates the full invariant at COMMIT, so
+    // both halves land together — this order just keeps any statement-level
+    // failure from ever leaving an assignment behind.
+    await this.applyPlan(
+      tx,
+      employeeId,
+      dto.officeId,
+      tenantId,
+      start,
+      true,
+      true,
+    );
+    await this.applyPlan(
+      tx,
+      employeeId,
+      dto.officeId,
+      tenantId,
+      start,
+      true,
+      false,
+    );
   }
 
   /**

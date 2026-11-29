@@ -25,7 +25,7 @@ const UUID_V4_RE =
  * data always gives the same text whatever order its keys were written in.
  * Keys with an `undefined` value are dropped, as JSON.stringify does.
  */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalJson(item ?? null)).join(',')}]`;
   }

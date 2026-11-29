@@ -33,4 +33,10 @@ export function acceptXlsxBody(fastify: ParserHost): void {
     { parseAs: 'buffer', bodyLimit: 10 * 1024 * 1024 },
     (_req, body, done) => done(null, body),
   );
+  // The employee import also accepts a .csv with the same headers (plan 4).
+  fastify.addContentTypeParser(
+    /^text\/csv(;|$)/,
+    { parseAs: 'buffer', bodyLimit: 10 * 1024 * 1024 },
+    (_req, body, done) => done(null, body),
+  );
 }

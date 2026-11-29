@@ -1949,72 +1949,71 @@ describe('MembersService', () => {
 
   describe('employment (CAP-13)', () => {
     /**
-     * The employment endpoints talk to the memberships TABLE (not a database
-     * function). This stand-in recognises each builder by what it does — a
-     * write is an update, a `select('user_id')` is the employee-code probe,
-     * anything else is the row read — and answers with the matching result.
+     * The employment endpoints read and write the memberships TABLE over pg
+     * (not a database function), in one transaction. This stand-in recognises
+     * each statement by what it does — an update is the write, a select on
+     * employee_code is the code probe, anything else is the row read — and
+     * answers with the matching result. The audit entry still goes through
+     * the admin client's write_audit_row.
      */
     function buildEmployment(
       opts: {
         row?: Record<string, unknown> | null;
         probeRow?: { user_id: string } | null;
         updateResult?: Record<string, unknown> | null;
-        updateError?: { code?: string; message?: string } | null;
+        updateError?: {
+          code?: string;
+          constraint?: string;
+          message?: string;
+        } | null;
         rpcResult?: { data: unknown; error: unknown };
         rpcRejects?: unknown;
       } = {},
     ) {
       const updatesPayloads: Array<Record<string, unknown>> = [];
       const stepLog: string[] = [];
-
-      const mkBuilder = () => {
-        const b: Record<string, unknown> = {};
-        let selectArg: unknown = null;
-        let updated = false;
-        for (const name of ['eq', 'neq', 'in', 'order', 'limit', 'lt', 'or']) {
-          b[name] = jest.fn((...args: unknown[]) => {
-            stepLog.push(`${name}(${JSON.stringify(args)})`);
-            return b;
-          });
-        }
-        b['select'] = jest.fn((...args: unknown[]) => {
-          selectArg = args[0];
-          stepLog.push(`select(${JSON.stringify(args)})`);
-          return b;
-        });
-        b['update'] = jest.fn((payload: Record<string, unknown>) => {
-          updated = true;
-          stepLog.push(`update(${JSON.stringify(payload)})`);
-          updatesPayloads.push(payload);
-          return b;
-        });
-        b['maybeSingle'] = jest.fn(() => b);
-        b['single'] = jest.fn(() => b);
-        b['then'] = (resolve: (v: unknown) => void) => {
-          if (updated) {
-            resolve({
-              data: opts.updateResult ?? null,
-              error: opts.updateError ?? null,
-            });
-            return;
+      const from = jest.fn();
+      const tx = {
+        query: jest.fn((sql: string, params: unknown[] = []) => {
+          from();
+          stepLog.push(`${sql} ${JSON.stringify(params)}`);
+          if (sql.includes('update public.memberships')) {
+            const cols = [...sql.matchAll(/(\w+) = \$(\d+)/g)]
+              .filter(([, , n]) => Number(n) >= 3)
+              .map(([, c]) => c);
+            const payload: Record<string, unknown> = {};
+            cols.forEach((c, k) => (payload[c] = params[k + 2]));
+            updatesPayloads.push(payload);
+            if (opts.updateError) {
+              return Promise.reject(
+                Object.assign(
+                  new Error(opts.updateError.message),
+                  opts.updateError,
+                ),
+              );
+            }
+            const r = opts.updateResult ?? null;
+            return Promise.resolve({ rows: r ? [r] : [], rowCount: r ? 1 : 0 });
           }
-          if (selectArg === 'user_id') {
-            resolve({ data: opts.probeRow ?? null, error: null });
-            return;
+          if (sql.includes('employee_code = $2')) {
+            const r = opts.probeRow ?? null;
+            return Promise.resolve({ rows: r ? [r] : [], rowCount: r ? 1 : 0 });
           }
-          resolve({ data: opts.row ?? null, error: null });
-        };
-        return b;
+          const r = opts.row ?? null;
+          return Promise.resolve({ rows: r ? [r] : [], rowCount: r ? 1 : 0 });
+        }),
       };
-
-      const from = jest.fn(() => mkBuilder());
+      const pg = {
+        withTransaction: (work: (client: unknown) => Promise<unknown>) =>
+          work(tx),
+      } as unknown as PgPoolFactory;
       const rpc =
         opts.rpcRejects !== undefined
           ? jest.fn().mockRejectedValue(opts.rpcRejects)
           : jest
               .fn()
               .mockResolvedValue(opts.rpcResult ?? { data: null, error: null });
-      const admin = { from, rpc };
+      const admin = { rpc };
       const factory = {
         createAdmin: jest.fn(() => admin),
       } as unknown as jest.Mocked<SupabaseClientFactory>;
@@ -2024,6 +2023,7 @@ describe('MembersService', () => {
       const service = new MembersService(
         factory,
         storage as unknown as StorageService,
+        pg,
       );
       return { service, from, rpc, updatesPayloads, stepLog };
     }
@@ -2082,13 +2082,11 @@ describe('MembersService', () => {
     it('get — reads by user AND company with no status filter, so a removed member is served', async () => {
       const { service, stepLog } = buildEmployment({ row: employmentRow() });
       await service.getEmployment(companyAdmin, 'member-1');
+      expect(stepLog.join('\n')).toContain('user_id = $1 and tenant_id = $2');
       expect(stepLog.join('\n')).toContain(
-        JSON.stringify(['user_id', 'member-1']),
+        JSON.stringify(['member-1', 'tenant-A']),
       );
-      expect(stepLog.join('\n')).toContain(
-        JSON.stringify(['tenant_id', 'tenant-A']),
-      );
-      expect(stepLog.join('\n')).not.toContain('neq');
+      expect(stepLog.join('\n')).not.toContain('status');
     });
 
     it('get — answers 404 when the person is not a member of the caller company', async () => {
@@ -2306,7 +2304,7 @@ describe('MembersService', () => {
       expect(body).toMatchObject({ error_code: 'DUPLICATE_RESOURCE' });
       expect(String(body['message'])).toContain('EMP-002');
       expect(from).toHaveBeenCalledTimes(2); // read + probe, no write
-      expect(stepLog.join('\n')).not.toContain('.update(');
+      expect(stepLog.join('\n')).not.toContain('update public.memberships');
     });
 
     it('a 23505 unique violation that slips past the probe still answers the 409', async () => {
@@ -2314,6 +2312,7 @@ describe('MembersService', () => {
         row: employmentRow(),
         updateError: {
           code: '23505',
+          constraint: 'memberships_tenant_employee_code_key',
           message:
             'duplicate key value violates unique constraint "memberships_tenant_employee_code_key"',
         },
@@ -2360,7 +2359,7 @@ describe('MembersService', () => {
     it('a member deleted between the read and the write answers 404, not a 500', async () => {
       const { service } = buildEmployment({
         row: employmentRow(),
-        updateError: { code: 'PGRST116', message: 'no rows returned' },
+        updateResult: null, // the update matched no row
       });
       const { status, body } = await employmentErrorOf(() =>
         service.updateEmployment(companyAdmin, 'member-1', {
@@ -2374,7 +2373,11 @@ describe('MembersService', () => {
     it('a CHECK the write tripped on a stale read answers 409 with a reload hint', async () => {
       const { service } = buildEmployment({
         row: employmentRow(),
-        updateError: { code: '23514', message: 'check constraint violated' },
+        updateError: {
+          code: '23514',
+          constraint: 'memberships_exit_not_before_join_check',
+          message: 'check constraint violated',
+        },
       });
       const { status, body } = await employmentErrorOf(() =>
         service.updateEmployment(companyAdmin, 'member-1', {
