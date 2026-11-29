@@ -11,6 +11,7 @@ export interface ImportHistoryItem {
   failed: number;
   skipped: number;
   undoneAt: string | null;
+  undoneByName: string | null;
 }
 
 export interface ImportHistoryPage {
@@ -73,13 +74,15 @@ export async function readImportHistory(
     failed_count: number;
     skipped_count: number;
     undone_at: Date | null;
+    undone_by_name: string | null;
   }>(
     `select b.id::text as id, b.file_name, u.name as created_by_name, b.created_at,
             b.created_at::text as cursor_at,
             b.status, b.total_rows, b.created_count, b.failed_count, b.skipped_count,
-            b.undone_at
+            b.undone_at, uu.name as undone_by_name
        from public.employee_import_batches b
        left join public.users u on u.id = b.created_by
+       left join public.users uu on uu.id = b.undone_by
       where b.tenant_id = $1
         and ($2::timestamptz is null or (b.created_at, b.id) < ($2::timestamptz, $3::uuid))
       order by b.created_at desc, b.id desc
@@ -101,6 +104,7 @@ export async function readImportHistory(
       failed: r.failed_count,
       skipped: r.skipped_count,
       undoneAt: r.undone_at ? r.undone_at.toISOString() : null,
+      undoneByName: r.undone_by_name ?? null,
     })),
     nextCursor: hasMore && last ? encodeCursor(last.cursor_at, last.id) : null,
   };
