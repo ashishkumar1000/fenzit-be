@@ -127,14 +127,15 @@ export class PlacesController {
     return this.placesService.reverse(user, query.lat, query.lng);
   }
 
-  // Staff-only (user.manage): the bulk-import screen geocodes typed addresses
-  // on the staff member's own account, not on a company's. Owners get 403.
+  // The bulk-import screen's forward lookup. It sits on the controller's own
+  // permission (`places.search`), the same grant as the three routes above:
+  // company owners and Fenzit staff hold it, employees and viewers do not.
   @Get('geocode')
-  @Can('user.manage')
+  @Can('places.search')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Forward geocode a typed address into coordinates (staff bulk import)',
+      'Forward geocode a typed address into coordinates (bulk customer import)',
   })
   @ApiResponse({
     status: 200,
@@ -143,7 +144,11 @@ export class PlacesController {
     type: GeocodeResponseDto,
   })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
-  @ApiResponse({ status: 403, description: 'Forbidden — staff only' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Forbidden — needs places.search (held by a company owner and by Fenzit staff)',
+  })
   @ApiResponse({
     status: 422,
     description: 'Validation error — address empty or too long',

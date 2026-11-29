@@ -3,8 +3,10 @@ import {
   createHarness,
   goodRow,
   staffUser,
+  ownerUser,
   COMPANY_A,
   STAFF_ID,
+  OWNER_ID,
   IDEMPOTENCY_KEY,
   Harness,
 } from './import-test.harness';
@@ -117,6 +119,56 @@ describe('ImportCommitService (QA)', () => {
         p_target_user: null,
         p_details: { batch_id: out.batchId, created: 2, updated: 0, failed: 0 },
       });
+    });
+
+    it('credits the owner, not staff, when the owner runs their own import', async () => {
+      const out = await h.commit.commit(
+        ownerUser(COMPANY_A),
+        {
+          rows: [goodRow({ phone: '9876543210' })],
+          defaultCountryCode: '+91',
+        },
+        IDEMPOTENCY_KEY,
+      );
+      expect(h.db.auditRows).toHaveLength(1);
+      expect(h.db.auditRows[0]).toMatchObject({
+        p_actor: OWNER_ID,
+        p_action: 'Imported 1 customer from a sheet',
+        p_tenant_id: COMPANY_A,
+        p_target_user: null,
+        p_details: { batch_id: out.batchId, created: 1, updated: 0, failed: 0 },
+      });
+    });
+
+    it('pluralises the owner wording for more than one customer', async () => {
+      await h.commit.commit(
+        ownerUser(COMPANY_A),
+        {
+          rows: [
+            goodRow({ phone: '9876543210' }),
+            goodRow({ phone: '9123456789' }),
+          ],
+          defaultCountryCode: '+91',
+        },
+        IDEMPOTENCY_KEY,
+      );
+      expect(h.db.auditRows[0].p_action).toBe(
+        'Imported 2 customers from a sheet',
+      );
+    });
+
+    it('keeps the staff wording, in the singular for one customer', async () => {
+      await h.commit.commit(
+        staffUser(COMPANY_A),
+        {
+          rows: [goodRow({ phone: '9876543210' })],
+          defaultCountryCode: '+91',
+        },
+        IDEMPOTENCY_KEY,
+      );
+      expect(h.db.auditRows[0].p_action).toBe(
+        'Fenzit staff imported 1 customer',
+      );
     });
 
     it('counts updated rows in N, and failed rows not at all (N = created + updated)', async () => {

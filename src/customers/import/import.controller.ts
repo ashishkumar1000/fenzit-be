@@ -24,10 +24,17 @@ import type { RequestUser } from '../../common/interfaces/request-user.interface
 import { Can } from '../../common/decorators/can.decorator';
 
 /**
- * Staff-only bulk customer import (SPEC-owner-bulk-customer-import).
- * `@Can('user.manage')` is platform-only, so company owners and employees
- * get 403. Do not add a company permission here: multiple @Can permissions
- * are OR, and a company admin would pass the company one.
+ * Bulk customer import (SPEC-owner-bulk-customer-import). A company's own
+ * owner reaches it from the Customers tab, Fenzit staff from Inspect Person:
+ * `@Can('customer.write')` is held by a company admin and by a platform admin,
+ * and by neither an employee nor a viewer.
+ *
+ * The tenant is the request user's own — a member's from their membership, a
+ * platform admin's from X-Company-Id. A member's header is ignored by the
+ * guard, so an owner can never write into another company.
+ *
+ * Do not add a second permission here: multiple @Can permissions are OR, and
+ * a viewer would pass `customer.read` while holding no write.
  */
 @ApiTags('Customers')
 @ApiBearerAuth()
@@ -39,19 +46,24 @@ export class ImportController {
   ) {}
 
   @Post('validate')
-  @Can('user.manage')
+  @Can('customer.write')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Validate a staff import sheet (stateless, never writes): per-row values, reasons and duplicate flags',
+      'Validate an import sheet (stateless, never writes): per-row values, reasons and duplicate flags',
   })
   @ApiResponse({ status: 200, description: 'Per-row status and summary' })
-  @ApiResponse({
-    status: 400,
-    description: 'Company not set up (no X-Company-Id)',
-  })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
-  @ApiResponse({ status: 403, description: 'Forbidden — staff only' })
+  @ApiResponse({
+    status: 402,
+    description:
+      'Subscription expired — the owner cannot make changes until it is renewed',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Forbidden — needs customer.write (held by a company owner and by Fenzit staff)',
+  })
   @ApiResponse({
     status: 422,
     description:
@@ -65,11 +77,11 @@ export class ImportController {
   }
 
   @Post('commit')
-  @Can('user.manage')
+  @Can('customer.write')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Commit a staff import sheet: insert new customers, update the customer matched by phone (filled fields only), report failed rows. Replays with the same X-Idempotency-Key return the first answer.',
+      'Commit an import sheet: insert new customers, update the customer matched by phone (filled fields only), report failed rows. Replays with the same X-Idempotency-Key return the first answer.',
   })
   @ApiHeader({
     name: 'X-Idempotency-Key',
@@ -82,12 +94,17 @@ export class ImportController {
     description:
       'Batch id, per-row status (created, updated or failed) and summary',
   })
-  @ApiResponse({
-    status: 400,
-    description: 'Company not set up (no X-Company-Id)',
-  })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
-  @ApiResponse({ status: 403, description: 'Forbidden — staff only' })
+  @ApiResponse({
+    status: 402,
+    description:
+      'Subscription expired — the owner cannot make changes until it is renewed',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Forbidden — needs customer.write (held by a company owner and by Fenzit staff)',
+  })
   @ApiResponse({
     status: 422,
     description:

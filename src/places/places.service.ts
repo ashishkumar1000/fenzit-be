@@ -39,9 +39,10 @@ export const RESOLVE_RATE_LIMIT_MAX = 10;
 export const REVERSE_RATE_LIMIT_WINDOW_SECONDS = 60;
 export const REVERSE_RATE_LIMIT_MAX = 10;
 
-// Bulk-import forward geocode budget (CAP-3). Per staff user, not per tenant:
-// a staff member works across many companies, and the limit protects the
-// Google key from a runaway script. Override via PLACES_GEOCODE_RATE_LIMIT_*.
+// Bulk-import forward geocode budget (CAP-3). Per user, not per tenant: Fenzit
+// staff work across many companies, an owner looks up their own sheet, and the
+// limit protects the Google key from a runaway script. Override via
+// PLACES_GEOCODE_RATE_LIMIT_*.
 /** Joins the filled parts with commas. Blank parts are left out. */
 function joinParts(parts: string[]): string {
   return parts.filter((part) => part !== '').join(', ');
@@ -219,16 +220,18 @@ export class PlacesService {
   }
 
   /**
-   * Forward geocodes a typed address for the staff bulk-import screen
-   * (CAP-3). Staff-only at the controller. Not-found is a 200 with null
-   * coordinates. Budget is per staff user, not per tenant.
+   * Forward geocodes a typed address for the bulk-import screen (CAP-3).
+   * Guarded by `places.search` at the controller, so a company owner and a
+   * staff member both reach it. Not-found is a 200 with null coordinates.
+   * Budget is per user, not per tenant.
    */
   async geocodeAddress(
     user: RequestUser,
     parts: GeocodeAddressParts,
   ): Promise<ForwardGeocodedPlace> {
-    // Staff act on a company's customers, so the request must name one (the
-    // X-Company-Id header, honoured for platform admins by the guard).
+    // The lookup runs for a company's customers, so the request must name one:
+    // a member's own company, or staff's X-Company-Id (honoured for platform
+    // admins by the guard).
     if (!user.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
@@ -283,7 +286,7 @@ export class PlacesService {
         pincode: null,
       };
 
-    // One budget unit per staff request, however many lookups it takes.
+    // One budget unit per request, however many lookups it takes.
     let result: ForwardGeocodedPlace = NO_PLACE;
     for (const query of queries) {
       try {

@@ -13,6 +13,7 @@ import { Role } from '../../common/enums/role.enum';
 export const COMPANY_A = '11111111-aaaa-4aaa-8aaa-111111111111';
 export const COMPANY_B = '22222222-bbbb-4bbb-8bbb-222222222222';
 export const STAFF_ID = '33333333-cccc-4ccc-8ccc-333333333333';
+export const OWNER_ID = '44444444-dddd-4ddd-8ddd-444444444444';
 export const DIAL_CODES = ['+91', '+1', '+1242', '+44', '+971'];
 
 /** Fenzit staff acting on `tenantId` (null = no X-Company-Id header sent). */
@@ -23,6 +24,18 @@ export const staffUser = (
   tenantId,
   role: Role.PLATFORM_ADMIN,
   platformAdmin: true,
+  rawJwt: 'jwt',
+});
+
+/** A company owner acting on their own company — the tenant a member's
+ *  membership resolves to, never a header. */
+export const ownerUser = (
+  tenantId: string | null = COMPANY_A,
+): RequestUser => ({
+  userId: OWNER_ID,
+  tenantId,
+  role: Role.COMPANY_ADMIN,
+  platformAdmin: false,
   rawJwt: 'jwt',
 });
 

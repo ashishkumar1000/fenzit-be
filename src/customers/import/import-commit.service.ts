@@ -26,9 +26,10 @@ import {
 } from './import-commit.types';
 
 /**
- * Staff import commit (SPEC-owner-bulk-customer-import, story 4). Tenant
- * comes from the request user, never the body. Every row is re-checked by
- * the same validation the validate endpoint uses.
+ * Import commit (SPEC-owner-bulk-customer-import, story 4). A company's owner
+ * and Fenzit staff both run it. Tenant comes from the request user, never the
+ * body. Every row is re-checked by the same validation the validate endpoint
+ * uses.
  *
  * Order of writes: the import batch row (all N rows counted as failed), then
  * customer rows (each on its own, with the batch counts refreshed every
@@ -223,6 +224,11 @@ export class ImportCommitService {
    * Company-level entry for the owner's audit log. Counts only, no values.
    * A run that imported nothing writes no entry: there is no change to record.
    * Never throws: see the note on the class.
+   *
+   * The words name the actor truthfully — a staff run is credited to Fenzit
+   * staff, an owner's own run is not — and the noun follows the count: "1
+   * customer", "2 customers". `p_details.actor` carries the same distinction
+   * for anything that reads the row without parsing the prose.
    */
   private async writeAudit(
     admin: SupabaseClient,
@@ -232,15 +238,22 @@ export class ImportCommitService {
   ): Promise<void> {
     const imported = summary.created + summary.updated;
     if (imported === 0) return;
+    // One customer keeps the singular: "Imported 1 customer from a sheet",
+    // never "1 customers". The staff string stays as shipped (a confirmed
+    // decision) apart from this grammar.
+    const noun = imported === 1 ? 'customer' : 'customers';
     let error: { code?: string } | null;
     try {
       ({ error } = await admin.rpc('write_audit_row', {
         p_actor: owner.userId,
-        p_action: `Fenzit staff imported ${imported} customers`,
+        p_action: owner.platformAdmin
+          ? `Fenzit staff imported ${imported} ${noun}`
+          : `Imported ${imported} ${noun} from a sheet`,
         p_tenant_id: owner.tenantId,
         p_target_user: null,
         p_details: {
           batch_id: batchId,
+          actor: owner.platformAdmin ? 'staff' : 'owner',
           created: summary.created,
           updated: summary.updated,
           failed: summary.failed,

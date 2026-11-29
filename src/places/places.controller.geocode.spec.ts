@@ -13,12 +13,15 @@ import { CAN_KEY } from '../common/decorators/can.decorator';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 
+// The guard reads the handler's own decorator metadata; the reference is never
+// called, so its `this` binding is irrelevant.
+// eslint-disable-next-line @typescript-eslint/unbound-method -- metadata only
 const handler = PlacesController.prototype.geocode;
 
 /**
  * Runs the REAL PermissionsGuard with the REAL Reflector against the
  * geocode handler's own decorator metadata, so these tests fail if someone
- * changes or removes the @Can('user.manage') on the route.
+ * changes or removes the @Can('places.search') on the route.
  */
 function guardDecision(user: RequestUser | undefined): 'allow' | 'deny' {
   const guard = new PermissionsGuard(new Reflector());
@@ -34,9 +37,27 @@ function guardDecision(user: RequestUser | undefined): 'allow' | 'deny' {
   }
 }
 
-const userWith = (role: Role | null): RequestUser => ({
+function guardRefusal(user: RequestUser): unknown {
+  const guard = new PermissionsGuard(new Reflector());
+  const ctx = {
+    switchToHttp: () => ({ getRequest: () => ({ user }) }),
+    getHandler: () => handler,
+    getClass: () => PlacesController,
+  } as unknown as ExecutionContext;
+  try {
+    guard.canActivate(ctx);
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected the guard to refuse');
+}
+
+const userWith = (
+  role: Role | null,
+  tenantId: string | null = '22222222-2222-4222-8222-222222222222',
+): RequestUser => ({
   userId: '11111111-1111-4111-8111-111111111111',
-  tenantId: role === null ? null : '22222222-2222-4222-8222-222222222222',
+  tenantId: role === null ? null : tenantId,
   role,
   platformAdmin: role === Role.PLATFORM_ADMIN,
   rawJwt: 'jwt',
@@ -55,8 +76,8 @@ describe('PlacesController GET /places/geocode (QA)', () => {
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBe(200);
     });
 
-    it('should require exactly the user.manage permission (staff only)', () => {
-      expect(Reflect.getMetadata(CAN_KEY, handler)).toEqual(['user.manage']);
+    it('should require exactly places.search — the same grant as the other places routes', () => {
+      expect(Reflect.getMetadata(CAN_KEY, handler)).toEqual(['places.search']);
     });
 
     it('should not be marked public or any-member, so the guard cannot be bypassed by a stray decorator', () => {
@@ -71,8 +92,8 @@ describe('PlacesController GET /places/geocode (QA)', () => {
       expect(guardDecision(userWith(Role.PLATFORM_ADMIN))).toBe('allow');
     });
 
-    it('should refuse a COMPANY_ADMIN (owner) even though they hold places.search', () => {
-      expect(guardDecision(userWith(Role.COMPANY_ADMIN))).toBe('deny');
+    it('should allow a COMPANY_ADMIN (owner) for their own company', () => {
+      expect(guardDecision(userWith(Role.COMPANY_ADMIN))).toBe('allow');
     });
 
     it('should refuse an EMPLOYEE', () => {
@@ -89,6 +110,19 @@ describe('PlacesController GET /places/geocode (QA)', () => {
 
     it('should refuse a request with no authenticated user at all', () => {
       expect(guardDecision(undefined)).toBe('deny');
+    });
+
+    it('should refuse a staff member who names no company, with the header message', () => {
+      // places.search is company-scoped: without a company the guard refuses
+      // and says which header names one (403, never a 400 from the service).
+      expect(guardDecision(userWith(Role.PLATFORM_ADMIN, null))).toBe('deny');
+      expect(guardRefusal(userWith(Role.PLATFORM_ADMIN, null))).toMatchObject({
+        status: 403,
+        response: {
+          error_code: 'FORBIDDEN',
+          message: 'Name the company with the X-Company-Id header',
+        },
+      });
     });
   });
 

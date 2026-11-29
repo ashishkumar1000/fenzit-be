@@ -11,6 +11,7 @@ import { CommitImportRowsDto } from './dto/commit-import-rows.dto';
 import { IMPORT_MAX_ROWS } from './import-rows.types';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { CAN_KEY } from '../../common/decorators/can.decorator';
+import { ALLOW_EXPIRED_SUBSCRIPTION_KEY } from '../../common/decorators/allow-expired-subscription.decorator';
 import { VALIDATION_PIPE_OPTIONS } from '../../common/validation-pipe-options';
 import { RequestUser } from '../../common/interfaces/request-user.interface';
 import { Role } from '../../common/enums/role.enum';
@@ -20,10 +21,9 @@ import {
   staffUser,
   COMPANY_A,
   Harness,
-  IDEMPOTENCY_KEY,
 } from './import-test.harness';
 
-/** QA: the HTTP contract of both import routes (body bounds, key, staff-only, company). */
+/** QA: the HTTP contract of both import routes (body bounds, key, who may import, company). */
 const pipe = new ValidationPipe(VALIDATION_PIPE_OPTIONS);
 const bodyMeta = (metatype: unknown): ArgumentMetadata => ({
   type: 'body',
@@ -224,7 +224,17 @@ describe('import HTTP contract (QA)', () => {
     });
   });
 
-  describe('staff only (user.manage, real guard, real decorator metadata)', () => {
+  describe('who may import (customer.write, real guard, real decorator metadata)', () => {
+    // Each route's handler, named once: the guard reads the handler's own
+    // decorator metadata, so these are the prototype methods themselves.
+    const ROUTES: Array<[string, (...args: never[]) => unknown]> = [
+      // The guard reads each handler's own decorator metadata; the reference is
+      // never called, so its `this` binding is irrelevant.
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- metadata only
+      ['validate', ImportController.prototype.validate],
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- metadata only
+      ['commit', ImportController.prototype.commit],
+    ];
     const guard = new PermissionsGuard(new Reflector());
     const decide = (
       handler: (...args: never[]) => unknown,
@@ -245,38 +255,71 @@ describe('import HTTP contract (QA)', () => {
       role: Role | null,
       tenantId: string | null = COMPANY_A,
     ): RequestUser => ({
-      userId: '44444444-dddd-4ddd-8ddd-444444444444',
+      userId: '55555555-eeee-4eee-8eee-555555555555',
       tenantId: role === null ? null : tenantId,
       role,
       platformAdmin: role === Role.PLATFORM_ADMIN,
       rawJwt: 'jwt',
     });
+    const refuse = (
+      handler: (...args: never[]) => unknown,
+      user: RequestUser,
+    ): unknown => {
+      const ctx = {
+        switchToHttp: () => ({ getRequest: () => ({ user }) }),
+        getHandler: () => handler,
+        getClass: () => ImportController,
+      } as unknown as ExecutionContext;
+      try {
+        guard.canActivate(ctx);
+      } catch (error) {
+        return error;
+      }
+      throw new Error('expected the guard to refuse');
+    };
 
-    it.each([
-      ['validate', ImportController.prototype.validate],
-      ['commit', ImportController.prototype.commit],
-    ])('the %s route declares exactly user.manage', (_name, handler) => {
-      expect(Reflect.getMetadata(CAN_KEY, handler)).toEqual(['user.manage']);
-    });
-
-    it.each([
-      ['validate', ImportController.prototype.validate],
-      ['commit', ImportController.prototype.commit],
-    ])('%s: staff with a company is allowed', (_name, handler) => {
-      expect(decide(handler as never, userWith(Role.PLATFORM_ADMIN))).toBe(
-        'allow',
-      );
-    });
-
-    it.each([
-      ['validate', ImportController.prototype.validate],
-      ['commit', ImportController.prototype.commit],
-    ])(
-      '%s: a company owner gets 403 even with their own company',
+    it.each(ROUTES)(
+      'the %s route declares exactly customer.write',
       (_name, handler) => {
-        expect(decide(handler as never, userWith(Role.COMPANY_ADMIN))).toBe(
-          'deny',
-        );
+        expect(Reflect.getMetadata(CAN_KEY, handler)).toEqual([
+          'customer.write',
+        ]);
+      },
+    );
+
+    it.each(ROUTES)(
+      'the %s route is not exempt from the subscription gate',
+      (_name, handler) => {
+        // The global SubscriptionExpiryGuard refuses an owner's POST with 402
+        // once the tenant's validity has passed (subscription-expiry.guard.spec
+        // proves the refusal); these routes must not opt out with the marker.
+        // The class is in the targets too: `@AllowExpiredSubscription()` could
+        // sit on ImportController itself and a handler-only read would miss it.
+        expect(
+          new Reflector().getAllAndOverride(ALLOW_EXPIRED_SUBSCRIPTION_KEY, [
+            handler,
+            ImportController,
+          ]),
+        ).toBeUndefined();
+      },
+    );
+
+    it.each(ROUTES)('%s: staff with a company is allowed', (_name, handler) => {
+      expect(decide(handler, userWith(Role.PLATFORM_ADMIN))).toBe('allow');
+    });
+
+    it.each(ROUTES)(
+      '%s: a company owner is allowed for their own company',
+      (_name, handler) => {
+        expect(decide(handler, userWith(Role.COMPANY_ADMIN))).toBe('allow');
+      },
+    );
+
+    it.each(ROUTES)(
+      '%s: a viewer is refused even though they hold customer.read',
+      (_name, handler) => {
+        // The OR trap: a second @Can('customer.read') would let a viewer in.
+        expect(decide(handler, userWith(Role.VIEWER))).toBe('deny');
       },
     );
 
@@ -285,49 +328,45 @@ describe('import HTTP contract (QA)', () => {
       ['a viewer', Role.VIEWER],
       ['a person with no membership', null],
     ])('refuses %s', (_label, role) => {
-      expect(decide(ImportController.prototype.validate, userWith(role))).toBe(
-        'deny',
-      );
-      expect(decide(ImportController.prototype.commit, userWith(role))).toBe(
-        'deny',
-      );
+      for (const [, handler] of ROUTES) {
+        expect(decide(handler, userWith(role))).toBe('deny');
+      }
     });
 
-    it('answers a company owner with 403 FORBIDDEN on both routes (the exception itself, not a bool)', () => {
-      for (const handler of [
-        ImportController.prototype.validate,
-        ImportController.prototype.commit,
-      ]) {
-        const ctx = {
-          switchToHttp: () => ({
-            getRequest: () => ({ user: userWith(Role.COMPANY_ADMIN) }),
-          }),
-          getHandler: () => handler,
-          getClass: () => ImportController,
-        } as unknown as ExecutionContext;
-        expect(() => guard.canActivate(ctx)).toThrow();
-        try {
-          guard.canActivate(ctx);
-        } catch (error) {
-          expect(error).toMatchObject({
-            status: 403,
-            response: { error_code: 'FORBIDDEN' },
-          });
-        }
+    it('answers a viewer with 403 FORBIDDEN on both routes (the exception itself, not a bool)', () => {
+      for (const [, handler] of ROUTES) {
+        expect(refuse(handler, userWith(Role.VIEWER))).toMatchObject({
+          status: 403,
+          response: { error_code: 'FORBIDDEN' },
+        });
       }
     });
 
     it('refuses a request with no authenticated user at all', () => {
-      expect(decide(ImportController.prototype.commit, undefined)).toBe('deny');
+      expect(decide(ROUTES[0][1], undefined)).toBe('deny');
     });
 
-    it('lets staff with no X-Company-Id through the guard, so the service answers 400 (documented)', async () => {
-      expect(
-        decide(
-          ImportController.prototype.validate,
-          userWith(Role.PLATFORM_ADMIN, null),
-        ),
-      ).toBe('allow');
+    it.each(ROUTES)(
+      '%s: staff with no X-Company-Id is refused 403 and told to name the company',
+      (_name, handler) => {
+        // Was a documented 400 from the service; the route now needs a company
+        // to hold customer.write against, so the guard answers first.
+        expect(decide(handler, userWith(Role.PLATFORM_ADMIN, null))).toBe(
+          'deny',
+        );
+        expect(
+          refuse(handler, userWith(Role.PLATFORM_ADMIN, null)),
+        ).toMatchObject({
+          status: 403,
+          response: {
+            error_code: 'FORBIDDEN',
+            message: 'Name the company with the X-Company-Id header',
+          },
+        });
+      },
+    );
+
+    it('keeps the service-side no-company defence (400) for a caller that skips the guard', async () => {
       const h = await createHarness();
       await expect(
         h.validate.validate(staffUser(null), { rows: [goodRow()] }),

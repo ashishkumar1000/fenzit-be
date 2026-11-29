@@ -21,9 +21,9 @@ import type {
 const LOOKUP_CHUNK_SIZE = 100;
 
 /**
- * Stateless validation of a staff import sheet. Never writes. Tenant comes
- * from the request user (set from X-Company-Id for platform admins), never
- * from the body.
+ * Stateless validation of an import sheet. Never writes. Tenant comes from the
+ * request user (a member's own company; staff's from X-Company-Id), never from
+ * the body.
  */
 @Injectable()
 export class ImportValidateService {
