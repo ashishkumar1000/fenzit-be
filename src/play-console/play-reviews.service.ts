@@ -25,7 +25,7 @@ const SUMMARY_ROWS = 5000;
 const COLUMNS =
   'review_id, author_name, star_rating, text, language, app_version_name, app_version_code, device, android_os_version, thumbs_up, review_updated_at, reply_text, reply_updated_at';
 
-interface ReviewRow {
+export interface ReviewRow {
   review_id: string;
   review_updated_at: string;
   [column: string]: unknown;
