@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { playRequest, PlayUnavailableError } from './play-http';
 
 const ENV_KEY = 'GOOGLE_CONSOLE_CREDENTIALS';
+const TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const SCOPES = [
   'https://www.googleapis.com/auth/androidpublisher',
   'https://www.googleapis.com/auth/playdeveloperreporting',
@@ -97,8 +98,14 @@ export class PlayAuthService {
       if (!sa.client_email || !sa.private_key || !sa.token_uri) {
         throw new Error('missing field');
       }
+      // The signed JWT must only ever reach Google's own token endpoint.
+      if (sa.token_uri !== TOKEN_URI) {
+        throw new PlayUnavailableError(`${ENV_KEY} token_uri is not Google's`);
+      }
       return sa as ServiceAccount;
-    } catch {
+    } catch (error) {
+      // Our own specific reason (e.g. token_uri) passes through unchanged.
+      if (error instanceof PlayUnavailableError) throw error;
       // Never include the key material in the error or the log.
       throw new PlayUnavailableError(`${ENV_KEY} is not valid`);
     }

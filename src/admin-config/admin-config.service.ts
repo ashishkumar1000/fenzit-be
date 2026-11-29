@@ -261,7 +261,7 @@ export class AdminConfigService {
   ): Promise<void> {
     let live: string;
     try {
-      live = await this.playConsole.latestLiveAndroidVersion();
+      live = await this.playConsole.latestLiveAndroidVersion({ fresh: true });
     } catch (error) {
       const reason =
         error instanceof PlayUnavailableError

@@ -12,7 +12,8 @@ export async function lastChanges(
   const newest = (keys: string[]) =>
     rows
       .filter((r) => keys.includes(r.key))
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+      // Compare as instants: timestamps can arrive with different offsets or fraction lengths.
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
   const picked = Object.fromEntries(
     Object.entries(sectionKeys).map(([name, keys]) => [name, newest(keys)]),
   );
