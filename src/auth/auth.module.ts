@@ -78,6 +78,8 @@ export function createSmsDeliveryProvider(
       inject: [ConfigService],
     },
   ],
-  exports: [AuthService],
+  // InviteSmsService is exported for MembersModule: the employee import sends
+  // the same invite SMS as a single invite, so it injects this provider.
+  exports: [AuthService, InviteSmsService],
 })
 export class AuthModule {}
