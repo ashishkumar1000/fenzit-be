@@ -31,7 +31,7 @@ export class ImportCheckLimiter {
         {
           error_code: ErrorCode.RATE_LIMIT_EXCEEDED,
           message:
-            'You are checking files too quickly. Wait a minute and try again.',
+            'You are uploading files too quickly. Please wait one minute and try again.',
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );

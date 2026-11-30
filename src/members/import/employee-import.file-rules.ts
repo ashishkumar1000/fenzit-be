@@ -42,7 +42,8 @@ function duplicateMobiles(all: CleanRow[], add: Add): void {
       add(r.rowNumber, {
         column: 'Mobile number',
         level: 'error',
-        message: 'This mobile number appears more than once in the file.',
+        message:
+          'The same mobile number is entered more than once in this file.',
       });
     }
   }
@@ -61,9 +62,9 @@ function duplicateCodes(
     if (group.length < 2) continue;
     for (const r of group) {
       add(r.rowNumber, {
-        column: 'Employee code',
+        column: 'Employee ID',
         level: 'error',
-        message: 'This employee code appears more than once in the file.',
+        message: 'This employee ID is entered more than once in the file.',
       });
     }
   }
@@ -78,9 +79,10 @@ function duplicateCodes(
       snapshot.phones.get(r.mobile)?.inThisCompany?.userId === taken.userId;
     if (sameAsRemoved) continue;
     add(r.rowNumber, {
-      column: 'Employee code',
+      column: 'Employee ID',
       level: 'error',
-      message: 'This employee code is already used in the company.',
+      message:
+        'This employee ID is already being used by another employee in your company.',
     });
   }
 }
@@ -100,7 +102,7 @@ function reactivations(
       column: 'Mobile number',
       level: 'warning',
       message:
-        'This person was removed from the company earlier. They are added back with their old employee code.',
+        'This employee was removed earlier. They will be added again using their previous employee ID.',
     });
     if (r.employeeCode !== null) {
       const oldCode = [...snapshot.employeeCodes.entries()].find(
@@ -108,9 +110,9 @@ function reactivations(
       )?.[0];
       if (oldCode && oldCode !== r.employeeCode) {
         add(r.rowNumber, {
-          column: 'Employee code',
+          column: 'Employee ID',
           level: 'warning',
-          message: `Old code ${oldCode} is kept.`,
+          message: `The previous employee ID ${oldCode} will be kept.`,
         });
       }
     }
@@ -132,7 +134,7 @@ function sameNameDifferentNumber(all: CleanRow[], add: Add): void {
         column: 'Full name',
         level: 'warning',
         message:
-          'Another row has the same name with a different number. Check both are right.',
+          'Another employee has the same name but a different mobile number. Please check both entries.',
       });
     }
   }
@@ -150,7 +152,7 @@ function sharedBankAccounts(all: CleanRow[], add: Add): void {
         column: 'Bank account number',
         level: 'warning',
         message:
-          'Another employee in this file has the same bank account number.',
+          'The same bank account number is entered for another employee in this file. Please check it.',
       });
     }
   }

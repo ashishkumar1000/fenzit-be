@@ -125,7 +125,7 @@ export class EmployeeImportController {
     if (!(file instanceof Buffer) || file.length === 0) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Upload the filled .xlsx or .csv file.',
+        message: 'Please upload the completed Excel or CSV file.',
       });
     }
     if (
@@ -134,7 +134,7 @@ export class EmployeeImportController {
     ) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Upload the .xlsx template or a .csv.',
+        message: 'Please upload the Excel template or a CSV file.',
       });
     }
     try {
@@ -211,7 +211,7 @@ export class EmployeeImportController {
       throw new UnprocessableEntityException({
         error_code: ErrorCode.VALIDATION_ERROR,
         message:
-          'This request has no valid request ID. Update the app and try again.',
+          'Something is wrong with this request. Please update the app and try again.',
       });
     }
     return this.commitService.start(user, dto, idempotencyKey);

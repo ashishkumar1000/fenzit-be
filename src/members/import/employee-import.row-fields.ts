@@ -33,19 +33,25 @@ export function mobileStatus(
   const state = snapshot.phones.get(mobile);
   if (!state) return;
   if (state.blocked === 'staff' || state.blocked === 'disabled') {
-    error('mobile', 'This number cannot be added.');
+    error('mobile', 'This mobile number cannot be used.');
     return;
   }
   if (state.inThisCompany) {
     if (state.inThisCompany.status !== 'removed') {
-      error('mobile', 'This number is already in this company.');
+      error(
+        'mobile',
+        'This mobile number is already used by someone in your company.',
+      );
       return;
     }
     // Removed here: a re-activation (warning in the file rules), unless the
     // person is now live in another company (one live membership per person).
   }
   if (state.liveElsewhere) {
-    error('mobile', 'This number is already registered with another company.');
+    error(
+      'mobile',
+      'This mobile number is already registered with another company.',
+    );
   }
 }
 
@@ -62,7 +68,7 @@ export function resolveSkills(
   if (names.length > MAX_SKILLS_PER_ROW) {
     error(
       'skills',
-      `Use at most ${MAX_SKILLS_PER_ROW} skills for one employee.`,
+      `You can add a maximum of ${MAX_SKILLS_PER_ROW} skills for one employee.`,
     );
     return [];
   }
@@ -79,8 +85,8 @@ export function resolveSkills(
       error(
         'skills',
         near
-          ? `Skill "${name}" is not in the list. Did you mean "${near}"?`
-          : `Skill "${name}" is not in the list.`,
+          ? `"${name}" is not in the skills list. Did you mean "${near}"?`
+          : `"${name}" is not a valid skill. Please check the skills list.`,
       );
     } else if (!ids.includes(hit.id)) ids.push(hit.id);
   }
@@ -96,26 +102,29 @@ export function joinDateField(
   const text = cleanText(raw);
   if (text === '') return null;
   if (hasTwoDigitYear(text)) {
-    error('dateOfJoining', 'Use a 4-digit year (like 05/01/2026).');
+    error(
+      'dateOfJoining',
+      'Please enter the year using all 4 digits. Example: 05/01/2026.',
+    );
     return null;
   }
   const iso = parseDmy(text);
   if (iso === null) {
     error(
       'dateOfJoining',
-      `${col('dateOfJoining')} must be a real date as DD/MM/YYYY (like 05/01/2026).`,
+      'Please enter a valid joining date in DD/MM/YYYY format. Example: 05/01/2026.',
     );
     return null;
   }
   if (iso > addDays(todayIso, MAX_FUTURE_JOIN_DAYS)) {
     error(
       'dateOfJoining',
-      'Joining date cannot be more than a year in the future.',
+      'Joining date cannot be more than one year from today.',
     );
   } else if (iso > todayIso) {
     warning(
       'dateOfJoining',
-      'Joining date is in the future. This is fine for planned joiners.',
+      "This employee's joining date is in the future. This is allowed for employees who will join later.",
     );
   }
   return iso;
@@ -129,16 +138,22 @@ export function dateOfBirthField(
   const text = cleanText(raw);
   if (text === '') return null;
   if (hasTwoDigitYear(text)) {
-    error('dateOfBirth', 'Use a 4-digit year (like 20/03/1995).');
+    error(
+      'dateOfBirth',
+      'Please enter the year using all 4 digits. Example: 20/03/1995.',
+    );
     return null;
   }
   const iso = parseDmy(text);
   if (iso === null) {
-    error('dateOfBirth', 'Date of birth must be a real date as DD/MM/YYYY.');
+    error(
+      'dateOfBirth',
+      'Please enter a valid date of birth in DD/MM/YYYY format.',
+    );
     return null;
   }
   if (iso >= todayIso) {
-    error('dateOfBirth', 'Date of birth must be in the past.');
+    error('dateOfBirth', 'Date of birth cannot be today or a future date.');
     return null;
   }
   if (checkDob(text, todayIso) === null) {
@@ -175,7 +190,10 @@ export function optionalNumeric(
   const value = cleanText(v[key]);
   if (value === '') return null;
   if (row.numericColumns.includes(key) || isExponentText(value)) {
-    error(key, 'Format this column as Text and type the number again.');
+    error(
+      key,
+      'Please change this Excel column to Text and enter the number again.',
+    );
     return null;
   }
   if (!shape.test(value)) {

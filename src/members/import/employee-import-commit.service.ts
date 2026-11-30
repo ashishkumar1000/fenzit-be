@@ -225,7 +225,7 @@ export class EmployeeImportCommitService
     return new ConflictException({
       error_code: ErrorCode.IMPORT_ALREADY_RUNNING,
       message:
-        'Another import is still running for this company. Wait for it to finish, then try again.',
+        'Another employee import is already running. Please wait until it finishes.',
     });
   }
 }
@@ -263,7 +263,7 @@ function replayBatch(
     throw new UnprocessableEntityException({
       error_code: ErrorCode.IDEMPOTENCY_KEY_REUSED,
       message:
-        'This request key was already used for a different import. Confirm the import again.',
+        'This request was already used for another import. Please confirm again.',
     });
   }
   return {

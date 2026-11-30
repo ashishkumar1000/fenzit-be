@@ -55,10 +55,10 @@ export function validateRowsDetailed(
     (issues.get(n) ?? []).some((i) => i.level === 'error');
   for (const n of managerRowErrors([...cleaned.values()], snapshot, hasError)) {
     issues.get(n)?.push({
-      column: 'Reports to',
+      column: 'Manager',
       level: 'error',
       message:
-        "Manager's row has an error. Fix that row first, or leave Reports to blank.",
+        "The manager's details have a problem. Please fix that employee's row first, or leave the Manager field empty.",
     });
   }
 

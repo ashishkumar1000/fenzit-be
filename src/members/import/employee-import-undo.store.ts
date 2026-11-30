@@ -59,14 +59,14 @@ export async function planUndo(
   if (b.status === 'undone') {
     throw new ConflictException({
       error_code: ErrorCode.IMPORT_ALREADY_UNDONE,
-      message: 'This import has already been undone.',
+      message: 'This import has already been reversed.',
     });
   }
   if (b.status === 'running') {
     throw new ConflictException({
       error_code: ErrorCode.IMPORT_ALREADY_RUNNING,
       message:
-        'This import is still running. Wait for it to finish, then undo it.',
+        'Employees are still being added. Please wait until the process finishes before reversing it.',
     });
   }
 
@@ -183,7 +183,7 @@ export async function planUndo(
     throw new ConflictException({
       error_code: ErrorCode.IMPORT_UNDO_BLOCKED,
       message:
-        'This import cannot be undone because these people are already in use. Nothing was changed.',
+        'This import cannot be reversed because some employees have already started using Fenzit. No changes were made.',
       blockers: blockers.map((x) => ({ name: x.name, reason: x.reason })),
     });
   }

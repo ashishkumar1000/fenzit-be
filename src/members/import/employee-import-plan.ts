@@ -4,7 +4,7 @@ import type { ImportSnapshot } from './employee-import.snapshot';
 import type { ValidationOutput } from './employee-import.validate';
 
 export const ISSUE_MAX_CHARS = 500;
-export const NOT_IMPORTED = 'This row was not imported.';
+export const NOT_IMPORTED = 'This employee was not added.';
 
 /** A row the run will try to create, with its manager reference resolved. */
 export interface PendingRow {

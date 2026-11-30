@@ -68,19 +68,25 @@ function writeInstructions(sheet: ExcelJS.Worksheet): void {
   sheet.getColumn(3).width = 48;
   sheet.getColumn(4).width = 22;
   sheet.getColumn(5).width = 56;
-  sheet.getCell('A1').value = 'How to fill in the employee sheet';
+  sheet.getCell('A1').value = 'How to fill in the employee details';
   sheet.getCell('A1').font = { bold: true, size: 14 };
   const steps = [
-    '1. Open the "Employees" sheet. Keep the header row as it is.',
-    '2. Fill one employee per row. Only Full name and Mobile number are required.',
-    '3. Delete the grey example row, or leave it. The upload skips it.',
-    '4. Save the file and upload it on the Employees page.',
+    '1. Open the "Employees" sheet. Do not change the column headings.',
+    "2. Enter one employee's details in each row. Only Full name and Mobile number are required.",
+    '3. The grey row is just an example. You can delete it or leave it as it is.',
+    '4. Save the file and upload it from the Employees page.',
   ];
   steps.forEach((text, i) => {
     sheet.getCell(`A${i + 3}`).value = text;
   });
   const headerRow = sheet.getRow(8);
-  headerRow.values = ['Column', 'Required', 'Format', 'Example', 'Why we ask'];
+  headerRow.values = [
+    'Employee detail',
+    'Must fill?',
+    'How to enter',
+    'Example',
+    'Why we need this',
+  ];
   headerRow.font = { bold: true };
   IMPORT_COLUMNS.forEach((c, i) => {
     sheet.getRow(9 + i).values = [
@@ -94,7 +100,7 @@ function writeInstructions(sheet: ExcelJS.Worksheet): void {
   sheet.getRow(9 + IMPORT_COLUMNS.length + 1).values = [
     'Limits',
     '',
-    `Up to ${MAX_ROWS} employees per file. Files up to 5 MB.`,
+    `You can add up to ${MAX_ROWS} employees in one file. The file must be 5 MB or smaller.`,
   ];
 }
 
@@ -161,7 +167,7 @@ function writeEmployees(
       formulae: [`'${SHEET_LISTS}'!$A$2:$A$${ROLE_OPTIONS.length + 1}`],
       showErrorMessage: true,
       errorStyle: 'error',
-      error: 'Choose Employee, Admin or Viewer from the list.',
+      error: 'Select Employee, Admin or Viewer from the list.',
     };
     if (lists.offices.length > 0) {
       sheet.getCell(r, OFFICE_COL).dataValidation = {
@@ -170,14 +176,14 @@ function writeEmployees(
         formulae: [`'${SHEET_LISTS}'!$B$2:$B$${lists.offices.length + 1}`],
         showErrorMessage: true,
         errorStyle: 'error',
-        error: 'Choose an office from the list.',
+        error: 'Select an office from the list.',
       };
     }
   }
 }
 
 function writeLists(sheet: ExcelJS.Worksheet, lists: ImportLists): void {
-  sheet.getCell('A1').value = 'Role';
+  sheet.getCell('A1').value = 'Access type';
   ROLE_OPTIONS.forEach((role, i) => {
     sheet.getCell(`A${i + 2}`).value = role;
   });
@@ -185,7 +191,7 @@ function writeLists(sheet: ExcelJS.Worksheet, lists: ImportLists): void {
   lists.offices.forEach((name, i) => {
     sheet.getCell(`B${i + 2}`).value = name;
   });
-  sheet.getCell('C1').value = 'Skill';
+  sheet.getCell('C1').value = 'Work skill';
   lists.skills.forEach((name, i) => {
     sheet.getCell(`C${i + 2}`).value = name;
   });

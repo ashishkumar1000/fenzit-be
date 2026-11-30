@@ -87,8 +87,8 @@ export function matchRole(
   const near = closestMatch(raw, [...ROLE_OPTIONS]);
   return {
     error: near
-      ? `Role "${raw}" is not one of the options. Did you mean "${near}"?`
-      : `Role "${raw}" is not one of the options. Choose Employee, Admin or Viewer.`,
+      ? `"${raw}" is not a valid role. Did you mean "${near}"?`
+      : `"${raw}" is not a valid role. Please choose Employee, Admin or Viewer.`,
   };
 }
 

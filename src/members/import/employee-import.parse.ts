@@ -63,7 +63,7 @@ export interface ParseResult {
 }
 
 const UNREADABLE_MESSAGE =
-  'We could not read this file. Upload the .xlsx template or a .csv.';
+  'We could not open this file. Please upload the Excel template or a CSV file.';
 
 /**
  * Reads the uploaded file (xlsx or CSV) into rows. Size, structure and the
@@ -77,7 +77,7 @@ export async function parseEmployeeFile(
   if (buffer.byteLength > MAX_BYTES) {
     throw new ImportFileError(
       'TOO_BIG',
-      'File is too big. Keep it under 5 MB.',
+      'This file is too large. Please keep it under 5 MB.',
     );
   }
   const isCsv = contentType.startsWith('text/csv');
@@ -99,7 +99,7 @@ export async function parseEmployeeFile(
     if (err instanceof ZipGuardError && err.reason === 'too_much_data') {
       throw new ImportFileError(
         'TOO_BIG',
-        'This file holds too much data. Upload at most 500 employees in the template.',
+        'This file has too many employees. You can add a maximum of 500 employees at a time.',
       );
     }
     throw new ImportFileError('UNREADABLE', UNREADABLE_MESSAGE);
@@ -113,7 +113,11 @@ export async function parseEmployeeFile(
   const header = headerTexts(sheet);
   const indexByKey = matchHeaders(header);
   const known = new Set(
-    [...IMPORT_COLUMNS.map((c) => c.header), ISSUE_HEADER].map(normaliseHeader),
+    [
+      ...IMPORT_COLUMNS.flatMap((c) => [c.header, ...(c.aliases ?? [])]),
+      ISSUE_HEADER,
+      'Issue',
+    ].map(normaliseHeader),
   );
   const ignoredColumns = header.filter(
     (h) => h !== '' && !known.has(normaliseHeader(h)),
@@ -149,7 +153,7 @@ function checkVersion(workbook: ExcelJS.Workbook): void {
   if (version !== TEMPLATE_VERSION_TEXT) {
     throw new ImportFileError(
       'OLD_TEMPLATE',
-      'This template is out of date. Download it again.',
+      'You are using an old Excel template. Please download the latest one.',
     );
   }
 }
@@ -171,14 +175,15 @@ function headerTexts(sheet: ExcelJS.Worksheet): string[] {
 function matchHeaders(header: string[]): Map<ImportColumn['key'], number> {
   const index = new Map<ImportColumn['key'], number>();
   for (const column of IMPORT_COLUMNS) {
-    const at = header.findIndex(
-      (h) => normaliseHeader(h) === normaliseHeader(column.header),
+    const names = [column.header, ...(column.aliases ?? [])].map(
+      normaliseHeader,
     );
+    const at = header.findIndex((h) => names.includes(normaliseHeader(h)));
     if (at >= 0) index.set(column.key, at);
     else if (column.required) {
       throw new ImportFileError(
         'MISSING_HEADER',
-        `Column '${column.header.replace(/ \*$/, '')}' is missing. Use the downloaded template.`,
+        `The column '${column.header.replace(/ \*$/, '')}' is missing. Please use the Excel template provided here.`,
       );
     }
   }
@@ -219,14 +224,14 @@ function readDataRows(
       if (isFormulaWithoutValue(raw)) {
         throw new ImportFileError(
           'FORMULA_NO_VALUE',
-          `Row ${r}, ${column.header.replace(/ \*$/, '')}: this cell has a formula with no saved value. Type the value instead.`,
+          `Row ${r}, ${column.header.replace(/ \*$/, '')}: This cell contains an Excel formula. Please enter the actual value instead.`,
         );
       }
       const text = cellAsText(raw, column);
       if (text.length > MAX_CELL_CHARS) {
         throw new ImportFileError(
           'CELL_TOO_LONG',
-          `Row ${r}, ${column.header.replace(/ \*$/, '')}: this cell is longer than ${MAX_CELL_CHARS} characters.`,
+          `Row ${r}, ${column.header.replace(/ \*$/, '')}: The value is too long. Please enter no more than ${MAX_CELL_CHARS} characters.`,
         );
       }
       values[column.key] = text;
@@ -238,12 +243,15 @@ function readDataRows(
     if (rows.length > MAX_ROWS) break; // enough to refuse; styled blank rows below are never counted
   }
   if (rows.length === 0) {
-    throw new ImportFileError('NO_ROWS', 'No employees found in the file.');
+    throw new ImportFileError(
+      'NO_ROWS',
+      'No employee details found in this file.',
+    );
   }
   if (rows.length > MAX_ROWS) {
     throw new ImportFileError(
       'TOO_MANY_ROWS',
-      `This file has more than ${MAX_ROWS} employees. Upload at most ${MAX_ROWS} at a time.`,
+      `This file has more than ${MAX_ROWS} employees. Please upload up to ${MAX_ROWS} employees at a time.`,
     );
   }
   return rows;

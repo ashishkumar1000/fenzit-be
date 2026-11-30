@@ -72,24 +72,35 @@ export function checkRowFields(
     issues.push({ column: col(key), level: 'warning', message });
 
   const fullName = cleanText(v.fullName);
-  if (fullName === '') error('fullName', 'Full name is required.');
+  if (fullName === '')
+    error('fullName', "Please enter the employee's full name.");
   else if (fullName.length > 80)
-    error('fullName', 'Full name must be 80 characters or fewer.');
+    error(
+      'fullName',
+      "The employee's name cannot be longer than 80 characters.",
+    );
   else if (/^\d+$/.test(fullName) || fullName.length === 1) {
-    warning('fullName', 'This name looks odd. Check it is the full name.');
+    warning(
+      'fullName',
+      'This name does not look correct. Please check and enter the full name.',
+    );
   }
 
   const rawMobile = cleanText(v.mobile);
   let mobile: string | null = null;
-  if (rawMobile === '') error('mobile', 'Mobile number is required.');
+  if (rawMobile === '')
+    error('mobile', "Please enter the employee's mobile number.");
   else if (isExponentText(rawMobile)) {
-    error('mobile', 'Format this column as Text and type the number again.');
+    error(
+      'mobile',
+      'Please change this Excel column to Text and enter the number again.',
+    );
   } else {
     mobile = cleanMobile(rawMobile);
     if (mobile === null) {
       error(
         'mobile',
-        'Mobile number must be 10 digits and start with 6, 7, 8 or 9.',
+        'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.',
       );
     } else {
       mobileStatus(mobile, snapshot, error);
@@ -115,14 +126,14 @@ export function checkRowFields(
       error(
         'office',
         near
-          ? `Office "${officeName}" is not one of this company's offices. Did you mean "${near}"?`
-          : `Office "${officeName}" is not one of this company's offices. Pick one from the list.`,
+          ? `"${officeName}" is not listed as a company office. Did you mean "${near}"?`
+          : `"${officeName}" is not a company office. Please select an office from the list.`,
       );
     } else officeId = hit.id;
     if (officeId !== null && roleValue !== Role.EMPLOYEE) {
       error(
         'office',
-        'Office is only for the Employee role. Leave it blank for an Admin or Viewer.',
+        'Only employees need an office. Leave this field empty for Admin or Viewer.',
       );
     }
   }
@@ -133,13 +144,13 @@ export function checkRowFields(
   if (reportsToRaw !== '' && roleValue === Role.COMPANY_ADMIN) {
     error(
       'reportsTo',
-      'An Admin cannot have a manager. Leave Reports to blank.',
+      'An Admin cannot have a manager. Please leave the Manager field empty.',
     );
   }
 
   const employeeCode = cleanText(v.employeeCode);
   if (employeeCode.length > 50)
-    error('employeeCode', 'Employee code must be 50 characters or fewer.');
+    error('employeeCode', 'Employee ID cannot be longer than 50 characters.');
 
   const textLimits: [ImportColumn['key'], number][] = [
     ['designation', 100],
@@ -153,7 +164,7 @@ export function checkRowFields(
   for (const [key, max] of textLimits) {
     const text = cleanText(v[key]);
     if (text.length > max)
-      error(key, `${col(key)} must be ${max} characters or fewer.`);
+      error(key, `${col(key)} cannot be longer than ${max} characters.`);
   }
 
   // A number in a text-only column has already lost leading zeros (007 → 7), plan 4 P3.
@@ -164,28 +175,34 @@ export function checkRowFields(
     'pfAccount',
   ] as const) {
     if (row.numericColumns.includes(key)) {
-      error(key, 'Format this column as Text and type the value again.');
+      error(
+        key,
+        'Please change this Excel column to Text and enter the value again.',
+      );
     }
   }
 
   const joinDate = joinDateField(v.dateOfJoining, todayIso, error, warning);
   const dateOfBirth = dateOfBirthField(v.dateOfBirth, todayIso, error);
   if (joinDate !== null && dateOfBirth !== null && joinDate <= dateOfBirth) {
-    error('dateOfJoining', 'Joining date must be after the date of birth.');
+    error(
+      'dateOfJoining',
+      "Joining date must be after the employee's date of birth.",
+    );
   }
 
   const pan = optionalShape(
     'pan',
     cleanText(v.pan).toUpperCase(),
     PAN_SHAPE,
-    'PAN must be 5 letters, 4 digits and 1 letter (like ABCDE1234F).',
+    'Enter PAN in the correct format: 5 letters, 4 numbers and 1 letter. Example: ABCDE1234F.',
     error,
   );
   const ifsc = optionalShape(
     'ifsc',
     cleanText(v.ifsc).toUpperCase(),
     IFSC_SHAPE,
-    'IFSC must be 4 letters, then 0, then 6 letters or digits (like HDFC0001234).',
+    'Enter a valid IFSC code. Example: HDFC0001234.',
     error,
   );
   const uan = optionalNumeric(
@@ -193,7 +210,7 @@ export function checkRowFields(
     v,
     row,
     UAN_SHAPE,
-    'UAN must be exactly 12 digits.',
+    'UAN must contain exactly 12 numbers.',
     error,
   );
   const bankAccount = optionalNumeric(
@@ -201,7 +218,7 @@ export function checkRowFields(
     v,
     row,
     BANK_ACCOUNT_SHAPE,
-    'Bank account number must be 9 to 18 digits.',
+    'Bank account number must contain 9 to 18 numbers.',
     error,
   );
 
@@ -211,7 +228,10 @@ export function checkRowFields(
     // "+91 98765 43210" in Reports to is a manager's mobile, not a formula.
     if (column.key === 'reportsTo' && cleanMobile(text) !== null) continue;
     if (startsWithFormulaChar(text)) {
-      error(column.key, `${col(column.key)} cannot start with =, +, - or @.`);
+      error(
+        column.key,
+        `${col(column.key)} cannot start with these symbols: =, +, - or @.`,
+      );
     }
   }
 

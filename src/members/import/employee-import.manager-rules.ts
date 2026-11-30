@@ -7,7 +7,7 @@ import { cleanMobile } from './employee-import.fields';
 /**
  * Manager rules (Q-3): the manager is an existing member (invited or active,
  * not disabled) or a row in this file. Loops and depth are checked on the
- * in-file graph. "Manager's row has an error" needs every row's final status,
+ * in-file graph. "There is a problem with this employee's manager details." needs every row's final status,
  * so `validate.ts` adds it after these rules (`managerRowErrors`).
  */
 export function managers(
@@ -28,9 +28,9 @@ export function managers(
     if (sameFile) {
       if (sameFile.rowNumber === r.rowNumber) {
         add(r.rowNumber, {
-          column: 'Reports to',
+          column: 'Manager',
           level: 'error',
-          message: 'A person cannot report to themselves.',
+          message: 'An employee cannot be their own manager.',
         });
         parentOf.set(r.rowNumber, null); // reported once; the loop walk must not add a second error
         continue;
@@ -41,10 +41,10 @@ export function managers(
     const existingId = ref.existingId;
     if (!existingId) {
       add(r.rowNumber, {
-        column: 'Reports to',
+        column: 'Manager',
         level: 'error',
         message:
-          'Manager not found. Use an existing employee’s mobile or code, or a person in this file.',
+          'We could not find this manager. Enter the mobile number or employee ID of an existing employee, or someone in this file.',
       });
       parentOf.set(r.rowNumber, null);
       continue;
@@ -56,9 +56,10 @@ export function managers(
       (member.status === 'active' || member.status === 'invited');
     if (!usable) {
       add(r.rowNumber, {
-        column: 'Reports to',
+        column: 'Manager',
         level: 'error',
-        message: 'That manager is not an active member of the company.',
+        message:
+          'This manager is no longer an active employee of your company.',
       });
     }
     parentOf.set(r.rowNumber, 'existing');
@@ -74,10 +75,10 @@ export function managers(
       if (seen.has(cur.rowNumber)) {
         if (cur.rowNumber === r.rowNumber) {
           add(r.rowNumber, {
-            column: 'Reports to',
+            column: 'Manager',
             level: 'error',
             message:
-              'The managers form a loop. Break the chain so no one reports to themselves through others.',
+              'The manager details are incorrect. Please check that employees do not report to each other in a way that creates a loop.',
           });
         }
         depth = 0;
@@ -90,9 +91,9 @@ export function managers(
     // In-file chain only. The existing-manager depth is re-checked at save (assertManagerAssignable).
     if (depth > MAX_HIERARCHY_DEPTH) {
       add(r.rowNumber, {
-        column: 'Reports to',
+        column: 'Manager',
         level: 'error',
-        message: `That would make the team more than ${MAX_HIERARCHY_DEPTH} levels deep.`,
+        message: `This reporting structure cannot have more than ${MAX_HIERARCHY_DEPTH} levels.`,
       });
     }
   }
