@@ -1,9 +1,5 @@
 import type { PoolClient } from 'pg';
-import {
-  ConflictException,
-  HttpException,
-  HttpStatus,
-} from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus } from '@nestjs/common';
 import { Role } from '../common/enums/role.enum';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
@@ -83,7 +79,10 @@ function txOver(opts: { memberStatus?: string } = {}) {
       });
     }
     if (sql.includes('from public.tenants')) {
-      return Promise.resolve({ rows: [{ timezone: 'Asia/Kolkata' }], rowCount: 1 });
+      return Promise.resolve({
+        rows: [{ timezone: 'Asia/Kolkata' }],
+        rowCount: 1,
+      });
     }
     return Promise.resolve({ rows: [], rowCount: 0 });
   });

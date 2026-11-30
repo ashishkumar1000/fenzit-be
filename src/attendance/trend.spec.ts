@@ -214,9 +214,7 @@ describe('the tracked gate and the bucket partition', () => {
     ];
     mockComputeDayStatus
       .mockReturnValueOnce(outcome('absent', { workedMinutes: 90 }))
-      .mockReturnValueOnce(
-        outcome('absent', { workedMinutes: 90 }),
-      );
+      .mockReturnValueOnce(outcome('absent', { workedMinutes: 90 }));
     // The second row carries an override — the service must read the
     // override gate off the GRID row, not off the outcome alone.
     rows[1].override = { status: 'present' } as DayGridRow['override'];
@@ -228,9 +226,7 @@ describe('the tracked gate and the bucket partition', () => {
 
   it('late never qualifies a leave or absent row', async () => {
     const rows = [rowOver(EMP_A, '2026-11-11', true)];
-    mockComputeDayStatus.mockReturnValue(
-      outcome('leave', { isLate: true }),
-    );
+    mockComputeDayStatus.mockReturnValue(outcome('leave', { isLate: true }));
     const service = serviceOver([EMP_A], rows);
     const [day] = (await service.trend(owner, '2026-11-11', '2026-11-11')).days;
     expect(day.onLeave).toBe(1);

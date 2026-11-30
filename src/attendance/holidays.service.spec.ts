@@ -184,9 +184,7 @@ function build(
 
   // resolveTenantToday's rpc (the same supabase helper as before the
   // rewrite) — the 404 path stays the PT404 contract.
-  const rpc = jest.fn(() =>
-    Promise.resolve({ data: TODAY, error: null }),
-  );
+  const rpc = jest.fn(() => Promise.resolve({ data: TODAY, error: null }));
   const admin = {
     from: jest.fn(() => {
       throw new Error('unexpected supabase from() outside avatar reads');
@@ -225,7 +223,14 @@ function build(
     pg,
   );
 
-  return { service, tx, txStatements, notificationRows, holidayOfficeRows, rpc };
+  return {
+    service,
+    tx,
+    txStatements,
+    notificationRows,
+    holidayOfficeRows,
+    rpc,
+  };
 }
 
 async function expectErrorCode(
@@ -380,9 +385,7 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
     it('an all-office holiday inserts no join rows and fans the notification out to every assigned office', async () => {
       const { service, txStatements, notificationRows } = build();
 
-      await expect(
-        service.createHoliday(ownerUser, dto),
-      ).resolves.toEqual({
+      await expect(service.createHoliday(ownerUser, dto)).resolves.toEqual({
         id: HOLIDAY_ID,
         date: '2026-10-02',
         name: 'Gandhi Jayanti',
@@ -410,16 +413,16 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
         officeIds: ['office-1', 'office-2'],
       };
 
-      await expect(service.createHoliday(ownerUser, officeDto)).resolves.toEqual(
-        {
-          id: HOLIDAY_ID,
-          date: '2026-10-02',
-          name: 'Gandhi Jayanti',
-          description: null,
-          scope: 'offices',
-          officeIds: ['office-1', 'office-2'],
-        },
-      );
+      await expect(
+        service.createHoliday(ownerUser, officeDto),
+      ).resolves.toEqual({
+        id: HOLIDAY_ID,
+        date: '2026-10-02',
+        name: 'Gandhi Jayanti',
+        description: null,
+        scope: 'offices',
+        officeIds: ['office-1', 'office-2'],
+      });
       expect(holidayOfficeRows).toEqual([['office-1', 'office-2']]);
     });
 
@@ -637,9 +640,7 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
     it('serves the console panel: the holiday, per-office closed flags and the shipped affectedEmployees', async () => {
       const { service } = build({
         holidayOn: [SCOPED_ROW],
-        approvedLeave: [
-          { employee_id: 'emp-1', employee_name: 'Ravi Kumar' },
-        ],
+        approvedLeave: [{ employee_id: 'emp-1', employee_name: 'Ravi Kumar' }],
         tracked: 9,
         unassigned: 1,
         officeCounts: [
@@ -664,34 +665,39 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
         ],
       });
 
-      await expect(service.getImpact(ownerUser, { date: '2026-10-02' })).resolves.toEqual(
-        {
-          date: '2026-10-02',
-          affectedEmployees: [
-            {
-              employeeId: 'emp-1',
-              employeeName: 'Ravi Kumar',
-              avatarUrl: 'https://signed.example/avatars/emp-1/p.jpg',
-            },
-          ],
-          holiday: {
-            id: HOLIDAY_ID,
-            date: '2026-10-02',
-            name: 'Gandhi Jayanti',
-            description: null,
-            scope: 'all',
-            officeIds: [],
+      await expect(
+        service.getImpact(ownerUser, { date: '2026-10-02' }),
+      ).resolves.toEqual({
+        date: '2026-10-02',
+        affectedEmployees: [
+          {
+            employeeId: 'emp-1',
+            employeeName: 'Ravi Kumar',
+            avatarUrl: 'https://signed.example/avatars/emp-1/p.jpg',
           },
-          approvedLeaveCount: 1,
-          trackedCount: 9,
-          perOffice: [
-            // scope 'all' closes every office.
-            { officeId: 'office-1', name: 'Bengaluru', staffCount: 7, closed: true },
-            { officeId: 'office-2', name: 'Pune', staffCount: 3, closed: true },
-          ],
-          unassignedCount: 1,
+        ],
+        holiday: {
+          id: HOLIDAY_ID,
+          date: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'all',
+          officeIds: [],
         },
-      );
+        approvedLeaveCount: 1,
+        trackedCount: 9,
+        perOffice: [
+          // scope 'all' closes every office.
+          {
+            officeId: 'office-1',
+            name: 'Bengaluru',
+            staffCount: 7,
+            closed: true,
+          },
+          { officeId: 'office-2', name: 'Pune', staffCount: 3, closed: true },
+        ],
+        unassignedCount: 1,
+      });
     });
 
     it('a plain date answers holiday null with no office closed — 200, never a 404', async () => {
@@ -711,7 +717,12 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
         approvedLeaveCount: 0,
         trackedCount: 0,
         perOffice: [
-          { officeId: 'office-1', name: 'Bengaluru', staffCount: 7, closed: false },
+          {
+            officeId: 'office-1',
+            name: 'Bengaluru',
+            staffCount: 7,
+            closed: false,
+          },
         ],
         unassignedCount: 0,
       });

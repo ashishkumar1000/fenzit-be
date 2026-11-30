@@ -20,8 +20,10 @@ export type ScopedHolidayRow = ScopedHoliday & {
 // The SQL row speaks snake_case (`holiday_date`) — omit the camelCase
 // `holidayDate` too, or the phantom inherited field invites a silent
 // `undefined` read.
-interface ScopedHolidaySqlRow
-  extends Omit<ScopedHolidayRow, 'officeIds' | 'holidayDate'> {
+interface ScopedHolidaySqlRow extends Omit<
+  ScopedHolidayRow,
+  'officeIds' | 'holidayDate'
+> {
   holiday_date: string;
   officeIds: string[] | null;
 }

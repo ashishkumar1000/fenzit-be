@@ -74,7 +74,9 @@ describe('PlayEditSession', () => {
         const url = urlOf(input);
         const method = init?.method ?? 'GET';
         if (url === TOKEN_URI) {
-          return Promise.resolve(json({ access_token: 'tok', expires_in: 3600 }));
+          return Promise.resolve(
+            json({ access_token: 'tok', expires_in: 3600 }),
+          );
         }
         if (url === EDITS && method === 'POST') {
           const id = `edit-${++nextId}`;
@@ -179,11 +181,7 @@ describe('PlayEditSession', () => {
         await edit.commit();
       }),
     ).rejects.toBeInstanceOf(PlayApiError);
-    expect(steps).toEqual([
-      'insert:edit-1',
-      'commit:edit-1',
-      'delete:edit-1',
-    ]);
+    expect(steps).toEqual(['insert:edit-1', 'commit:edit-1', 'delete:edit-1']);
   });
 
   it('keeps the original error when the cleanup DELETE also fails', async () => {

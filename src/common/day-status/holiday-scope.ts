@@ -48,8 +48,13 @@ export function holidayAppliesToOffice(
  * Batched callers key per employee; the map is theirs to slice.
  */
 export function observedHolidaysByDate<
-  H extends Pick<ScopedHoliday, 'scope' | 'officeIds'> & { holidayDate: string },
->(holidays: H[], assignments: { officeId: string; valid: string }[]): Map<string, H> {
+  H extends Pick<ScopedHoliday, 'scope' | 'officeIds'> & {
+    holidayDate: string;
+  },
+>(
+  holidays: H[],
+  assignments: { officeId: string; valid: string }[],
+): Map<string, H> {
   const observed = new Map<string, H>();
   for (const holiday of holidays) {
     const covering = assignments.find((a) =>

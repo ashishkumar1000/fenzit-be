@@ -286,7 +286,7 @@ describe('JobReportsService (CAP-8 data)', () => {
     expect(tableReads(from, 'memberships')).toBe(1);
   });
 
-  it('?charts=true adds the exec dashboard\'s trend and workforce sections', async () => {
+  it("?charts=true adds the exec dashboard's trend and workforce sections", async () => {
     const { factory, from } = fakeFactory({
       memberships: {
         rows: [
@@ -372,11 +372,46 @@ describe('JobReportsService (CAP-8 data)', () => {
     // the owner job only in the last bucket. The mid-window approval must
     // NOT light up buckets 1-2 (review 2026-11-28: an as-of fact).
     expect(report.trend.buckets).toEqual([
-      { from: '2026-11-01', to: '2026-11-02', employeeCreated: 1, employeeApproved: 0, employeeAutoApproved: 1, ownerCreated: 0 },
-      { from: '2026-11-03', to: '2026-11-04', employeeCreated: 3, employeeApproved: 0, employeeAutoApproved: 1, ownerCreated: 0 },
-      { from: '2026-11-05', to: '2026-11-06', employeeCreated: 3, employeeApproved: 1, employeeAutoApproved: 1, ownerCreated: 0 },
-      { from: '2026-11-07', to: '2026-11-08', employeeCreated: 3, employeeApproved: 1, employeeAutoApproved: 1, ownerCreated: 0 },
-      { from: '2026-11-09', to: '2026-11-10', employeeCreated: 3, employeeApproved: 1, employeeAutoApproved: 1, ownerCreated: 1 },
+      {
+        from: '2026-11-01',
+        to: '2026-11-02',
+        employeeCreated: 1,
+        employeeApproved: 0,
+        employeeAutoApproved: 1,
+        ownerCreated: 0,
+      },
+      {
+        from: '2026-11-03',
+        to: '2026-11-04',
+        employeeCreated: 3,
+        employeeApproved: 0,
+        employeeAutoApproved: 1,
+        ownerCreated: 0,
+      },
+      {
+        from: '2026-11-05',
+        to: '2026-11-06',
+        employeeCreated: 3,
+        employeeApproved: 1,
+        employeeAutoApproved: 1,
+        ownerCreated: 0,
+      },
+      {
+        from: '2026-11-07',
+        to: '2026-11-08',
+        employeeCreated: 3,
+        employeeApproved: 1,
+        employeeAutoApproved: 1,
+        ownerCreated: 0,
+      },
+      {
+        from: '2026-11-09',
+        to: '2026-11-10',
+        employeeCreated: 3,
+        employeeApproved: 1,
+        employeeAutoApproved: 1,
+        ownerCreated: 1,
+      },
     ]);
     // Workforce as-of each cut: the removal takes the second member out of
     // `total` from the fourth bucket on; needsApproval counts ONLY jobs
@@ -385,11 +420,46 @@ describe('JobReportsService (CAP-8 data)', () => {
     // still-pending job AND the not-yet-decided approved job); from the
     // third bucket the decision stamps settle it to one.
     expect(report.workforce.buckets).toEqual([
-      { from: '2026-11-01', to: '2026-11-02', totalEmployees: 2, activeEmployees: 1, pendingInvites: 0, needsApproval: 0 },
-      { from: '2026-11-03', to: '2026-11-04', totalEmployees: 2, activeEmployees: 1, pendingInvites: 0, needsApproval: 2 },
-      { from: '2026-11-05', to: '2026-11-06', totalEmployees: 2, activeEmployees: 1, pendingInvites: 0, needsApproval: 1 },
-      { from: '2026-11-07', to: '2026-11-08', totalEmployees: 1, activeEmployees: 1, pendingInvites: 0, needsApproval: 1 },
-      { from: '2026-11-09', to: '2026-11-10', totalEmployees: 1, activeEmployees: 1, pendingInvites: 0, needsApproval: 1 },
+      {
+        from: '2026-11-01',
+        to: '2026-11-02',
+        totalEmployees: 2,
+        activeEmployees: 1,
+        pendingInvites: 0,
+        needsApproval: 0,
+      },
+      {
+        from: '2026-11-03',
+        to: '2026-11-04',
+        totalEmployees: 2,
+        activeEmployees: 1,
+        pendingInvites: 0,
+        needsApproval: 2,
+      },
+      {
+        from: '2026-11-05',
+        to: '2026-11-06',
+        totalEmployees: 2,
+        activeEmployees: 1,
+        pendingInvites: 0,
+        needsApproval: 1,
+      },
+      {
+        from: '2026-11-07',
+        to: '2026-11-08',
+        totalEmployees: 1,
+        activeEmployees: 1,
+        pendingInvites: 0,
+        needsApproval: 1,
+      },
+      {
+        from: '2026-11-09',
+        to: '2026-11-10',
+        totalEmployees: 1,
+        activeEmployees: 1,
+        pendingInvites: 0,
+        needsApproval: 1,
+      },
     ]);
     // The chart reads cost the second jobs page (the 730-day pending pool)
     // and the second memberships page.

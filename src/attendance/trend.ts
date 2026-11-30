@@ -64,8 +64,10 @@ export class AttendanceTrendService {
     fromRaw: string,
     toRaw: string,
   ): Promise<AttendanceTrendResponse> {
-    if (!isRealDate(fromRaw)) reject('from must be a real calendar date (YYYY-MM-DD)');
-    if (!isRealDate(toRaw)) reject('to must be a real calendar date (YYYY-MM-DD)');
+    if (!isRealDate(fromRaw))
+      reject('from must be a real calendar date (YYYY-MM-DD)');
+    if (!isRealDate(toRaw))
+      reject('to must be a real calendar date (YYYY-MM-DD)');
     const spanDays =
       (Date.parse(`${toRaw}T00:00:00Z`) - Date.parse(`${fromRaw}T00:00:00Z`)) /
       DAY_MS;

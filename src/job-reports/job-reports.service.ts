@@ -166,8 +166,8 @@ export class JobReportsService {
     // bounded by the end of its last IST day (exclusive). One slicing serves
     // both the job-flow and the workforce chart so the x-axes line up.
     const slices = sliceWindow(window.from, window.to, TREND_BUCKET_COUNT);
-    const cuts = slices.map((s) =>
-      getIstDayRange(new Date(`${s.to}T06:30:00.000Z`)).end,
+    const cuts = slices.map(
+      (s) => getIstDayRange(new Date(`${s.to}T06:30:00.000Z`)).end,
     );
     const [memberships, pendingPool] = await Promise.all([
       loadWorkforceMemberships(admin, tenantId),

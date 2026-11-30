@@ -59,7 +59,8 @@ interface HolidayScopeFields {
 /** POST /attendance/holidays — add a holiday (all offices or named offices). */
 export class CreateHolidayDto {
   @ApiProperty({
-    description: 'Holiday date (YYYY-MM-DD). Past dates allowed (statuses recompute on read); editable via PATCH.',
+    description:
+      'Holiday date (YYYY-MM-DD). Past dates allowed (statuses recompute on read); editable via PATCH.',
     example: '2026-10-02',
   })
   @Validate(AttendanceCalendarDateConstraint)
@@ -76,7 +77,8 @@ export class CreateHolidayDto {
   name: string;
 
   @ApiProperty({
-    description: 'Optional one-line description (the schedule page renders it).',
+    description:
+      'Optional one-line description (the schedule page renders it).',
     example: 'National holiday — birthday of the Father of the Nation',
     required: false,
   })
@@ -87,7 +89,8 @@ export class CreateHolidayDto {
   description?: string | null;
 
   @ApiProperty({
-    description: "'all' (default — every office) or 'offices' (only officeIds).",
+    description:
+      "'all' (default — every office) or 'offices' (only officeIds).",
     example: 'all',
     required: false,
   })
@@ -96,7 +99,8 @@ export class CreateHolidayDto {
   scope?: string;
 
   @ApiProperty({
-    description: "Office ids closed by this holiday — required when scope is 'offices'.",
+    description:
+      "Office ids closed by this holiday — required when scope is 'offices'.",
     type: [String],
     required: false,
   })
@@ -142,7 +146,8 @@ export class UpdateHolidayDto {
   description?: string | null;
 
   @ApiProperty({
-    description: 'New holiday date (YYYY-MM-DD); 409 when the target date is taken.',
+    description:
+      'New holiday date (YYYY-MM-DD); 409 when the target date is taken.',
     example: '2026-11-08',
     required: false,
   })
@@ -159,7 +164,8 @@ export class UpdateHolidayDto {
   scope?: string;
 
   @ApiProperty({
-    description: "Office ids closed by this holiday — required when scope is 'offices'.",
+    description:
+      "Office ids closed by this holiday — required when scope is 'offices'.",
     type: [String],
     required: false,
   })

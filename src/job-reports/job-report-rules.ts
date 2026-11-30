@@ -189,7 +189,11 @@ function shiftDay(date: string, days: number): string {
  * `to`). The overview's three charts share one slicing so their x-axes line
  * up; five buckets over 30 days is the mock's weekly rhythm.
  */
-export function sliceWindow(from: string, to: string, count: number): WindowSlice[] {
+export function sliceWindow(
+  from: string,
+  to: string,
+  count: number,
+): WindowSlice[] {
   const span = spanDaysInclusive(from, to);
   const sliceLen = Math.ceil(span / count);
   const slices: WindowSlice[] = [];

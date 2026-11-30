@@ -186,9 +186,7 @@ describe('ReportWorker (story 12-3)', () => {
     supabaseClientFactory = module.get(SupabaseClientFactory);
     pipeline = module.get(ReportPipelineService);
     registry = module.get(ReportRegistry);
-    queue = module.get(ReportQueueService) as {
-      pausedTenantIds: jest.Mock;
-    };
+    queue = module.get(ReportQueueService);
   });
 
   afterEach(() => {
@@ -665,9 +663,7 @@ describe('ReportWorker (story 12-3)', () => {
       }).compile();
       const worker2 = module2.get<ReportWorker>(ReportWorker);
       const factory2 = module2.get(SupabaseClientFactory);
-      const queue2 = module2.get(ReportQueueService) as {
-        pausedTenantIds: jest.Mock;
-      };
+      const queue2 = module2.get(ReportQueueService);
       const pipeline2 = module2.get(ReportPipelineService);
 
       let candidateRead = 0;

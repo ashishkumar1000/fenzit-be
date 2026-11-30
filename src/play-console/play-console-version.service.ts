@@ -55,8 +55,14 @@ export class PlayConsoleVersionService {
    * `fresh` skips the cache: a save guard must ask Google, not a stale answer
    * (a halted rollout can lower the live version within the cache window).
    */
-  async latestLiveAndroidVersion(opts: { fresh?: boolean } = {}): Promise<string> {
-    if (!opts.fresh && this.cache && Date.now() - this.cache.fetchedAtMs < CACHE_TTL_MS) {
+  async latestLiveAndroidVersion(
+    opts: { fresh?: boolean } = {},
+  ): Promise<string> {
+    if (
+      !opts.fresh &&
+      this.cache &&
+      Date.now() - this.cache.fetchedAtMs < CACHE_TTL_MS
+    ) {
       return this.cache.version;
     }
     const version = await this.edits.withEdit(async (edit) => {

@@ -7,7 +7,10 @@ import { IsBoolean } from 'class-validator';
  * access); `true` reinstates a deactivated one.
  */
 export class SetMemberActiveDto {
-  @ApiProperty({ example: false, description: 'false deactivates, true reinstates' })
+  @ApiProperty({
+    example: false,
+    description: 'false deactivates, true reinstates',
+  })
   @IsBoolean()
   active!: boolean;
 }

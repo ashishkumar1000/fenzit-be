@@ -165,7 +165,7 @@ export async function buildHolidayTemplate(
     'Pre-filled rows are your calendar: leave them as they are and the upload skips them; change a name, description, or offices and that holiday is updated. Add new holidays below. Every row is checked first: if any row is wrong, nothing changes and you get the exact rows back to fix.';
 
   const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return Buffer.from(arrayBuffer as ArrayBuffer);
+  return Buffer.from(arrayBuffer);
 }
 
 /**

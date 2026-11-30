@@ -5,7 +5,10 @@ import { AdminConfigController } from '../admin-config/admin-config.controller';
 
 /** The permissions a route declares with @Can, read from its metadata. */
 const canOf = (target: object, method: string): string[] =>
-  Reflect.getMetadata(CAN_KEY, (target as Record<string, unknown>)[method] as object) ?? [];
+  Reflect.getMetadata(
+    CAN_KEY,
+    (target as Record<string, unknown>)[method] as object,
+  ) ?? [];
 
 /**
  * Pins which permission each Play and roadblock route demands. The grant table

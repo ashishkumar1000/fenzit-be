@@ -147,14 +147,12 @@ describe('AuthService.inviteMember (real DB — the EMP-code collision rewrite)'
       'delete from public.employee_sequences where tenant_id = any($1::uuid[])',
       [tenants],
     );
-    await pool.query(
-      'delete from public.tenants where id = any($1::uuid[])',
-      [tenants],
-    );
-    await pool.query(
-      'delete from public.users where id = any($1::uuid[])',
-      [userIds],
-    );
+    await pool.query('delete from public.tenants where id = any($1::uuid[])', [
+      tenants,
+    ]);
+    await pool.query('delete from public.users where id = any($1::uuid[])', [
+      userIds,
+    ]);
   };
 
   /** The probe world's users, by the name prefix every fixture user and
@@ -204,7 +202,9 @@ describe('AuthService.inviteMember (real DB — the EMP-code collision rewrite)'
         { provide: JwtService, useValue: { signAsync: jest.fn() } },
         {
           provide: InviteSmsService,
-          useValue: { sendInviteSms: jest.fn().mockResolvedValue('not_configured') },
+          useValue: {
+            sendInviteSms: jest.fn().mockResolvedValue('not_configured'),
+          },
         },
         { provide: PgPoolFactory, useValue: servicePool },
       ],
@@ -327,77 +327,92 @@ describe('AuthService.inviteMember (real DB — the EMP-code collision rewrite)'
   // hand-set. The old function minted EMP-002, crashed on the unique
   // constraint, and the API blamed the phone number — forever. The mint loop
   // steps over the taken codes and lands on the first FREE one.
-  maybeIt('mints the next FREE code, stepping over the drifted hand-set codes', async () => {
-    const result = await invite(P_FRESH_A);
+  maybeIt(
+    'mints the next FREE code, stepping over the drifted hand-set codes',
+    async () => {
+      const result = await invite(P_FRESH_A);
 
-    expect(result.employee_code).toBe('EMP-004');
-    const freshId = (
-      await admin.from('users').select('id').eq('phone_number', P_FRESH_A)
-    ).data?.[0]?.id as string;
-    const { data: rows } = await admin
-      .from('memberships')
-      .select('status, employee_code')
-      .eq('tenant_id', TENANT)
-      .eq('user_id', freshId);
-    expect(rows).toHaveLength(1);
-    expect(rows?.[0]).toEqual({ status: 'invited', employee_code: 'EMP-004' });
-    // The counter healed itself to the minted code in the same transaction.
-    expect(await counterFor(TENANT)).toBe(4);
-    // The post-commit audit call carried the minted code (stubbed — see the
-    // auditAdmin note; audit_log itself is append-only).
-    expect(auditAdmin.rpc).toHaveBeenCalledWith(
-      'write_audit_row',
-      expect.objectContaining({
-        p_action: 'member.invite',
-        p_tenant_id: TENANT,
-        p_target_user: freshId,
-        p_details: {
-          role: 'employee',
-          reactivated: false,
-          employee_code: 'EMP-004',
-        },
-      }),
-    );
-  });
+      expect(result.employee_code).toBe('EMP-004');
+      const freshId = (
+        await admin.from('users').select('id').eq('phone_number', P_FRESH_A)
+      ).data?.[0]?.id as string;
+      const { data: rows } = await admin
+        .from('memberships')
+        .select('status, employee_code')
+        .eq('tenant_id', TENANT)
+        .eq('user_id', freshId);
+      expect(rows).toHaveLength(1);
+      expect(rows?.[0]).toEqual({
+        status: 'invited',
+        employee_code: 'EMP-004',
+      });
+      // The counter healed itself to the minted code in the same transaction.
+      expect(await counterFor(TENANT)).toBe(4);
+      // The post-commit audit call carried the minted code (stubbed — see the
+      // auditAdmin note; audit_log itself is append-only).
+      expect(auditAdmin.rpc).toHaveBeenCalledWith(
+        'write_audit_row',
+        expect.objectContaining({
+          p_action: 'member.invite',
+          p_tenant_id: TENANT,
+          p_target_user: freshId,
+          p_details: {
+            role: 'employee',
+            reactivated: false,
+            employee_code: 'EMP-004',
+          },
+        }),
+      );
+    },
+  );
 
-  maybeIt('refuses a same-team member with the typed 409, touching no counter', async () => {
-    await expect(invite(P_HAND1)).rejects.toMatchObject({
-      status: 409,
-      response: expect.objectContaining({
-        error_code: ErrorCode.ALREADY_IN_TEAM,
-      }),
-    });
-    expect(await counterFor(TENANT)).toBe(4);
-  });
+  maybeIt(
+    'refuses a same-team member with the typed 409, touching no counter',
+    async () => {
+      await expect(invite(P_HAND1)).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({
+          error_code: ErrorCode.ALREADY_IN_TEAM,
+        }),
+      });
+      expect(await counterFor(TENANT)).toBe(4);
+    },
+  );
 
-  maybeIt('refuses a person who belongs to another company with the typed 409', async () => {
-    await expect(invite(P_ELSEWHERE)).rejects.toMatchObject({
-      status: 409,
-      response: expect.objectContaining({
-        error_code: ErrorCode.DUPLICATE_RESOURCE,
-      }),
-    });
-    expect(await counterFor(TENANT)).toBe(4);
-  });
+  maybeIt(
+    'refuses a person who belongs to another company with the typed 409',
+    async () => {
+      await expect(invite(P_ELSEWHERE)).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({
+          error_code: ErrorCode.DUPLICATE_RESOURCE,
+        }),
+      });
+      expect(await counterFor(TENANT)).toBe(4);
+    },
+  );
 
-  maybeIt('reactivates a removed membership: same code kept, counter untouched', async () => {
-    const result = await invite(P_REMOVED);
+  maybeIt(
+    'reactivates a removed membership: same code kept, counter untouched',
+    async () => {
+      const result = await invite(P_REMOVED);
 
-    expect(result.employee_code).toBe('EMP-009');
-    const removedId = (
-      await admin.from('users').select('id').eq('phone_number', P_REMOVED)
-    ).data?.[0]?.id as string;
-    const { data: rows } = await admin
-      .from('memberships')
-      .select('status, employee_code, role')
-      .eq('tenant_id', TENANT)
-      .eq('user_id', removedId);
-    expect(rows).toEqual([
-      { status: 'invited', employee_code: 'EMP-009', role: 'employee' },
-    ]);
-    // The reactivation path skips the mint entirely — no counter burn.
-    expect(await counterFor(TENANT)).toBe(4);
-  });
+      expect(result.employee_code).toBe('EMP-009');
+      const removedId = (
+        await admin.from('users').select('id').eq('phone_number', P_REMOVED)
+      ).data?.[0]?.id as string;
+      const { data: rows } = await admin
+        .from('memberships')
+        .select('status, employee_code, role')
+        .eq('tenant_id', TENANT)
+        .eq('user_id', removedId);
+      expect(rows).toEqual([
+        { status: 'invited', employee_code: 'EMP-009', role: 'employee' },
+      ]);
+      // The reactivation path skips the mint entirely — no counter burn.
+      expect(await counterFor(TENANT)).toBe(4);
+    },
+  );
 
   // Two invites for two fresh numbers run concurrently; the counter upsert's
   // row lock (and the tenant advisory lock) must hand out distinct codes with

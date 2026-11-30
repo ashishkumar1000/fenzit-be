@@ -92,7 +92,9 @@ describe('SnapshotRepo', () => {
 
   describe('fail', () => {
     it('updates only last_error and last_error_at, scoped to the kind', async () => {
-      const { repo, calls } = setup([{ data: [{ kind: 'reviews' }], error: null }]);
+      const { repo, calls } = setup([
+        { data: [{ kind: 'reviews' }], error: null },
+      ]);
       await repo.fail('reviews', 'quota exceeded');
 
       const [update, eq, select] = calls[0];
@@ -105,7 +107,9 @@ describe('SnapshotRepo', () => {
     });
 
     it('never sends a payload or fetched_at field, so the last good payload is kept', async () => {
-      const { repo, calls } = setup([{ data: [{ kind: 'tracks' }], error: null }]);
+      const { repo, calls } = setup([
+        { data: [{ kind: 'tracks' }], error: null },
+      ]);
       await repo.fail('tracks', 'timeout');
 
       const [, [updateObject]] = calls[0][0];
@@ -117,16 +121,15 @@ describe('SnapshotRepo', () => {
     });
 
     it('does not insert a second row when the update found the existing kind', async () => {
-      const { repo, from } = setup([{ data: [{ kind: 'anomalies' }], error: null }]);
+      const { repo, from } = setup([
+        { data: [{ kind: 'anomalies' }], error: null },
+      ]);
       await repo.fail('anomalies', 'boom');
       expect(from).toHaveBeenCalledTimes(1);
     });
 
     it('inserts a row with a null payload when no row exists yet (first sync failed)', async () => {
-      const { repo, calls, from } = setup([
-        { data: [], error: null },
-        ok,
-      ]);
+      const { repo, calls, from } = setup([{ data: [], error: null }, ok]);
       await repo.fail('vitals', 'network');
 
       expect(from).toHaveBeenCalledTimes(2);
@@ -151,10 +154,7 @@ describe('SnapshotRepo', () => {
     });
 
     it('throws when the fallback insert errors after an empty update', async () => {
-      const { repo } = setup([
-        { data: [], error: null },
-        { error: dbError },
-      ]);
+      const { repo } = setup([{ data: [], error: null }, { error: dbError }]);
       await expect(repo.fail('listing', 'x')).rejects.toThrow(
         'Recording listing failure failed',
       );
@@ -163,7 +163,10 @@ describe('SnapshotRepo', () => {
 
   describe('save then fail', () => {
     it('keeps the payload written by save: fail never writes a payload field', async () => {
-      const { repo, calls } = setup([ok, { data: [{ kind: 'tracks' }], error: null }]);
+      const { repo, calls } = setup([
+        ok,
+        { data: [{ kind: 'tracks' }], error: null },
+      ]);
       await repo.save('tracks', { good: true });
       await repo.fail('tracks', 'later failure');
 

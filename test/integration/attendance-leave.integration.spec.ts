@@ -69,9 +69,7 @@ const ALL_TECHS = [
 const PROBE_PHONES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) =>
   `8${Date.now()}2${i}`.slice(-10),
 );
-const ROUTING_PHONES = [0, 1].map((i) =>
-  `8${Date.now()}3${i}`.slice(-10),
-);
+const ROUTING_PHONES = [0, 1].map((i) => `8${Date.now()}3${i}`.slice(-10));
 
 function isoWeekdayOf(date: string): number {
   const [y, m, d] = date.split('-').map(Number);

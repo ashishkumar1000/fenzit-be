@@ -74,7 +74,13 @@ export class PunchesService {
     return this.pg.withTransaction(async (tx) => {
       const exists = await employeeExistsInTenant(tx, tenantId, employeeId);
       if (!exists) throw attendanceEmployeeNotFound();
-      const rows = await readDayStatusGrid(tx, tenantId, [employeeId], from, to);
+      const rows = await readDayStatusGrid(
+        tx,
+        tenantId,
+        [employeeId],
+        from,
+        to,
+      );
       const today = rows[0]?.today ?? (await tenantToday(tx, tenantId));
       const punches = rows
         .map((row) => {
@@ -85,7 +91,10 @@ export class PunchesService {
             hasUnackMockedAttempt: row.hasUnackMockedAttempt,
             today: row.today,
           });
-          const { checkin, checkout } = effectiveInstants(row.record, row.override);
+          const { checkin, checkout } = effectiveInstants(
+            row.record,
+            row.override,
+          );
           // spec-18-3 D2: a distance is shown only when the paired source is
           // the original GPS fix — a times-only correction never gains one.
           const checkinDistanceM =
@@ -97,7 +106,8 @@ export class PunchesService {
               ? row.record.checkout_distance_m
               : null;
           const corrected =
-            outcome.checkinSource === 'manual' || outcome.checkoutSource === 'manual';
+            outcome.checkinSource === 'manual' ||
+            outcome.checkoutSource === 'manual';
           return {
             workDate: row.workDate,
             // AD-7 tenant-offset spelling — the raw UTC instant would show the
@@ -118,7 +128,9 @@ export class PunchesService {
             corrected,
           };
         })
-        .filter((punch) => punch.checkinAt !== null || punch.checkoutAt !== null)
+        .filter(
+          (punch) => punch.checkinAt !== null || punch.checkoutAt !== null,
+        )
         .reverse();
       return { employeeId, from, to, today, punches };
     });

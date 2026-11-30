@@ -1037,7 +1037,7 @@ describe('Attendance HTTP boundary (e2e, stories 15-2/15-3/15-5/15-7)', () => {
           if (opts.insertError) {
             return Promise.reject(
               Object.assign(new Error('dup'), { code: opts.insertError.code }),
-            ) as unknown as Promise<TxAnswer>;
+            );
           }
           return Promise.resolve({ rows: opts.insertRows ?? [] });
         }

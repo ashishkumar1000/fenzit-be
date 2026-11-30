@@ -179,20 +179,28 @@ describe('PlayAuthService', () => {
     it.each([
       ['an attacker host', 'https://evil.example/token'],
       ['Google, but plain http', 'http://oauth2.googleapis.com/token'],
-      ['a lookalike Google host', 'https://oauth2.googleapis.com.evil.example/token'],
-    ])('refuses to sign a JWT for a token_uri on %s, with no fetch', async (_n, tokenUri) => {
-      process.env[ENV_KEY] = serviceAccount({ token_uri: tokenUri });
-      const error = await service.accessToken().catch((e) => e);
-      expect(error).toBeInstanceOf(PlayUnavailableError);
-      expect(error.message).toContain("token_uri is not Google's");
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
+      [
+        'a lookalike Google host',
+        'https://oauth2.googleapis.com.evil.example/token',
+      ],
+    ])(
+      'refuses to sign a JWT for a token_uri on %s, with no fetch',
+      async (_n, tokenUri) => {
+        process.env[ENV_KEY] = serviceAccount({ token_uri: tokenUri });
+        const error = await service.accessToken().catch((e) => e);
+        expect(error).toBeInstanceOf(PlayUnavailableError);
+        expect(error.message).toContain("token_uri is not Google's");
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
 
     it('never falls back to the CI service account (PLAY_SERVICE_ACCOUNT_JSON)', async () => {
       delete process.env[ENV_KEY];
       process.env['PLAY_SERVICE_ACCOUNT_JSON'] = serviceAccount();
       try {
-        await expect(service.accessToken()).rejects.toBeInstanceOf(PlayUnavailableError);
+        await expect(service.accessToken()).rejects.toBeInstanceOf(
+          PlayUnavailableError,
+        );
         expect(fetchMock).not.toHaveBeenCalled();
       } finally {
         delete process.env['PLAY_SERVICE_ACCOUNT_JSON'];
@@ -227,7 +235,8 @@ describe('PlayAuthService', () => {
 
     it('throws PlayUnavailableError for a malformed private key, without a raw crypto error', async () => {
       process.env[ENV_KEY] = serviceAccount({
-        private_key: '-----BEGIN PRIVATE KEY-----\nnot-a-key\n-----END PRIVATE KEY-----',
+        private_key:
+          '-----BEGIN PRIVATE KEY-----\nnot-a-key\n-----END PRIVATE KEY-----',
       });
       const error = await service.accessToken().catch((e) => e);
       expect(error).toBeInstanceOf(PlayUnavailableError);

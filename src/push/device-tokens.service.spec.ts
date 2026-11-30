@@ -34,12 +34,11 @@ describe('DeviceTokensService', () => {
   afterEach(() => jest.restoreAllMocks());
 
   describe('register', () => {
-    const dto = (over: Partial<RegisterDeviceTokenDto> = {}) =>
-      ({
-        token: TOKEN,
-        platform: 'android',
-        ...over,
-      }) as RegisterDeviceTokenDto;
+    const dto = (over: Partial<RegisterDeviceTokenDto> = {}) => ({
+      token: TOKEN,
+      platform: 'android',
+      ...over,
+    });
 
     it('binds the row to the JWT user, never to anything in the body', async () => {
       // A hostile body trying to name another user must have no effect.

@@ -314,7 +314,7 @@ export function useInviteServiceWorld() {
         `no active skill seeded on the dev database (${skillError?.message ?? 'empty catalog'}) — the unknown-skill tests need one`,
       );
     }
-    skillId = (skill as { id: string }).id;
+    skillId = skill.id;
   }, 120000);
 
   afterAll(async () => {

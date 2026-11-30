@@ -516,7 +516,7 @@ describe('Attendance enrolments journey (15-7, real DB)', () => {
            values ($1::uuid, $2::date, $3, $4, 'all') returning id`,
           [TENANT, FUTURE_HOLIDAY, 'Probe Christmas', null],
         );
-        const id = inserted.rows[0]!.id;
+        const id = inserted.rows[0].id;
         await fanoutHolidayNotification(
           tx,
           ATTENDANCE_NOTIFICATION_EVENT.HOLIDAY_ADDED,

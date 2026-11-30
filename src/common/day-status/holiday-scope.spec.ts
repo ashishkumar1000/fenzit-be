@@ -1,4 +1,7 @@
-import { holidayAppliesToOffice, observedHolidaysByDate } from './holiday-scope';
+import {
+  holidayAppliesToOffice,
+  observedHolidaysByDate,
+} from './holiday-scope';
 
 /**
  * The pure applicability rule — the same verdicts the SQL fan-out (the
@@ -36,8 +39,18 @@ describe('holidayAppliesToOffice', () => {
 
 describe('observedHolidaysByDate', () => {
   const holidays = [
-    { name: 'Republic Day', scope: 'all', officeIds: [], holidayDate: '2027-01-26' },
-    { name: 'Founders Day', scope: 'offices', officeIds: ['office-a'], holidayDate: '2027-03-05' },
+    {
+      name: 'Republic Day',
+      scope: 'all',
+      officeIds: [],
+      holidayDate: '2027-01-26',
+    },
+    {
+      name: 'Founders Day',
+      scope: 'offices',
+      officeIds: ['office-a'],
+      holidayDate: '2027-03-05',
+    },
   ];
 
   it('an office-less employee observes only the all-scope holidays', () => {
@@ -72,7 +85,12 @@ describe('observedHolidaysByDate', () => {
     const observed = observedHolidaysByDate(
       [
         ...holidays,
-        { name: 'Extra', scope: 'all', officeIds: [], holidayDate: '2027-01-26' },
+        {
+          name: 'Extra',
+          scope: 'all',
+          officeIds: [],
+          holidayDate: '2027-01-26',
+        },
       ],
       [],
     );

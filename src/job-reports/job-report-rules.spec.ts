@@ -204,7 +204,7 @@ describe('minutesToDecision: submission to decision', () => {
   });
 });
 
-describe('sliceWindow: the charts\' shared slicing', () => {
+describe("sliceWindow: the charts' shared slicing", () => {
   it('cuts a 30-day window into five equal six-day slices, oldest first', () => {
     expect(sliceWindow('2026-10-14', '2026-11-12', 5)).toEqual([
       { from: '2026-10-14', to: '2026-10-19' },

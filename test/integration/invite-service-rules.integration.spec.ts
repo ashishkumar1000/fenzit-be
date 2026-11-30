@@ -382,19 +382,23 @@ describe('AuthService.inviteMember rules (real DB — the shipped invite path)',
     RULES_TIMEOUT,
   );
 
-  maybeIt('a platform admin who is disabled may not invite', async () => {
-    await setUserFlag(service, P.platformAdmin, { disabled: true });
-    try {
-      const phone = randomPhone();
-      const r = await invite(P.platformAdmin, P.tenantA, phone, {
-        platformAdmin: true,
-      });
-      expect(refusal(r)).toEqual(FORBIDDEN);
-      expect(await usersWithPhone(phone)).toEqual([]);
-    } finally {
-      await setUserFlag(service, P.platformAdmin, { disabled: false });
-    }
-  }, RULES_TIMEOUT);
+  maybeIt(
+    'a platform admin who is disabled may not invite',
+    async () => {
+      await setUserFlag(service, P.platformAdmin, { disabled: true });
+      try {
+        const phone = randomPhone();
+        const r = await invite(P.platformAdmin, P.tenantA, phone, {
+          platformAdmin: true,
+        });
+        expect(refusal(r)).toEqual(FORBIDDEN);
+        expect(await usersWithPhone(phone)).toEqual([]);
+      } finally {
+        await setUserFlag(service, P.platformAdmin, { disabled: false });
+      }
+    },
+    RULES_TIMEOUT,
+  );
 
   // Two companies racing the same NEW phone: the phone advisory lock
   // serializes them, so the loser sees the committed person and answers the

@@ -37,20 +37,33 @@ async function sheetBuffer(
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName);
-  ws.addRow(['Date', 'Holiday Name', 'Description (optional)', 'Offices (optional)']);
+  ws.addRow([
+    'Date',
+    'Holiday Name',
+    'Description (optional)',
+    'Offices (optional)',
+  ]);
   for (const row of rows) ws.addRow(row);
-  return Buffer.from((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+  return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
 describe('buildHolidayTemplate', () => {
   it('round-trips: the generated template parses back as an EMPTY sheet', async () => {
-    const file = await buildHolidayTemplate(['Head Office', 'Test Branch'], [], '2026-11-26');
+    const file = await buildHolidayTemplate(
+      ['Head Office', 'Test Branch'],
+      [],
+      '2026-11-26',
+    );
     const rows = await parseHolidayWorkbook(file);
     expect(rows).toEqual([]);
   });
 
   it('lists the tenant office names on the Reference sheet', async () => {
-    const file = await buildHolidayTemplate(['Head Office', 'Regional Hub'], [], '2026-11-26');
+    const file = await buildHolidayTemplate(
+      ['Head Office', 'Regional Hub'],
+      [],
+      '2026-11-26',
+    );
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(file as unknown as Parameters<typeof wb.xlsx.load>[0]);
     const ref = wb.getWorksheet('Reference');
@@ -59,14 +72,40 @@ describe('buildHolidayTemplate', () => {
   });
 
   it('PRE-FILLS the existing holidays so the user adds new ones below them', async () => {
-    const file = await buildHolidayTemplate(['Head Office', 'Test Branch'], [
-      { date: '2026-01-26', name: 'Republic Day', description: 'National holiday', officeNames: [] },
-      { date: '2026-09-05', name: 'Milad-un-Nabi', description: null, officeNames: ['Head Office'] },
-    ], '2026-11-26');
+    const file = await buildHolidayTemplate(
+      ['Head Office', 'Test Branch'],
+      [
+        {
+          date: '2026-01-26',
+          name: 'Republic Day',
+          description: 'National holiday',
+          officeNames: [],
+        },
+        {
+          date: '2026-09-05',
+          name: 'Milad-un-Nabi',
+          description: null,
+          officeNames: ['Head Office'],
+        },
+      ],
+      '2026-11-26',
+    );
     const rows = await parseHolidayWorkbook(file);
     expect(rows).toEqual([
-      { row: 2, date: '2026-01-26', name: 'Republic Day', description: 'National holiday', officesRaw: null },
-      { row: 3, date: '2026-09-05', name: 'Milad-un-Nabi', description: null, officesRaw: 'Head Office' },
+      {
+        row: 2,
+        date: '2026-01-26',
+        name: 'Republic Day',
+        description: 'National holiday',
+        officesRaw: null,
+      },
+      {
+        row: 3,
+        date: '2026-09-05',
+        name: 'Milad-un-Nabi',
+        description: null,
+        officesRaw: 'Head Office',
+      },
     ]);
   });
 });
@@ -115,13 +154,28 @@ describe('parseHolidayWorkbook', () => {
     ]);
     await expect(parseHolidayWorkbook(file)).rejects.toMatchObject({
       errors: expect.arrayContaining([
-        expect.objectContaining({ row: 3, message: expect.stringContaining('Use the date as 2026-08-15') }),
+        expect.objectContaining({
+          row: 3,
+          message: expect.stringContaining('Use the date as 2026-08-15'),
+        }),
         // An impossible calendar date (2026-02-30) fails the same round-trip
         // and gets the same teach-the-format message.
-        expect.objectContaining({ row: 4, message: expect.stringContaining('Use the date as 2026-08-15') }),
-        expect.objectContaining({ row: 5, message: expect.stringContaining('name') }),
-        expect.objectContaining({ row: 6, message: expect.stringContaining('80') }),
-        expect.objectContaining({ row: 8, message: expect.stringContaining('row 7') }),
+        expect.objectContaining({
+          row: 4,
+          message: expect.stringContaining('Use the date as 2026-08-15'),
+        }),
+        expect.objectContaining({
+          row: 5,
+          message: expect.stringContaining('name'),
+        }),
+        expect.objectContaining({
+          row: 6,
+          message: expect.stringContaining('80'),
+        }),
+        expect.objectContaining({
+          row: 8,
+          message: expect.stringContaining('row 7'),
+        }),
       ]),
     });
   });
@@ -138,7 +192,7 @@ describe('parseHolidayWorkbook', () => {
     const ws = wb.addWorksheet('Holidays');
     ws.addRow(['2026-01-26', 'Republic Day', null, null]);
     ws.addRow(['2026-08-15', 'Independence Day', null, null]);
-    const file = Buffer.from((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+    const file = Buffer.from(await wb.xlsx.writeBuffer());
     const rows = await parseHolidayWorkbook(file);
     expect(rows.map((r) => [r.row, r.date, r.name])).toEqual([
       [1, '2026-01-26', 'Republic Day'],
@@ -153,7 +207,9 @@ describe('parseHolidayWorkbook', () => {
     const serial = Math.round(
       (Date.UTC(2026, 7, 15) - Date.UTC(1899, 11, 30)) / 86400000,
     );
-    const file = await sheetBuffer([[`${serial}.5`, 'Fractional Serial', null, null]]);
+    const file = await sheetBuffer([
+      [`${serial}.5`, 'Fractional Serial', null, null],
+    ]);
     const rows = await parseHolidayWorkbook(file);
     expect(rows).toHaveLength(1);
     expect(rows[0].date).toBe('2026-08-15');
@@ -161,25 +217,27 @@ describe('parseHolidayWorkbook', () => {
 });
 
 describe('HolidaysService bulkCreateHolidays', () => {
-  function build(opts: {
-    offices?: Array<{ office_id: string; name: string }>;
-    /** The tenant's existing holidays as the bulk query reads them. */
-    existing?: Array<{
-      d: string;
-      name: string;
-      description: string | null;
-      scope: string;
-      office_ids: string[];
-      id: string;
-    }>;
-    templateRows?: Array<{
-      d: string;
-      name: string;
-      description: string | null;
-      scope: string;
-      office_names: string[];
-    }>;
-  } = {}) {
+  function build(
+    opts: {
+      offices?: Array<{ office_id: string; name: string }>;
+      /** The tenant's existing holidays as the bulk query reads them. */
+      existing?: Array<{
+        d: string;
+        name: string;
+        description: string | null;
+        scope: string;
+        office_ids: string[];
+        id: string;
+      }>;
+      templateRows?: Array<{
+        d: string;
+        name: string;
+        description: string | null;
+        scope: string;
+        office_names: string[];
+      }>;
+    } = {},
+  ) {
     const txStatements: Array<{ sql: string; params?: unknown[] }> = [];
     const holidayOfficeRows: string[][] = [];
     const notificationRows: unknown[][] = [];
@@ -269,16 +327,25 @@ describe('HolidaysService bulkCreateHolidays', () => {
     const result = await service.bulkCreateHolidays(OWNER, file);
 
     expect(result.created).toBe(3);
-    expect(result.holidays.map((h) => h.scope)).toEqual(['all', 'offices', 'offices']);
+    expect(result.holidays.map((h) => h.scope)).toEqual([
+      'all',
+      'offices',
+      'offices',
+    ]);
     // Only the office-scoped rows land join rows; the case-insensitive match wins.
     expect(holidayOfficeRows).toEqual([
       ['00000000-0000-4000-8000-0000000000f1'],
-      ['00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000f2'],
+      [
+        '00000000-0000-4000-8000-0000000000f1',
+        '00000000-0000-4000-8000-0000000000f2',
+      ],
     ]);
     // Bulk stays SILENT — a year's import must not fire a notification burst.
     expect(notificationRows).toEqual([]);
     // One transaction: every statement ran against the same client.
-    expect(txStatements.filter((s) => s.sql.includes('insert into public.holidays'))).toHaveLength(3);
+    expect(
+      txStatements.filter((s) => s.sql.includes('insert into public.holidays')),
+    ).toHaveLength(3);
   });
 
   it('creates NOTHING when one row names an unknown office — the errors name the rows', async () => {
@@ -288,18 +355,20 @@ describe('HolidaysService bulkCreateHolidays', () => {
     ]);
     const { service, txStatements } = build({ offices: OFFICES });
 
-    await expect(service.bulkCreateHolidays(OWNER, file)).rejects.toMatchObject({
-      status: 422,
-      response: {
-        error_code: ErrorCode.ATTENDANCE_HOLIDAY_BULK_INVALID,
-        errors: [
-          expect.objectContaining({
-            row: 3,
-            message: expect.stringContaining('Bengaluru Office'),
-          }),
-        ],
+    await expect(service.bulkCreateHolidays(OWNER, file)).rejects.toMatchObject(
+      {
+        status: 422,
+        response: {
+          error_code: ErrorCode.ATTENDANCE_HOLIDAY_BULK_INVALID,
+          errors: [
+            expect.objectContaining({
+              row: 3,
+              message: expect.stringContaining('Bengaluru Office'),
+            }),
+          ],
+        },
       },
-    });
+    );
     expect(
       txStatements.filter((s) => s.sql.includes('insert into public.holidays')),
     ).toEqual([]);
@@ -314,7 +383,14 @@ describe('HolidaysService bulkCreateHolidays', () => {
     const { service, txStatements } = build({
       offices: OFFICES,
       existing: [
-        { d: '2026-10-02', name: 'Gandhi Jayanti', description: null, scope: 'all', office_ids: [], id: HOLIDAY_ID },
+        {
+          d: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'all',
+          office_ids: [],
+          id: HOLIDAY_ID,
+        },
       ],
     });
     const result = await service.bulkCreateHolidays(OWNER, file);
@@ -325,7 +401,9 @@ describe('HolidaysService bulkCreateHolidays', () => {
     expect(
       txStatements.filter((s) => s.sql.includes('insert into public.holidays')),
     ).toHaveLength(2);
-    expect(txStatements.filter((s) => s.sql.includes('update public.holidays'))).toEqual([]);
+    expect(
+      txStatements.filter((s) => s.sql.includes('update public.holidays')),
+    ).toEqual([]);
   });
 
   it('OVERRIDES a pre-filled row whose name changed — the sheet is the edit surface', async () => {
@@ -335,7 +413,14 @@ describe('HolidaysService bulkCreateHolidays', () => {
     const { service, txStatements, holidayOfficeRows } = build({
       offices: OFFICES,
       existing: [
-        { d: '2026-10-02', name: 'Gandhi Jayanti', description: null, scope: 'all', office_ids: [], id: HOLIDAY_ID },
+        {
+          d: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'all',
+          office_ids: [],
+          id: HOLIDAY_ID,
+        },
       ],
     });
     const result = await service.bulkCreateHolidays(OWNER, file);
@@ -346,18 +431,24 @@ describe('HolidaysService bulkCreateHolidays', () => {
     expect(result.updates.map((u) => [u.id, u.name, u.description])).toEqual([
       [HOLIDAY_ID, 'Mahatma Gandhi Jayanti', 'Father of the nation'],
     ]);
-    const update = txStatements.find((s) => s.sql.includes('update public.holidays'));
+    const update = txStatements.find((s) =>
+      s.sql.includes('update public.holidays'),
+    );
     expect(update?.params?.[2]).toBe('Mahatma Gandhi Jayanti');
     expect(update?.params?.[3]).toBe('Father of the nation');
     // scope 'all' rewrites applicability: the old join rows go (the delete),
     // and an empty insert list writes zero join rows — so no INSERT at all.
     expect(holidayOfficeRows).toEqual([]);
     expect(
-      txStatements.filter((s) => s.sql.includes('delete from public.holiday_offices')),
+      txStatements.filter((s) =>
+        s.sql.includes('delete from public.holiday_offices'),
+      ),
     ).toHaveLength(1);
     // Bulk stays SILENT — an override fires no notification.
     expect(
-      txStatements.filter((s) => s.sql.includes('insert into public.notifications')),
+      txStatements.filter((s) =>
+        s.sql.includes('insert into public.notifications'),
+      ),
     ).toEqual([]);
   });
 
@@ -368,7 +459,14 @@ describe('HolidaysService bulkCreateHolidays', () => {
     const { service, txStatements, holidayOfficeRows } = build({
       offices: OFFICES,
       existing: [
-        { d: '2026-10-02', name: 'Gandhi Jayanti', description: null, scope: 'all', office_ids: [], id: HOLIDAY_ID },
+        {
+          d: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'all',
+          office_ids: [],
+          id: HOLIDAY_ID,
+        },
       ],
     });
     const result = await service.bulkCreateHolidays(OWNER, file);
@@ -376,9 +474,13 @@ describe('HolidaysService bulkCreateHolidays', () => {
     // The case-only name is NOT a rename, but the offices change still is an override.
     expect(result.updated).toBe(1);
     expect(result.skipped).toBe(0);
-    const update = txStatements.find((s) => s.sql.includes('update public.holidays'));
+    const update = txStatements.find((s) =>
+      s.sql.includes('update public.holidays'),
+    );
     expect(update?.params?.[4]).toBe('offices');
-    expect(holidayOfficeRows).toEqual([['00000000-0000-4000-8000-0000000000f1']]);
+    expect(holidayOfficeRows).toEqual([
+      ['00000000-0000-4000-8000-0000000000f1'],
+    ]);
   });
 
   it('a sheet that adds one AND overrides another answers both in one transaction', async () => {
@@ -389,7 +491,14 @@ describe('HolidaysService bulkCreateHolidays', () => {
     const { service, txStatements } = build({
       offices: OFFICES,
       existing: [
-        { d: '2026-10-02', name: 'Gandhi Jayanti', description: null, scope: 'all', office_ids: [], id: HOLIDAY_ID },
+        {
+          d: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'all',
+          office_ids: [],
+          id: HOLIDAY_ID,
+        },
       ],
     });
     const result = await service.bulkCreateHolidays(OWNER, file);
@@ -397,24 +506,52 @@ describe('HolidaysService bulkCreateHolidays', () => {
     expect(result.created).toBe(1);
     expect(result.updated).toBe(1);
     expect(result.skipped).toBe(0);
-    expect(txStatements.filter((s) => s.sql.includes('insert into public.holidays'))).toHaveLength(1);
-    expect(txStatements.filter((s) => s.sql.includes('update public.holidays'))).toHaveLength(1);
+    expect(
+      txStatements.filter((s) => s.sql.includes('insert into public.holidays')),
+    ).toHaveLength(1);
+    expect(
+      txStatements.filter((s) => s.sql.includes('update public.holidays')),
+    ).toHaveLength(1);
   });
 
   it('buildBulkTemplate pre-fills the sheet with the tenant holidays, offices resolved', async () => {
     const { service } = build({
       offices: OFFICES,
       templateRows: [
-        { d: '2026-01-26', name: 'Republic Day', description: 'National holiday', scope: 'all', office_names: ['Head Office'] },
-        { d: '2026-09-05', name: 'Milad-un-Nabi', description: null, scope: 'offices', office_names: ['Head Office', 'Test Branch'] },
+        {
+          d: '2026-01-26',
+          name: 'Republic Day',
+          description: 'National holiday',
+          scope: 'all',
+          office_names: ['Head Office'],
+        },
+        {
+          d: '2026-09-05',
+          name: 'Milad-un-Nabi',
+          description: null,
+          scope: 'offices',
+          office_names: ['Head Office', 'Test Branch'],
+        },
       ],
     });
     const file = await service.buildBulkTemplate(OWNER);
 
     const rows = await parseHolidayWorkbook(file);
     expect(rows).toEqual([
-      { row: 2, date: '2026-01-26', name: 'Republic Day', description: 'National holiday', officesRaw: null },
-      { row: 3, date: '2026-09-05', name: 'Milad-un-Nabi', description: null, officesRaw: 'Head Office, Test Branch' },
+      {
+        row: 2,
+        date: '2026-01-26',
+        name: 'Republic Day',
+        description: 'National holiday',
+        officesRaw: null,
+      },
+      {
+        row: 3,
+        date: '2026-09-05',
+        name: 'Milad-un-Nabi',
+        description: null,
+        officesRaw: 'Head Office, Test Branch',
+      },
     ]);
   });
 

@@ -61,10 +61,7 @@ function dayStatusesServiceOver(): DayStatusesService {
     withTransaction: async <T>(work: (client: PoolClient) => Promise<T>) =>
       work({} as PoolClient),
   };
-  return new DayStatusesService(
-    pool as unknown as PgPoolFactory,
-    {} as never,
-  );
+  return new DayStatusesService(pool as unknown as PgPoolFactory, {} as never);
 }
 
 /** A tracked working-day context (the engine's "plain present day" shape). */
@@ -223,9 +220,9 @@ describe('PunchesService.listForOwner', () => {
     expect((err.getResponse() as { error_code: string }).error_code).toBe(
       ErrorCode.ATTENDANCE_INVALID_RANGE,
     );
-    expect(String((err.getResponse() as { message: string }).message)).toContain(
-      'cannot be before the start date',
-    );
+    expect(
+      String((err.getResponse() as { message: string }).message),
+    ).toContain('cannot be before the start date');
     expect(mockEmployeeExists).not.toHaveBeenCalled();
     expect(mockReadDayStatusGrid).not.toHaveBeenCalled();
   });
@@ -239,9 +236,9 @@ describe('PunchesService.listForOwner', () => {
     expect((err.getResponse() as { error_code: string }).error_code).toBe(
       ErrorCode.ATTENDANCE_INVALID_RANGE,
     );
-    expect(String((err.getResponse() as { message: string }).message)).toContain(
-      'at most 62 days',
-    );
+    expect(
+      String((err.getResponse() as { message: string }).message),
+    ).toContain('at most 62 days');
     expect(mockEmployeeExists).not.toHaveBeenCalled();
     expect(mockReadDayStatusGrid).not.toHaveBeenCalled();
   });

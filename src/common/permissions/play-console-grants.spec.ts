@@ -1,7 +1,4 @@
-import {
-  PLATFORM_WIDE_PERMISSIONS,
-  permissionsFor,
-} from './permissions';
+import { PLATFORM_WIDE_PERMISSIONS, permissionsFor } from './permissions';
 import { Role } from '../enums/role.enum';
 
 /**
@@ -16,12 +13,9 @@ const NON_PLATFORM_ROLES = Object.values(Role).filter(
 );
 
 describe('play console grants (epic 28)', () => {
-  it.each(PLAY_PERMISSIONS)(
-    'the platform admin holds %s',
-    (permission) => {
-      expect(permissionsFor(Role.PLATFORM_ADMIN).has(permission)).toBe(true);
-    },
-  );
+  it.each(PLAY_PERMISSIONS)('the platform admin holds %s', (permission) => {
+    expect(permissionsFor(Role.PLATFORM_ADMIN).has(permission)).toBe(true);
+  });
 
   it.each(PLAY_PERMISSIONS)(
     'no company role holds %s, not even a company admin',

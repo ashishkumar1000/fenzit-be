@@ -152,7 +152,12 @@ describe('pending-job alerts: who hears about each step (real DB)', () => {
     async () => {
       const c = await makeCompany(service, 'pja submit', roster());
       const job = await submitPending(c);
-      await alertApproversOfSubmission(service, job, [c.id.admin, c.id.admin2], c.id.emp);
+      await alertApproversOfSubmission(
+        service,
+        job,
+        [c.id.admin, c.id.admin2],
+        c.id.emp,
+      );
 
       const notes = await notesFor(job.id);
       expect(notes.map((n) => n.user_id).sort()).toEqual(

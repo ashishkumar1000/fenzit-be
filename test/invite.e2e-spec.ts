@@ -210,7 +210,10 @@ describe('Member Invitation (e2e)', () => {
           if (sql.includes('from public.tenants where id'))
             return Promise.resolve({ rows: [{ n: 1 }], rowCount: 1 });
           if (sql.includes('from public.country_codes'))
-            return Promise.resolve({ rows: [{ dial_code: '+91' }], rowCount: 1 });
+            return Promise.resolve({
+              rows: [{ dial_code: '+91' }],
+              rowCount: 1,
+            });
           // Person lookup by phone (for update).
           if (sql.includes('select id, name, platform_admin')) {
             if (!opts.personFound)
@@ -228,7 +231,10 @@ describe('Member Invitation (e2e)', () => {
             });
           }
           if (sql.includes('insert into public.users'))
-            return Promise.resolve({ rows: [{ id: NEW_USER_ID }], rowCount: 1 });
+            return Promise.resolve({
+              rows: [{ id: NEW_USER_ID }],
+              rowCount: 1,
+            });
           if (sql.includes('update public.users set name'))
             return Promise.resolve({ rows: [], rowCount: 1 });
           // Live-membership checks: same team vs. any company.
@@ -255,7 +261,10 @@ describe('Member Invitation (e2e)', () => {
             });
           if (sql.includes('employee_sequences')) {
             bumps.push(seq);
-            return Promise.resolve({ rows: [{ last_seq: seq++ }], rowCount: 1 });
+            return Promise.resolve({
+              rows: [{ last_seq: seq++ }],
+              rowCount: 1,
+            });
           }
           // Employee-code existence check.
           if (sql.includes('tenant_id = $1 and employee_code = $2')) {
@@ -268,7 +277,10 @@ describe('Member Invitation (e2e)', () => {
             membershipInserts.push(params);
             if (opts.membershipError) {
               return Promise.reject(
-                Object.assign(new Error('unique violation'), opts.membershipError),
+                Object.assign(
+                  new Error('unique violation'),
+                  opts.membershipError,
+                ),
               );
             }
             return Promise.resolve({
@@ -413,7 +425,7 @@ describe('Member Invitation (e2e)', () => {
       // An empty list attaches nothing: no user_skills statement was sent.
       expect(
         world.tx.query.mock.calls.filter(([sql]) =>
-          (sql as string).includes('user_skills'),
+          sql.includes('user_skills'),
         ),
       ).toEqual([]);
     });

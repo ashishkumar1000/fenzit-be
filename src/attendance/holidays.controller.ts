@@ -145,7 +145,10 @@ export class HolidaysController {
     summary:
       'Add a holiday (all offices or named offices); future dates notify the covered offices',
   })
-  @ApiResponse({ status: 201, description: '{ id, date, name, description, scope, officeIds }' })
+  @ApiResponse({
+    status: 201,
+    description: '{ id, date, name, description, scope, officeIds }',
+  })
   @ApiResponse({
     status: 400,
     description: 'VALIDATION_ERROR — owner without a company (no tenantId)',

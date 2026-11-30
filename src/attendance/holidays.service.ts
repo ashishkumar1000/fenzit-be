@@ -186,14 +186,30 @@ export class HolidaysService {
       });
     }
     return this.pg.withTransaction(async (tx) => {
-      const [holidays, offices, unassignedCount, weeklyOffDefaults, headcounts] = await Promise.all([
-        readScopedHolidaysBetween(tx, tenantId, `${year}-01-01`, `${year}-12-31`),
+      const [
+        holidays,
+        offices,
+        unassignedCount,
+        weeklyOffDefaults,
+        headcounts,
+      ] = await Promise.all([
+        readScopedHolidaysBetween(
+          tx,
+          tenantId,
+          `${year}-01-01`,
+          `${year}-12-31`,
+        ),
         readOfficeStaffCounts(tx, tenantId, today),
         readUnassignedCount(tx, tenantId, today),
         // The window must cover the web console's client-side long-weekend
         // scan (year edges ± 10 days): Dec 20 → Jan 12, not the narrower
         // Dec 30 → Jan 2 the FE once matched.
-        readWeeklyOffDefaults(tx, tenantId, `${Number(year) - 1}-12-20`, `${Number(year) + 1}-01-12`),
+        readWeeklyOffDefaults(
+          tx,
+          tenantId,
+          `${Number(year) - 1}-12-20`,
+          `${Number(year) + 1}-01-12`,
+        ),
         readHolidayHeadcounts(tx, tenantId, `${year}-01-01`, `${year}-12-31`),
       ]);
       return {
@@ -232,7 +248,13 @@ export class HolidaysService {
       this.insertHolidayInTx(
         tx,
         tenantId,
-        { date: dto.date, name: dto.name, description: dto.description ?? null, scope, officeIds },
+        {
+          date: dto.date,
+          name: dto.name,
+          description: dto.description ?? null,
+          scope,
+          officeIds,
+        },
         { notify: true },
         today,
       ),
@@ -429,7 +451,10 @@ export class HolidaysService {
         // error echoes the name AS WRITTEN, not the lowercase lookup key).
         let scope = 'all';
         let officeIds: string[] = [];
-        if (row.officesRaw !== null && !/^all( offices)?$/i.test(row.officesRaw)) {
+        if (
+          row.officesRaw !== null &&
+          !/^all( offices)?$/i.test(row.officesRaw)
+        ) {
           const wanted = [
             ...new Map(
               row.officesRaw
@@ -454,7 +479,11 @@ export class HolidaysService {
           }
           if (resolved.length === 0) {
             if (errors.at(-1)?.row !== row.row) {
-              errors.push(rowError('Name at least one office, or leave the cell blank for every office.'));
+              errors.push(
+                rowError(
+                  'Name at least one office, or leave the cell blank for every office.',
+                ),
+              );
             }
             continue;
           }
@@ -469,12 +498,15 @@ export class HolidaysService {
         const stored = existing.get(row.date);
         if (stored !== undefined) {
           const sameName = stored.name.toLowerCase() === row.name.toLowerCase();
-          const sameDescription = (stored.description ?? '') === (row.description ?? '');
+          const sameDescription =
+            (stored.description ?? '') === (row.description ?? '');
           const sameOffices =
             scope === stored.scope &&
             (scope === 'all' ||
               (officeIds.length === stored.office_ids.length &&
-                [...officeIds].sort().every((id, i) => id === [...stored.office_ids].sort()[i])));
+                [...officeIds]
+                  .sort()
+                  .every((id, i) => id === [...stored.office_ids].sort()[i])));
           if (sameName && sameDescription && sameOffices) {
             skipped += 1;
           } else {
@@ -509,7 +541,13 @@ export class HolidaysService {
           await this.insertHolidayInTx(
             tx,
             tenantId,
-            { date: cmd.date, name: cmd.name, description: cmd.description, scope: cmd.scope, officeIds: cmd.officeIds },
+            {
+              date: cmd.date,
+              name: cmd.name,
+              description: cmd.description,
+              scope: cmd.scope,
+              officeIds: cmd.officeIds,
+            },
             { notify: false },
             today,
           ),
@@ -531,8 +569,15 @@ export class HolidaysService {
         if (updated.rows.length === 0) {
           throw holidayNotFound();
         }
-        await insertHolidayOffices(tx, tenantId, cmd.id, cmd.scope === 'offices' ? cmd.officeIds : []);
-        updatedHolidays.push(toResponse({ ...updated.rows[0], officeIds: cmd.officeIds }));
+        await insertHolidayOffices(
+          tx,
+          tenantId,
+          cmd.id,
+          cmd.scope === 'offices' ? cmd.officeIds : [],
+        );
+        updatedHolidays.push(
+          toResponse({ ...updated.rows[0], officeIds: cmd.officeIds }),
+        );
       }
       return {
         created: holidays.length,
@@ -565,7 +610,8 @@ export class HolidaysService {
       const existing = await readScopedById(tx, tenantId, holidayId);
       const scope = dto.scope ?? existing.scope;
       const officeIds =
-        dto.officeIds ?? (existing.scope === 'offices' ? existing.officeIds : []);
+        dto.officeIds ??
+        (existing.scope === 'offices' ? existing.officeIds : []);
       const date = dto.date ?? existing.holidayDate;
 
       // An applicability payload that would be silently discarded (officeIds
@@ -595,7 +641,9 @@ export class HolidaysService {
             holidayId,
             tenantId,
             dto.name ?? existing.name,
-            dto.description !== undefined ? dto.description : existing.description,
+            dto.description !== undefined
+              ? dto.description
+              : existing.description,
             scope,
             date,
           ],
@@ -632,7 +680,10 @@ export class HolidaysService {
           today,
         );
       }
-      if (date > today && (date !== existing.holidayDate || applicabilityChanged)) {
+      if (
+        date > today &&
+        (date !== existing.holidayDate || applicabilityChanged)
+      ) {
         await fanoutHolidayNotification(
           tx,
           ATTENDANCE_NOTIFICATION_EVENT.HOLIDAY_ADDED,
@@ -769,9 +820,10 @@ async function insertHolidayOffices(
   holidayId: string,
   officeIds: string[],
 ): Promise<void> {
-  await tx.query(`delete from public.holiday_offices where holiday_id = $1::uuid`, [
-    holidayId,
-  ]);
+  await tx.query(
+    `delete from public.holiday_offices where holiday_id = $1::uuid`,
+    [holidayId],
+  );
   if (officeIds.length === 0) return;
   await tx
     .query(
@@ -870,7 +922,10 @@ async function readWeeklyOffDefaults(
      order by valid`,
     [tenantId, from, to],
   );
-  return rows.map((r) => ({ valid: r.valid, days: [...r.days].sort((a, b) => a - b) }));
+  return rows.map((r) => ({
+    valid: r.valid,
+    days: [...r.days].sort((a, b) => a - b),
+  }));
 }
 
 /**
@@ -890,7 +945,10 @@ async function readHolidayHeadcounts(
   fromDate: string,
   toDate: string,
 ): Promise<Map<string, number>> {
-  const { rows } = await tx.query<{ holiday_id: string; employees_off: number }>(
+  const { rows } = await tx.query<{
+    holiday_id: string;
+    employees_off: number;
+  }>(
     `select h.id::text as holiday_id,
             count(distinct e.employee_id)::int as employees_off
      from public.holidays h
@@ -996,7 +1054,7 @@ function throwHolidayWriteError(fallback: string): (error: unknown) => never {
   return (error: unknown) => {
     const code =
       typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code: unknown }).code)
+        ? String(error.code)
         : undefined;
     if (code === '23505') {
       throw new HttpException(

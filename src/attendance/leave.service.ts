@@ -419,11 +419,7 @@ export class LeaveService {
     }
 
     const workingDays = countWorkingDays(dates, spanFacts);
-    const employeeName = await readEmployeeName(
-      tx,
-      input.tenantId,
-      employeeId,
-    );
+    const employeeName = await readEmployeeName(tx, input.tenantId, employeeId);
     // 24-3/CAP-3: the resolved approver set, computed inside the same
     // transaction that writes the request. Derived, never stored on the row.
     // An ADMIN's on-behalf filing keeps its created-decided behaviour and
@@ -432,14 +428,8 @@ export class LeaveService {
     const createdDecided = input.onBehalf && input.callerIsAdmin;
     const approvers = createdDecided
       ? null
-      : await resolveApprovers(
-          tx,
-          input.tenantId,
-          employeeId,
-          input.callerId,
-        );
-    const recipients =
-      approvers === null ? [] : approverRecipients(approvers);
+      : await resolveApprovers(tx, input.tenantId, employeeId, input.callerId);
+    const recipients = approvers === null ? [] : approverRecipients(approvers);
     if (approvers?.kind === 'unresolved') {
       // Ownerless company or a corrupt tree: the request stays pending and
       // nobody is notified (CAP-4); a decision attempt is refused later.
