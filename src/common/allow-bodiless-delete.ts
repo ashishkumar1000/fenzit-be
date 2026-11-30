@@ -44,10 +44,13 @@ export function allowBodilessDelete(fastify: ParserHost): void {
   fastify.addHook('onReady', (done) => {
     const { bodyLimit, onProtoPoisoning, onConstructorPoisoning } =
       fastify.initialConfig;
+    // Fastify types this parser as taking a string; with `parseAs: 'buffer'`
+    // it receives the Buffer we pass through below, so narrow it once here
+    // instead of casting at the call site.
     const defaultParser = fastify.getDefaultJsonParser(
       onProtoPoisoning ?? 'error',
       onConstructorPoisoning ?? 'error',
-    );
+    ) as unknown as Parser;
     fastify.removeContentTypeParser('application/json');
     fastify.addContentTypeParser(
       'application/json',
@@ -58,7 +61,7 @@ export function allowBodilessDelete(fastify: ParserHost): void {
           return;
         }
         // Same call Nest makes: Fastify's default parser accepts the buffer.
-        (defaultParser as Parser)(req, body, parserDone);
+        defaultParser(req, body, parserDone);
       },
     );
     done();
