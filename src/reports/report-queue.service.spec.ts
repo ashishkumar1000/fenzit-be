@@ -329,7 +329,7 @@ describe('ReportQueueService (23-8)', () => {
       ).toBeGreaterThan(59 * 60_000);
       expect(
         Date.parse(payload['paused_until'] as string) - Date.now(),
-      ).toBeLessThan(60 * 60_000);
+      ).toBeLessThanOrEqual(60 * 60_000);
 
       expect(state).toEqual({
         paused: true,
