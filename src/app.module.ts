@@ -6,6 +6,7 @@ import { JwtModule } from '@nestjs/jwt';
 import * as Joi from 'joi';
 import { HealthController } from './health/health.controller';
 import { AppConfigModule } from './app-config/app-config.module';
+import { AppModulesModule } from './app-modules/app-modules.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
@@ -42,6 +43,7 @@ import { TelemetryShutdown } from './telemetry';
 @Module({
   imports: [
     AppConfigModule,
+    AppModulesModule,
     ConfigModule.forRoot({
       isGlobal: true,
       validationSchema: Joi.object({

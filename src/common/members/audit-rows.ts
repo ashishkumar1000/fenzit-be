@@ -31,7 +31,7 @@ export async function insertAuditRows(
     });
     throw new InternalServerErrorException({
       error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-      message: 'Failed to record the change',
+      message: 'We could not save this change. Please try again.',
     });
   }
   const inserted = await tx.query(
@@ -64,7 +64,59 @@ export async function insertAuditRows(
     });
     throw new InternalServerErrorException({
       error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-      message: 'Failed to record the change',
+      message: 'We could not save this change. Please try again.',
+    });
+  }
+}
+
+/**
+ * The company-scope twin of `insertAuditRows`: one audit row with
+ * `target_user_id = null`, for a change that belongs to the company rather
+ * than to a person (the employee-app company defaults, SPEC-employee-app-
+ * visibility). Same guards, same single-statement shape; no stored function.
+ */
+export async function insertCompanyAuditRows(
+  tx: PoolClient,
+  logger: { error: (msg: string, meta?: unknown) => void },
+  entry: {
+    actorUserId: string;
+    tenantId: string;
+    action: string;
+    details: Record<string, unknown>;
+  },
+): Promise<void> {
+  const action = entry.action.trim();
+  if (action.length === 0 || action.length > 80) {
+    logger.error('Refusing a blank or oversized audit action', {
+      action: entry.action,
+    });
+    throw new InternalServerErrorException({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'We could not save this change. Please try again.',
+    });
+  }
+  const inserted = await tx.query(
+    `insert into public.audit_log
+       (actor_user_id, actor_is_platform_admin, tenant_id, action,
+        target_user_id, details)
+     select a.id, a.platform_admin, $2, $3, null, $4::jsonb
+       from public.users a
+      where a.id = $1 and not a.disabled
+        and (a.platform_admin or exists (
+          select 1 from public.memberships m
+           where m.user_id = a.id and m.tenant_id = $2
+             and m.status = 'active'
+        ))`,
+    [entry.actorUserId, entry.tenantId, action, JSON.stringify(entry.details)],
+  );
+  if (inserted.rowCount !== 1) {
+    logger.error('Failed to write the company audit row', {
+      action: entry.action,
+      written: inserted.rowCount,
+    });
+    throw new InternalServerErrorException({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'We could not save this change. Please try again.',
     });
   }
 }

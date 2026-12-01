@@ -23,6 +23,13 @@ import {
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { PaginatedResponse } from '../common/dto/paginated-response.dto';
 import {
+  APP_MODULE_KEYS,
+  emptyAppModuleMap,
+  isAppModuleKey,
+  type AppModuleKey,
+  type AppModuleMap,
+} from '../app-modules/app-modules.types';
+import {
   encodeCursor,
   decodeCursor,
   CursorScope,
@@ -218,6 +225,13 @@ interface UserProfileBase {
    * `members`, the directory those roles cannot read from `/members`.
    */
   team: TeamSummary;
+  /**
+   * SPEC-employee-app-visibility — the resolved employee-app components for
+   * this person (`override ?? company ?? catalog default`). The app hides the
+   * components that are false; the backend refuses them independently. An
+   * owner's map is all true.
+   */
+  appModules: AppModuleMap;
 }
 
 /**
@@ -558,20 +572,30 @@ export class UsersService {
     type OwnMembershipRow = {
       employee_code: string;
       status: string;
-      can_create_jobs: boolean;
       job_approval_required: boolean;
     };
     const membershipQuery =
       user.tenantId && user.role !== Role.PLATFORM_ADMIN
         ? admin
             .from('memberships')
-            .select(
-              'employee_code, status, can_create_jobs, job_approval_required',
-            )
+            .select('employee_code, status, job_approval_required')
             .eq('user_id', user.userId)
             .eq('tenant_id', user.tenantId)
             .maybeSingle<OwnMembershipRow>()
         : null;
+
+    // SPEC-employee-app-visibility: the resolved employee-app map, one view
+    // read on the boot path. It replaces the old memberships.can_create_jobs
+    // column (create_jobs now lives here) and tells the app which components
+    // to show. A read failure fails OPEN to the catalog defaults — the boot
+    // call must not break because a preference read did.
+    const appModulesQuery = user.tenantId
+      ? admin
+          .from('effective_app_modules_v')
+          .select('module_key, enabled')
+          .eq('tenant_id', user.tenantId)
+          .eq('user_id', user.userId)
+      : null;
 
     // 24-5/CAP-5: the caller's own place in the tree, so a manager who is not
     // an admin gets a server-endorsed "you have a team". Two indexed reads
@@ -616,14 +640,21 @@ export class UsersService {
         )
       : null;
 
-    const [ownResult, memberResult, team, tenantResult, businessTypes] =
-      await Promise.all([
-        ownRowQuery,
-        membershipQuery,
-        teamQuery,
-        tenantQuery,
-        businessTypesQuery,
-      ]);
+    const [
+      ownResult,
+      memberResult,
+      team,
+      tenantResult,
+      businessTypes,
+      moduleResult,
+    ] = await Promise.all([
+      ownRowQuery,
+      membershipQuery,
+      teamQuery,
+      tenantQuery,
+      businessTypesQuery,
+      appModulesQuery,
+    ]);
 
     const ownRow = ownResult.data;
     if (ownResult.error || !ownRow) {
@@ -647,6 +678,29 @@ export class UsersService {
         error_code: ErrorCode.INTERNAL_SERVER_ERROR,
         message: 'Failed to fetch profile',
       });
+    }
+
+    // Resolve the employee-app map. Owners keep every surface (the switches
+    // never apply to them); a failed read falls back to the catalog defaults,
+    // which is today's visible behaviour.
+    const appModules = emptyAppModuleMap();
+    if (moduleResult?.error) {
+      this.logger.warn('Failed to resolve app modules for the profile', {
+        error: moduleResult.error,
+        userId: user.userId,
+      });
+    } else {
+      for (const row of (moduleResult?.data ?? []) as Array<{
+        module_key: AppModuleKey;
+        enabled: boolean;
+      }>) {
+        if (isAppModuleKey(row.module_key)) {
+          appModules[row.module_key] = row.enabled;
+        }
+      }
+    }
+    if (user.role === Role.COMPANY_ADMIN) {
+      for (const key of APP_MODULE_KEYS) appModules[key] = true;
     }
 
     const base: UserProfileBase = {
@@ -676,6 +730,7 @@ export class UsersService {
         trial: null,
       },
       team: team ?? emptyTeamSummary(),
+      appModules,
     };
 
     // No company yet (a new sign-up, a removed member, or a platform admin who
@@ -776,10 +831,11 @@ export class UsersService {
         jobs,
         jobCounts,
         attendance,
-        // Epic 22 — the creator's own switches. `?? false` mirrors the
-        // server's read in employee-submission.ts: a null flag grants
-        // nothing.
-        canCreateJobs: membership?.can_create_jobs ?? false,
+        // Epic 22 — the creator's own switch. It now comes from the resolved
+        // employee-app map (SPEC-employee-app-visibility); the wire field is
+        // kept for older app builds, and the POST /jobs check re-reads the
+        // same map server-side.
+        canCreateJobs: appModules.create_jobs,
         jobApprovalRequired: membership?.job_approval_required ?? false,
       };
     }
@@ -851,6 +907,8 @@ export class UsersService {
       members = await listCompanyMembers(admin, tenantId, {
         role: Role.EMPLOYEE,
         withSkills: true,
+        // Names, codes and skills only — this list never reads create jobs.
+        withJobSettings: false,
       });
     } catch (error) {
       this.logger.error('Failed to list technicians for profile:', { error });
@@ -1087,6 +1145,8 @@ export class UsersService {
       listCompanyMembers(admin, tenantId, {
         userIds: techIds,
         includeRemoved: true,
+        // History shows names and photos; create jobs is not part of it.
+        withJobSettings: false,
       }).then(
         (members) => ({
           data: members.map((m) => ({

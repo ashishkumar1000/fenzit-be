@@ -10,6 +10,7 @@ import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { MeMonthlyQueryDto, MonthlyQueryDto } from './dto/monthly-query.dto';
 import { MonthlyService } from './monthly';
 import { Can } from '../common/decorators/can.decorator';
+import { AppModulesService } from '../app-modules/app-modules.service';
 
 /**
  * 19-3's monthly routes (spec D6) over ONE aggregation. Each method
@@ -22,7 +23,10 @@ import { Can } from '../common/decorators/can.decorator';
 @ApiBearerAuth()
 @Controller('attendance')
 export class MonthlyController {
-  constructor(private readonly monthly: MonthlyService) {}
+  constructor(
+    private readonly monthly: MonthlyService,
+    private readonly appModules: AppModulesService,
+  ) {}
 
   @Get('monthly')
   @Can('attendance.read')
@@ -66,10 +70,19 @@ export class MonthlyController {
     description:
       'ATTENDANCE_INVALID_RANGE (from > to, span > 31 days, or to after today)',
   })
-  listMine(
+  @ApiResponse({
+    status: 403,
+    description: 'APP_MODULE_DISABLED — the owner turned My month off',
+  })
+  async listMine(
     @CurrentUser() user: RequestUser,
     @Query() query: MeMonthlyQueryDto,
   ) {
+    await this.appModules.assertEnabled(
+      user.tenantId as string,
+      user.userId,
+      'my_month',
+    );
     return this.monthly.forMe(user, query.from, query.to);
   }
 }

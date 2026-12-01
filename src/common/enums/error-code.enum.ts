@@ -176,4 +176,8 @@ export enum ErrorCode {
   /** The leave type is an unmatched legacy remnant (code NULL) — a
    *  read-only row whose values the owner cannot edit (409). */
   LEAVE_TYPE_NOT_CONFIGURABLE = 'LEAVE_TYPE_NOT_CONFIGURABLE',
+  /** The company owner has turned this employee-app component off for the
+   *  caller (403). The message names the component and says who turned it off;
+   *  the app should not have offered the surface in the first place. */
+  APP_MODULE_DISABLED = 'APP_MODULE_DISABLED',
 }

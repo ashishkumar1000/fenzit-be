@@ -97,6 +97,7 @@ export class EnrolmentsService {
     let members: Awaited<ReturnType<typeof listCompanyMembers>>;
     try {
       members = await listCompanyMembers(admin, tenantId, {
+        withJobSettings: false,
         role: Role.EMPLOYEE,
       });
     } catch (error) {

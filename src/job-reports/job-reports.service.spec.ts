@@ -1,4 +1,5 @@
 import { JobReportsService } from './job-reports.service';
+import { loadMembers } from './job-report-data';
 import { ApprovalQueueService } from './approval-queue.service';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
@@ -76,14 +77,12 @@ const members = [
     user_id: OWNER,
     role: 'company_admin',
     status: 'active',
-    can_create_jobs: false,
     users: { name: 'Owner' },
   },
   {
     user_id: EMP,
     role: 'employee',
     status: 'active',
-    can_create_jobs: true,
     users: { name: 'Asha' },
   },
 ];
@@ -212,6 +211,42 @@ describe('ApprovalQueueService (CAP-10)', () => {
   });
 });
 
+describe('loadMembers (module-driven create jobs)', () => {
+  it('resolves create jobs from the module view, not the retired column', async () => {
+    const { factory, from } = fakeFactory({
+      memberships: {
+        rows: [
+          {
+            id: 'm-1',
+            user_id: EMP,
+            role: 'employee',
+            status: 'active',
+            users: { name: 'Asha' },
+          },
+          {
+            id: 'm-2',
+            user_id: 'emp-2',
+            role: 'employee',
+            status: 'active',
+            users: { name: 'Ravi' },
+          },
+        ],
+      },
+      effective_app_modules_v: {
+        rows: [{ membership_id: 'm-1', enabled: true }],
+      },
+    });
+
+    const admin = (factory.createAdmin as jest.Mock)();
+    const map = await loadMembers(admin as never, TENANT);
+
+    expect(map.get(EMP)?.canCreateJobs).toBe(true);
+    // No view row (a removed person) cannot create jobs.
+    expect(map.get('emp-2')?.canCreateJobs).toBe(false);
+    expect(tableReads(from, 'effective_app_modules_v')).toBe(1);
+  });
+});
+
 describe('JobReportsService (CAP-8 data)', () => {
   it('the employee report counts only the caller jobs (no other employee leaks in)', async () => {
     const { factory, calls } = fakeFactory({
@@ -303,7 +338,6 @@ describe('JobReportsService (CAP-8 data)', () => {
             user_id: 'u-gone',
             role: 'employee',
             status: 'removed',
-            can_create_jobs: false,
             users: { name: 'Gone' },
             created_at: '2026-11-02T00:00:00Z',
             updated_at: '2026-11-07T00:00:00Z',

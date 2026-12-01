@@ -59,6 +59,7 @@ export async function invitedTrackedEmployeeReason(
     const enrolled = idsOf(enrolments.data);
     const assigned = idsOf(assignments.data);
     const members = await listCompanyMembers(admin, tenantId, {
+      withJobSettings: false,
       role: Role.EMPLOYEE,
     });
     const waiting = members.filter(

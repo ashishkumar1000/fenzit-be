@@ -168,13 +168,16 @@ describe('pending-job alerts wired into JobsService (story 5)', () => {
   function createAdminWith(rpcRows: unknown[]) {
     const memberships = chain({
       maybeSingle: {
-        data: { can_create_jobs: true, job_approval_required: true },
+        data: { job_approval_required: true },
         error: null,
       },
       list: { data: [memberRow('tech-1')], error: null },
     });
     const tables: Record<string, unknown> = {
       memberships,
+      effective_app_modules_v: chain({
+        maybeSingle: { data: { enabled: true }, error: null },
+      }),
       customers: chain({
         single: {
           data: { id: 'cust-1', tenant_id: 'tenant-uuid' },

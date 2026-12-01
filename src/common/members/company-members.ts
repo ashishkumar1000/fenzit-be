@@ -8,6 +8,8 @@ import { MembershipRole } from '../enums/role.enum';
  * and a removed member is excluded unless the caller asks for history.
  */
 export interface CompanyMember {
+  /** The membership row's id — the key the app-module overrides use. */
+  membershipId: string;
   userId: string;
   name: string | null;
   /** The linked login email, or null — shown under the name on the console. */
@@ -41,15 +43,21 @@ export interface CompanyMemberFilter {
   /** Include `removed` members (history views). Default: false. */
   includeRemoved?: boolean;
   withSkills?: boolean;
+  /**
+   * Resolve each member's `createJobs` from the employee-app module view.
+   * Default true; a caller that only needs names and photos (attendance
+   * screens) sets false to skip the second read.
+   */
+  withJobSettings?: boolean;
 }
 
 interface MemberRow {
+  id: string;
   user_id: string;
   role: MembershipRole;
   status: CompanyMember['status'];
   employee_code: string;
   created_at: string;
-  can_create_jobs: boolean;
   job_approval_required: boolean;
   users: {
     name: string | null;
@@ -85,7 +93,7 @@ export async function listCompanyMembers(
   let qb = admin
     .from('memberships')
     .select(
-      `user_id, role, status, employee_code, created_at, can_create_jobs, job_approval_required, ${USER_EMBED}(${userCols})`,
+      `id, user_id, role, status, employee_code, created_at, job_approval_required, ${USER_EMBED}(${userCols})`,
     )
     .eq('tenant_id', tenantId)
     .order('created_at', { ascending: true });
@@ -99,12 +107,27 @@ export async function listCompanyMembers(
     throw error;
   }
 
+  const rows = (data ?? []) as unknown as MemberRow[];
+  // `create_jobs` moved from the membership column to the resolved app-module
+  // map (SPEC-employee-app-visibility): one extra PK-indexed read for the page,
+  // never a second source of truth. A removed member has no view row and
+  // therefore cannot create jobs, which is the correct answer.
+  const createJobs =
+    filter.withJobSettings === false
+      ? new Map<string, boolean>()
+      : await readCreateJobsByMembership(
+          admin,
+          tenantId,
+          rows.map((row) => row.id),
+        );
+
   // A disabled person is not part of the team (they cannot sign in), so they
   // are left out of every member read. A membership with no identity row is
   // skipped: there is no name or phone to show.
-  return ((data ?? []) as unknown as MemberRow[])
+  return rows
     .filter((row) => row.users !== null && !row.users.disabled)
     .map((row) => ({
+      membershipId: row.id,
       userId: row.user_id,
       name: row.users!.name,
       email: row.users!.email ?? null,
@@ -115,7 +138,7 @@ export async function listCompanyMembers(
       status: row.status,
       createdAt: row.created_at,
       avatarKey: row.users!.avatar_key ?? null,
-      canCreateJobs: row.can_create_jobs,
+      canCreateJobs: createJobs.get(row.id) ?? false,
       jobApprovalRequired: row.job_approval_required,
       ...(filter.withSkills
         ? {
@@ -143,4 +166,35 @@ export async function findCompanyMember(
     userIds: [userId],
   });
   return rows[0] ?? null;
+}
+
+/**
+ * One indexed read of the resolved `create_jobs` value for a page of
+ * memberships. The employee-app module map is the single source of truth for
+ * "may this person create jobs" since SPEC-employee-app-visibility; the old
+ * `memberships.can_create_jobs` column is gone.
+ */
+export async function readCreateJobsByMembership(
+  admin: SupabaseClient,
+  tenantId: string,
+  membershipIds: string[],
+): Promise<Map<string, boolean>> {
+  const map = new Map<string, boolean>();
+  if (membershipIds.length === 0) return map;
+  const { data, error } = await admin
+    .from('effective_app_modules_v')
+    .select('membership_id, enabled')
+    .eq('tenant_id', tenantId)
+    .eq('module_key', 'create_jobs')
+    .in('membership_id', membershipIds);
+  if (error) {
+    throw error;
+  }
+  for (const row of (data ?? []) as Array<{
+    membership_id: string;
+    enabled: boolean;
+  }>) {
+    map.set(row.membership_id, row.enabled);
+  }
+  return map;
 }

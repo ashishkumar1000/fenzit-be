@@ -224,6 +224,8 @@ async function fetchEmployeeNames(
       members = await listCompanyMembers(supabase, tenantId, {
         userIds: employeeIds.slice(i, i + IN_CHUNK_SIZE),
         includeRemoved: true,
+        // Names and codes for the report — never the create-jobs read.
+        withJobSettings: false,
       });
     } catch (error) {
       throw new Error(

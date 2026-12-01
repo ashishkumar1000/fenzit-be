@@ -37,30 +37,48 @@ export async function resolveEmployeeSubmission(
     });
   }
 
-  const { data, error } = await admin
-    .from('memberships')
-    .select('can_create_jobs, job_approval_required')
-    .eq('user_id', caller.userId)
-    .eq('tenant_id', caller.tenantId as string)
-    .eq('status', 'active')
-    .maybeSingle<{
-      can_create_jobs: boolean;
-      job_approval_required: boolean;
-    }>();
+  const [member, module] = await Promise.all([
+    admin
+      .from('memberships')
+      .select('job_approval_required')
+      .eq('user_id', caller.userId)
+      .eq('tenant_id', caller.tenantId as string)
+      .eq('status', 'active')
+      .maybeSingle<{ job_approval_required: boolean }>(),
+    // SPEC-employee-app-visibility: `can_create_jobs` moved to the resolved
+    // employee-app map, so one resolver answers for the console, the app and
+    // this refusal.
+    admin
+      .from('effective_app_modules_v')
+      .select('enabled')
+      .eq('tenant_id', caller.tenantId as string)
+      .eq('user_id', caller.userId)
+      .eq('module_key', 'create_jobs')
+      .maybeSingle<{ enabled: boolean }>(),
+  ]);
 
-  if (error) {
-    logger.error('Failed to read job switches:', { error });
+  if (member.error) {
+    logger.error('Failed to read job switches:', { error: member.error });
     throw new InternalServerErrorException({
       error_code: ErrorCode.INTERNAL_SERVER_ERROR,
       message: 'Failed to create job',
     });
   }
-  if (!data || !data.can_create_jobs) {
-    throw new ForbiddenException({
-      error_code: ErrorCode.FORBIDDEN,
-      message:
-        'You are not allowed to create jobs. Ask your owner to turn this on.',
+  if (module.error) {
+    logger.error('Failed to read the create-jobs module:', {
+      error: module.error,
+    });
+    throw new InternalServerErrorException({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'Failed to create job',
     });
   }
-  return { pendingApproval: data.job_approval_required };
+  if (!member.data || module.data?.enabled !== true) {
+    throw new ForbiddenException({
+      error_code: ErrorCode.APP_MODULE_DISABLED,
+      message:
+        'Your company owner has turned off job creation. Please ask them to turn it on.',
+    });
+  }
+  return { pendingApproval: member.data.job_approval_required };
 }

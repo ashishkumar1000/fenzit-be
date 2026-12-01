@@ -33,6 +33,7 @@ import {
   PreviewApplyQueryDto,
 } from './dto/leave.dto';
 import { Can } from '../common/decorators/can.decorator';
+import { AppModulesService } from '../app-modules/app-modules.service';
 
 /** AD-6: UUID v4, generated per user tap by the app (same gate as check-in). */
 const UUID_V4_PATTERN =
@@ -54,6 +55,7 @@ export class MeLeaveController {
     private readonly leaveReadService: LeaveReadService,
     private readonly leaveTypesService: LeaveTypesService,
     private readonly leaveBalanceService: LeaveBalanceService,
+    private readonly appModules: AppModulesService,
   ) {}
 
   @Get('types')
@@ -140,11 +142,21 @@ export class MeLeaveController {
     description:
       'LEAVE_OVERLAP (pending/approved days in range) or DUPLICATE_RESOURCE (raced key)',
   })
-  apply(
+  @ApiResponse({
+    status: 403,
+    description: 'APP_MODULE_DISABLED — the owner turned Apply leave off',
+  })
+  async apply(
     @CurrentUser() user: RequestUser,
     @Headers('x-idempotency-key') idempotencyKey: string | undefined,
     @Body() dto: ApplyLeaveDto,
   ) {
+    // SPEC-employee-app-visibility: the app hides the form; the API is the rule.
+    await this.appModules.assertEnabled(
+      user.tenantId as string,
+      user.userId,
+      'apply_leave',
+    );
     return this.leaveService.applyForSelf(
       user,
       dto,

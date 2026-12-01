@@ -261,6 +261,17 @@ describe('JobsService', () => {
         chains.skills = skillsChain(opts.skill ?? skillOk);
         return chains.skills;
       }
+      if (table === 'effective_app_modules_v') {
+        // No overrides in these fixtures → the catalog default (off).
+        const builder: Record<string, unknown> = {};
+        for (const m of ['select', 'eq', 'in']) {
+          builder[m] = jest.fn(() => builder);
+        }
+        builder['then'] = (resolve: (v: unknown) => void) =>
+          resolve({ data: [], error: null });
+        chains.modules = builder;
+        return builder;
+      }
       if (table === 'jobs') {
         chains.jobs = singleChain(
           opts.refetch ?? { data: jobRow, error: null },
@@ -1640,6 +1651,15 @@ describe('JobsService', () => {
 
       const chains: Record<string, any> = {};
       const from = jest.fn((table: string) => {
+        if (table === 'effective_app_modules_v') {
+          const builder: Record<string, unknown> = {};
+          for (const method of ['select', 'eq', 'in']) {
+            builder[method] = jest.fn(() => builder);
+          }
+          builder['then'] = (resolve: (v: unknown) => void) =>
+            resolve({ data: [], error: null });
+          return builder;
+        }
         if (table === 'jobs') {
           chains.jobs = singleChain(
             opts.job ?? { data: jobRow, error: null },

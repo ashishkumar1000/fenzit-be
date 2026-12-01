@@ -75,6 +75,21 @@ async function expectErrorCode(
   });
 }
 
+/**
+ * The employee-app module view (SPEC-employee-app-visibility). No fixture in
+ * this suite carries an override, so an empty answer means the catalog
+ * default, which for create-jobs is off.
+ */
+function emptyModuleChain() {
+  const builder: Record<string, unknown> = {};
+  for (const method of ['select', 'eq', 'in']) {
+    builder[method] = jest.fn(() => builder);
+  }
+  builder['then'] = (resolve: (v: unknown) => void) =>
+    resolve({ data: [], error: null });
+  return builder;
+}
+
 describe('ReportsService — retryReport (story 12-7)', () => {
   let service: ReportsService;
   let supabaseClientFactory: jest.Mocked<SupabaseClientFactory>;
@@ -135,6 +150,7 @@ describe('ReportsService — retryReport (story 12-7)', () => {
       opts.update ?? { data: [requeuedRow], error: null },
     );
     const from = jest.fn((table: string) => {
+    if (table === 'effective_app_modules_v') return emptyModuleChain();
       if (table !== 'report_requests') {
         throw new Error(`unexpected table ${table}`);
       }
@@ -512,6 +528,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
       const enrolmentsQb = opts.enrolments ? inChain(opts.enrolments) : null;
       const officesQb = opts.offices ? inChain(opts.offices) : null;
       const from = jest.fn((table: string) => {
+    if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table === 'memberships') {
           if (!usersQb) throw new Error('unexpected memberships query');
           return { select: usersQb.select };
@@ -932,6 +949,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
     function mockListAdmin(result: { data: unknown; error: unknown }) {
       const qb = listChain(result);
       const from = jest.fn((table: string) => {
+    if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table !== 'report_requests') {
           throw new Error(`unexpected table ${table}`);
         }
@@ -1068,6 +1086,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
     function mockStatusAdmin(row: { data: unknown; error: unknown }) {
       const fetchQb = singleChain(row);
       const from = jest.fn((table: string) => {
+    if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table !== 'report_requests') {
           throw new Error(`unexpected table ${table}`);
         }

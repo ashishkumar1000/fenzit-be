@@ -71,6 +71,25 @@ async function withPinnedClock<T>(
   }
 }
 
+/**
+ * The employee-app module view (SPEC-employee-app-visibility). No fixture in
+ * this suite carries an override, so an empty answer means the catalog
+ * default, which for create-jobs is off.
+ */
+function emptyModuleChain(
+  result: { data?: unknown; error?: unknown } = {
+    data: [],
+    error: null,
+  },
+) {
+  const builder: Record<string, unknown> = {};
+  for (const method of ['select', 'eq', 'in']) {
+    builder[method] = jest.fn(() => builder);
+  }
+  builder['then'] = (resolve: (v: unknown) => void) => resolve(result);
+  return builder;
+}
+
 describe('UsersService', () => {
   let service: UsersService;
   let pgQuery: jest.Mock;
@@ -430,6 +449,8 @@ describe('UsersService', () => {
     businessTypes?: DbResult;
     /** 15-7 access view; null data maps to the profile's NO_ATTENDANCE default. */
     accessState?: DbResult;
+    /** effective_app_modules_v rows (or an error) for the boot module map. */
+    appModules?: DbResult;
   }) {
     const ownRow = opts.ownRow ?? { data: ownOwnerRow, error: null };
     const ownMembership = opts.ownMembership ?? {
@@ -475,6 +496,8 @@ describe('UsersService', () => {
     );
 
     const from = jest.fn((table: string) => {
+      if (table === 'effective_app_modules_v')
+        return emptyModuleChain(opts.appModules ?? { data: [], error: null });
       if (table === 'users') return usersHandler;
       if (table === 'memberships') return membershipsHandler;
       if (table === 'tenants') return tenantsHandler;
@@ -1208,6 +1231,45 @@ describe('UsersService', () => {
         cancelled: 0,
         pending: 0,
       });
+    });
+
+    it('carries the resolved app-module map, with create_jobs driving the legacy field', async () => {
+      mockAdmin({
+        ownRow: { data: ownTechnicianRow, error: null },
+        ownMembership: { data: technicianMembership, error: null },
+        appModules: {
+          data: [
+            { module_key: 'payslips', enabled: false },
+            { module_key: 'create_jobs', enabled: true },
+          ],
+          error: null,
+        },
+      });
+
+      const result = await service.getMyProfile(technicianUser, {});
+      if (result.role !== Role.EMPLOYEE)
+        throw new Error('expected technician shape');
+      expect(result.appModules.payslips).toBe(false);
+      expect(result.appModules.create_jobs).toBe(true);
+      // The pre-visibility field still answers for an older app build.
+      expect(result.canCreateJobs).toBe(true);
+      // An untouched key keeps its catalog default.
+      expect(result.appModules.apply_leave).toBe(true);
+    });
+
+    it('a failed module read falls back to the catalog defaults, never a 500 profile', async () => {
+      mockAdmin({
+        ownRow: { data: ownTechnicianRow, error: null },
+        ownMembership: { data: technicianMembership, error: null },
+        appModules: { data: null, error: { message: 'view unavailable' } },
+      });
+
+      const result = await service.getMyProfile(technicianUser, {});
+      if (result.role !== Role.EMPLOYEE)
+        throw new Error('expected technician shape');
+      expect(result.appModules.payslips).toBe(true);
+      expect(result.appModules.create_jobs).toBe(false);
+      expect(result.canCreateJobs).toBe(false);
     });
 
     it('24-5: carries the caller\'s own reporting tree — the "you have a team" gate', async () => {
@@ -2545,6 +2607,7 @@ describe('UsersService', () => {
         filters: Filter[];
       }> = [];
       const from = jest.fn((table: string) => {
+        if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table !== 'tenants') throw new Error(`unexpected table ${table}`);
         return {
           update: (patch: Record<string, unknown>) => {

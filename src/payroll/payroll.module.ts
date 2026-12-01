@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PgModule } from '../common/pg/pg.module';
 import { SupabaseModule } from '../supabase/supabase.module';
+import { AppModulesModule } from '../app-modules/app-modules.module';
 import { StorageModule } from '../storage/storage.module';
 import { PayrollRunController } from './payroll-run.controller';
 import { PayrollRunEngineService } from './payroll-run-engine.service';
@@ -40,7 +41,7 @@ import { SalaryStructuresService } from './salary-structures.service';
  * keeps its seams.
  */
 @Module({
-  imports: [SupabaseModule, PgModule, StorageModule],
+  imports: [SupabaseModule, PgModule, StorageModule, AppModulesModule],
   controllers: [
     PayrollComponentsController,
     SalaryStructuresController,

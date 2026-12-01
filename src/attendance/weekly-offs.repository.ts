@@ -103,6 +103,7 @@ export async function readEmployeeNames(
     // Display names only; a removed employee's old override still shows a name.
     rows = (
       await listCompanyMembers(admin, tenantId, {
+        withJobSettings: false,
         userIds: employeeIds,
         includeRemoved: true,
       })

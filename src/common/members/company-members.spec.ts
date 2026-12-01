@@ -31,11 +31,13 @@ const identity = (over: Record<string, unknown> = {}) => ({
 });
 
 const row = (over: Record<string, unknown> = {}) => ({
+  id: 'm-1',
   user_id: 'u-1',
   role: 'employee',
   status: 'active',
   employee_code: 'EMP-001',
   created_at: '2026-10-01T00:00:00Z',
+  job_approval_required: true,
   users: identity(),
   ...over,
 });
@@ -107,6 +109,7 @@ describe('listCompanyMembers', () => {
     });
     const [member] = await listCompanyMembers(admin, 'tenant-A');
     expect(member).toEqual({
+      membershipId: 'm-1',
       userId: 'u-1',
       name: 'Asha',
       email: 'asha@fenzit.app',
@@ -117,6 +120,8 @@ describe('listCompanyMembers', () => {
       status: 'invited',
       createdAt: '2026-10-01T00:00:00Z',
       avatarKey: null,
+      canCreateJobs: false,
+      jobApprovalRequired: true,
     });
     expect(member).not.toHaveProperty('skills');
   });

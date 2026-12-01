@@ -138,13 +138,23 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
    * (memberships maybeSingle); the same memberships node also answers the company
    * member list the technician check reads, as a member of the company.
    */
-  function mockAdmin(opts: { submission?: Result; rpc?: Result } = {}) {
+  function mockAdmin(
+    opts: { submission?: Result; module?: Result; rpc?: Result } = {},
+  ) {
     const memberships = chain({
       maybeSingle: opts.submission ?? {
-        data: { can_create_jobs: true, job_approval_required: true },
+        data: { job_approval_required: true },
         error: null,
       },
       list: { data: [memberRow('tech-1')], error: null },
+    });
+    // SPEC-employee-app-visibility: the create-jobs switch is the resolved
+    // employee-app module, read separately from the membership.
+    const modules = chain({
+      maybeSingle: opts.module ?? {
+        data: { enabled: true },
+        error: null,
+      },
     });
     const customers = chain({
       single: { data: { id: 'cust-1', tenant_id: 'tenant-uuid' }, error: null },
@@ -162,6 +172,7 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
     });
     const tables: Record<string, unknown> = {
       memberships,
+      effective_app_modules_v: modules,
       customers,
       skills,
       jobs,
@@ -205,7 +216,7 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
   it('switch on and approval not required: the job is scheduled at once, created by the employee', async () => {
     const { rpc } = mockAdmin({
       submission: {
-        data: { can_create_jobs: true, job_approval_required: false },
+        data: { job_approval_required: false },
         error: null,
       },
       rpc: { data: [jobRow('scheduled')], error: null },
@@ -223,9 +234,10 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
   it('switch off: 403 before any customer is written or job created', async () => {
     const { rpc, customers } = mockAdmin({
       submission: {
-        data: { can_create_jobs: false, job_approval_required: true },
+        data: { job_approval_required: true },
         error: null,
       },
+      module: { data: { enabled: false }, error: null },
     });
 
     const err = await service
@@ -234,7 +246,7 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
 
     expect(err).toBeInstanceOf(ForbiddenException);
     expect(JSON.stringify((err as ForbiddenException).getResponse())).toContain(
-      'Ask your owner to turn this on',
+      'turned off job creation',
     );
     expect(rpc).not.toHaveBeenCalled();
     expect(customers.select).not.toHaveBeenCalled();
@@ -243,9 +255,10 @@ describe('employee-created jobs in JobsService (CAP-2, CAP-3, CAP-4)', () => {
   it('switch off with a new customer: the customer is not created either', async () => {
     const { rpc } = mockAdmin({
       submission: {
-        data: { can_create_jobs: false, job_approval_required: true },
+        data: { job_approval_required: true },
         error: null,
       },
+      module: { data: { enabled: false }, error: null },
     });
     const newCustomerDto: CreateJobDto = {
       ...ownDto,

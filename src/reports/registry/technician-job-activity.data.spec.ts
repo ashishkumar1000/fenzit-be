@@ -77,6 +77,12 @@ interface MockSupabase {
 function makeSupabase(plan: ClientPlan): MockSupabase {
   const chains = new Map<string, MockChain[]>();
   const from = jest.fn((table: string) => {
+    // SPEC-employee-app-visibility: the member loader resolves create-jobs
+    // from this view. No fixture here carries an override, so an empty
+    // answer is the honest one (the catalog default, off).
+    if (table === 'effective_app_modules_v') {
+      return makeChain({ data: [], error: null }).chain;
+    }
     const queue = plan[table];
     if (!queue || queue.length === 0) {
       throw new Error(`unexpected query to table '${table}'`);

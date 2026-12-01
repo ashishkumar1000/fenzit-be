@@ -103,10 +103,10 @@ export function requireCompany(user: RequestUser): string {
 }
 
 interface MembershipRow {
+  id: string;
   user_id: string;
   role: MemberFact['role'];
   status: MemberFact['status'];
-  can_create_jobs: boolean;
   users: { name: string | null } | { name: string | null }[] | null;
 }
 
@@ -120,9 +120,7 @@ export async function loadMembers(
 ): Promise<Map<string, MemberFact>> {
   const { data, error } = await admin
     .from('memberships')
-    .select(
-      'user_id, role, status, can_create_jobs, users!memberships_user_id_fkey(name)',
-    )
+    .select('id, user_id, role, status, users!memberships_user_id_fkey(name)')
     .eq('tenant_id', tenantId);
   if (error) {
     logger.error('Failed to load company members for reports', { error });
@@ -131,13 +129,45 @@ export async function loadMembers(
       message: 'Failed to load reports',
     });
   }
+  const rows = (data ?? []) as unknown as MembershipRow[];
+  // `create_jobs` is resolved per membership by the employee-app module view
+  // (SPEC-employee-app-visibility); removed members have no row and therefore
+  // cannot create jobs.
+  const createJobs = new Map<string, boolean>();
+  if (rows.length > 0) {
+    const { data: moduleRows, error: moduleError } = await admin
+      .from('effective_app_modules_v')
+      .select('membership_id, enabled')
+      .eq('tenant_id', tenantId)
+      .eq('module_key', 'create_jobs')
+      .in(
+        'membership_id',
+        rows.map((row) => row.id),
+      );
+    if (moduleError) {
+      logger.error('Failed to load app modules for reports', {
+        error: moduleError,
+      });
+      throw new InternalServerErrorException({
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+        message: 'Failed to load reports',
+      });
+    }
+    for (const row of (moduleRows ?? []) as Array<{
+      membership_id: string;
+      enabled: boolean;
+    }>) {
+      createJobs.set(row.membership_id, row.enabled);
+    }
+  }
+
   const map = new Map<string, MemberFact>();
-  for (const row of (data ?? []) as unknown as MembershipRow[]) {
+  for (const row of rows) {
     const u = Array.isArray(row.users) ? row.users[0] : row.users;
     map.set(row.user_id, {
       role: row.role,
       status: row.status,
-      canCreateJobs: row.can_create_jobs,
+      canCreateJobs: createJobs.get(row.id) ?? false,
       name: u?.name ?? null,
     });
   }

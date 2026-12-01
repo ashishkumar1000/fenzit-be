@@ -425,6 +425,7 @@ describe('MembersService', () => {
   describe('listPaged — the console team table', () => {
     it('merges the hierarchy into the page rows it returns', async () => {
       const row = (userId: string) => ({
+        id: `m-${userId}`,
         user_id: userId,
         role: 'employee',
         status: 'active',
@@ -466,6 +467,7 @@ describe('MembersService', () => {
     /** A full membership row as the company-member reader selects it. */
     function memberDetailRow(overrides: Record<string, unknown> = {}) {
       return {
+        id: 'membership-1',
         user_id: 'member-1',
         role: 'employee',
         status: 'active',
@@ -522,6 +524,7 @@ describe('MembersService', () => {
           'jobApprovalRequired',
           'managerId',
           'managerName',
+          'membershipId',
           'name',
           'phoneNumber',
           'role',

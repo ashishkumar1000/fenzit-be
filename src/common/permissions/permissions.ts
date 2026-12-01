@@ -18,6 +18,7 @@ export type Permission =
   | 'member.deactivate' // company admin of this company only: park/reinstate a member (2026-11-21)
   | 'member.manager' // company admin of this company only: set "Reports to" (24-1)
   | 'member.remove'
+  | 'app_access.configure' // company admin of this company only: the employee app's components and per-person overrides (SPEC-employee-app-visibility)
   | 'invite_sms.resend' // company admin of this company only (story 21-2)
   | 'user.disable' // platform only
   | 'user.manage' // platform only — inspect anyone by phone, flip account flags
@@ -117,6 +118,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, ReadonlySet<Permission>>> =
       'member.manager',
       'leave.types',
       'payroll.config',
+      // SPEC-employee-app-visibility: the employee app's components and the
+      // per-person overrides. Outside ADMIN_PERMISSIONS, so platform staff
+      // never configure a company's app.
+      'app_access.configure',
       'job.approve',
       // 24-4: the tenant-wide owner surfaces; outside ADMIN_PERMISSIONS so
       // staff (platform admins) do not inherit a company's queue/report.

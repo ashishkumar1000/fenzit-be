@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,6 +10,7 @@ import { MembersService } from './members.service';
 import { MembersController } from './members.controller';
 import { JobSettingsDto } from './dto/job-settings.dto';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
+import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { ErrorCode } from '../common/enums/error-code.enum';
@@ -26,73 +26,90 @@ const owner: RequestUser = {
   rawJwt: 'jwt',
 };
 
-function serviceWithRpc(result: { data: unknown; error: unknown }) {
-  const rpc = jest.fn().mockResolvedValue(result);
-  const factory = {
-    createAdmin: jest.fn(() => ({ rpc })),
-  } as unknown as jest.Mocked<SupabaseClientFactory>;
-  const service = new MembersService(factory, {} as unknown as StorageService);
-  return { service, rpc };
+interface Tracked {
+  text: string;
+  params: unknown[];
 }
 
-const ok = (canCreate: boolean, approval: boolean) => ({
-  data: [
-    {
-      member_id: 'm-1',
-      can_create_jobs: canCreate,
-      job_approval_required: approval,
+/**
+ * The write is a plain transaction since SPEC-employee-app-visibility (no
+ * stored procedure). This fake pool answers by statement shape and records
+ * every statement, so a test can prove what was and was not written.
+ */
+function serviceWithDb(opts: {
+  membership?: {
+    id: string;
+    role: string;
+    status: string;
+    job_approval_required: boolean;
+  } | null;
+  moduleEnabled?: boolean | null;
+}) {
+  const queries: Tracked[] = [];
+  const tx = {
+    query: (text: string, params: unknown[] = []) => {
+      queries.push({ text, params });
+      if (text.includes('from public.memberships')) {
+        return Promise.resolve(
+          opts.membership
+            ? { rows: [opts.membership], rowCount: 1 }
+            : { rows: [], rowCount: 0 },
+        );
+      }
+      if (text.includes('from public.effective_app_modules_v')) {
+        return Promise.resolve(
+          opts.moduleEnabled == null
+            ? { rows: [], rowCount: 0 }
+            : { rows: [{ enabled: opts.moduleEnabled }], rowCount: 1 },
+        );
+      }
+      if (text.includes('insert into public.audit_log')) {
+        return Promise.resolve({ rows: [], rowCount: 1 });
+      }
+      return Promise.resolve({ rows: [], rowCount: 1 });
     },
-  ],
-  error: null,
-});
+  };
+  const pgPool = {
+    withTransaction: <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
+  } as unknown as PgPoolFactory;
+  const service = new MembersService(
+    {} as unknown as SupabaseClientFactory,
+    {} as unknown as StorageService,
+    pgPool,
+  );
+  return { service, queries };
+}
+
+const employee = {
+  id: 'm-1',
+  role: Role.EMPLOYEE,
+  status: 'active',
+  job_approval_required: true,
+};
+
+const writes = (queries: Tracked[]) =>
+  queries.filter(
+    (q) =>
+      q.text.includes('insert into public.membership_app_modules') ||
+      q.text.includes('update public.memberships'),
+  );
+const audits = (queries: Tracked[]) =>
+  queries.filter((q) => q.text.includes('insert into public.audit_log'));
 
 describe('MembersService.setJobSettings', () => {
-  it('sends the caller company from the session, never from the request body', async () => {
-    const { service, rpc } = serviceWithRpc(ok(true, false));
-    await service.setJobSettings(owner, 'emp-1', {
-      canCreateJobs: true,
-      jobApprovalRequired: false,
-    });
-    expect(rpc).toHaveBeenCalledWith('set_member_job_settings', {
-      p_caller: 'owner-1',
-      p_tenant_id: 'tenant-A',
-      p_member_user_id: 'emp-1',
-      p_can_create_jobs: true,
-      p_job_approval_required: false,
-    });
-  });
-
-  it('returns the values the database stored, not the values asked for', async () => {
-    const { service } = serviceWithRpc(ok(false, true));
-    const r = await service.setJobSettings(owner, 'emp-1', {
-      canCreateJobs: true,
-      jobApprovalRequired: false,
-    });
-    expect(r).toEqual({
-      userId: 'emp-1',
-      canCreateJobs: false,
-      jobApprovalRequired: true,
-    });
-  });
-
-  it('a database refusal of the caller is a 403 with a plain reason', async () => {
-    const { service } = serviceWithRpc({
-      data: null,
-      error: { code: 'PT403', hint: 'FORBIDDEN' },
-    });
+  it('refuses without a company before touching the database', async () => {
+    const { service, queries } = serviceWithDb({ membership: employee });
     await expect(
-      service.setJobSettings(owner, 'emp-1', {
+      service.setJobSettings({ ...owner, tenantId: null }, 'emp-1', {
         canCreateJobs: true,
         jobApprovalRequired: true,
       }),
-    ).rejects.toThrow(ForbiddenException);
+    ).rejects.toThrow(BadRequestException);
+    expect(queries).toHaveLength(0);
   });
 
-  it('a missing member is a 404', async () => {
-    const { service } = serviceWithRpc({
-      data: null,
-      error: { code: 'PT404', hint: 'RESOURCE_NOT_FOUND' },
-    });
+  it('a missing or removed member is a 404', async () => {
+    const { service } = serviceWithDb({ membership: null });
     await expect(
       service.setJobSettings(owner, 'emp-1', {
         canCreateJobs: true,
@@ -101,61 +118,110 @@ describe('MembersService.setJobSettings', () => {
     ).rejects.toThrow(NotFoundException);
   });
 
-  it('setting job switches on a non-employee is a 400 that names NOT_AN_EMPLOYEE', async () => {
-    const { service } = serviceWithRpc({
-      data: null,
-      error: { code: 'PT400', hint: 'NOT_AN_EMPLOYEE' },
+  it('the company owner is not configurable, with NOT_AN_EMPLOYEE', async () => {
+    const { service } = serviceWithDb({
+      membership: { ...employee, role: Role.COMPANY_ADMIN },
     });
-    const err = await service
-      .setJobSettings(owner, 'viewer-1', {
+    const error = await service
+      .setJobSettings(owner, 'owner-2', {
         canCreateJobs: true,
         jobApprovalRequired: true,
       })
       .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    expect((err as BadRequestException).getResponse()).toEqual({
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toMatchObject({
       error_code: ErrorCode.NOT_AN_EMPLOYEE,
-      message: 'Job settings can only be set for an Employee',
     });
   });
 
-  it('a generic bad request from the database stays a plain validation error', async () => {
-    const { service } = serviceWithRpc({
-      data: null,
-      error: { code: 'PT400', hint: 'VALIDATION_ERROR' },
+  it('saving off against a company-wide on writes the person off (resolved, not raw)', async () => {
+    // The company value is on, the person has no override: the RESOLVED value
+    // is true, so "off" is a real change and must be written.
+    const { service, queries } = serviceWithDb({
+      membership: employee,
+      moduleEnabled: true,
     });
+    await service.setJobSettings(owner, 'emp-1', {
+      canCreateJobs: false,
+      jobApprovalRequired: true,
+    });
+
+    const written = writes(queries);
+    expect(written).toHaveLength(1);
+    expect(written[0].text).toContain('membership_app_modules');
+    expect(written[0].params).toContain(false);
+    expect(audits(queries)).toHaveLength(1);
+  });
+
+  it('writes the create-jobs module and the approval switch, and one audit row', async () => {
+    const { service, queries } = serviceWithDb({
+      membership: employee,
+      moduleEnabled: false,
+    });
+    const result = await service.setJobSettings(owner, 'emp-1', {
+      canCreateJobs: true,
+      jobApprovalRequired: false,
+    });
+
+    expect(result).toEqual({
+      userId: 'emp-1',
+      canCreateJobs: true,
+      jobApprovalRequired: false,
+    });
+    const written = writes(queries);
+    expect(written).toHaveLength(2);
+    expect(written[0].text).toContain('membership_app_modules');
+    expect(written[0].text).toContain("'create_jobs'");
+    expect(written[1].text).toContain('job_approval_required');
+    expect(audits(queries)).toHaveLength(1);
+  });
+
+  it('writes only the part that changed', async () => {
+    const { service, queries } = serviceWithDb({
+      membership: employee,
+      moduleEnabled: true,
+    });
+    await service.setJobSettings(owner, 'emp-1', {
+      canCreateJobs: true,
+      jobApprovalRequired: false,
+    });
+    expect(writes(queries)).toHaveLength(1);
+    expect(writes(queries)[0].text).toContain('job_approval_required');
+  });
+
+  it('a no-op save writes nothing and writes no audit row', async () => {
+    const { service, queries } = serviceWithDb({
+      membership: employee,
+      moduleEnabled: true,
+    });
+    await service.setJobSettings(owner, 'emp-1', {
+      canCreateJobs: true,
+      jobApprovalRequired: true,
+    });
+    expect(writes(queries)).toHaveLength(0);
+    expect(audits(queries)).toHaveLength(0);
+  });
+
+  it('a failed transaction surfaces as an error, never a made-up success', async () => {
+    const tx = {
+      query: () => Promise.reject(new Error('connection lost')),
+    };
+    const pgPool = {
+      withTransaction: <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
+    } as unknown as PgPoolFactory;
+    const service = new MembersService(
+      {} as unknown as SupabaseClientFactory,
+      {} as unknown as StorageService,
+      pgPool,
+    );
     const err = await service
       .setJobSettings(owner, 'emp-1', {
         canCreateJobs: true,
         jobApprovalRequired: true,
       })
       .catch((e: unknown) => e);
-    expect((err as BadRequestException).getResponse()).toMatchObject({
-      error_code: ErrorCode.VALIDATION_ERROR,
-    });
-  });
-
-  it('an unexpected database error is a 500, never a made-up success', async () => {
-    const { service } = serviceWithRpc({
-      data: null,
-      error: { code: '08006', message: 'connection lost' },
-    });
-    await expect(
-      service.setJobSettings(owner, 'emp-1', {
-        canCreateJobs: true,
-        jobApprovalRequired: true,
-      }),
-    ).rejects.toThrow(InternalServerErrorException);
-  });
-
-  it('an empty database answer is a 500, not a success with guessed values', async () => {
-    const { service } = serviceWithRpc({ data: [], error: null });
-    await expect(
-      service.setJobSettings(owner, 'emp-1', {
-        canCreateJobs: true,
-        jobApprovalRequired: true,
-      }),
-    ).rejects.toThrow(InternalServerErrorException);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(InternalServerErrorException);
   });
 });
 
@@ -209,23 +275,31 @@ describe('job-settings permission', () => {
 });
 
 describe('company member list carries the job switches', () => {
-  function admin(rows: unknown[]) {
-    const builder: Record<string, unknown> = {};
-    for (const name of ['select', 'eq', 'neq', 'order']) {
-      builder[name] = jest.fn(() => builder);
-    }
-    builder['then'] = (resolve: (v: unknown) => void) =>
-      resolve({ data: rows, error: null });
-    return { from: jest.fn(() => builder) } as never;
+  function admin(rows: unknown[], modules: unknown[] = []) {
+    const table = (name: string, data: unknown[]) => {
+      const builder: Record<string, unknown> = {};
+      for (const method of ['select', 'eq', 'neq', 'order', 'in']) {
+        builder[method] = jest.fn(() => builder);
+      }
+      builder['then'] = (resolve: (v: unknown) => void) =>
+        resolve({ data, error: null });
+      builder['table'] = name;
+      return builder;
+    };
+    return {
+      from: jest.fn((name: string) =>
+        table(name, name === 'memberships' ? rows : modules),
+      ),
+    } as never;
   }
 
   const row = (overrides: Record<string, unknown>) => ({
+    id: 'm-1',
     user_id: 'u-1',
     role: 'employee',
     status: 'active',
     employee_code: 'EMP-001',
     created_at: '2026-11-01T00:00:00Z',
-    can_create_jobs: false,
     job_approval_required: true,
     users: {
       name: 'Ravi',
@@ -237,20 +311,22 @@ describe('company member list carries the job switches', () => {
     ...overrides,
   });
 
-  it('maps the stored switches onto canCreateJobs and jobApprovalRequired', async () => {
+  it('reads canCreateJobs from the resolved module map, not a column', async () => {
     const [m] = await listCompanyMembers(
-      admin([row({ can_create_jobs: true, job_approval_required: false })]),
+      admin([row({})], [{ membership_id: 'm-1', enabled: true }]),
       'tenant-A',
     );
     expect(m).toMatchObject({
+      membershipId: 'm-1',
       canCreateJobs: true,
-      jobApprovalRequired: false,
+      jobApprovalRequired: true,
     });
   });
 
-  it('shows the defaults for an employee who was never set', async () => {
-    const [m] = await listCompanyMembers(admin([row({})]), 'tenant-A');
+  it('a person with no resolved row cannot create jobs', async () => {
+    const [m] = await listCompanyMembers(admin([row({})], []), 'tenant-A');
     expect(m).toMatchObject({
+      membershipId: 'm-1',
       canCreateJobs: false,
       jobApprovalRequired: true,
     });

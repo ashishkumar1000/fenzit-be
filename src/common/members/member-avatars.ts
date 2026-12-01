@@ -65,6 +65,8 @@ export async function avatarUrlsByUserId(
         ...(await listCompanyMembers(admin, tenantId, {
           userIds: userIds.slice(i, i + MEMBER_LOOKUP_CHUNK),
           includeRemoved: true,
+          // Names and photo keys only — skip the create-jobs module read.
+          withJobSettings: false,
         })),
       );
     }

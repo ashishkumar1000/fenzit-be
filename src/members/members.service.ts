@@ -337,7 +337,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     try {
@@ -391,7 +392,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     if (caller.userId === memberUserId) {
@@ -555,7 +557,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     if (caller.userId === memberUserId) {
@@ -655,8 +658,11 @@ export class MembersService {
   }
 
   /**
-   * Owner sets an employee's two job switches (CAP-1). One database call does
-   * the check, the change and its audit row together.
+   * Owner sets an employee's two job switches (CAP-1). Since
+   * SPEC-employee-app-visibility, `canCreateJobs` is the resolved
+   * `create_jobs` employee-app module; `jobApprovalRequired` stays on the
+   * membership. One transaction updates both and writes one audit row — no
+   * stored procedure.
    */
   async setJobSettings(
     caller: RequestUser,
@@ -667,45 +673,96 @@ export class MembersService {
     canCreateJobs: boolean;
     jobApprovalRequired: boolean;
   }> {
-    // Company setup first, like the sibling write endpoints: without a company
-    // of their own there is nothing to manage, and the RPC would answer with a
-    // misleading permission 403 instead of this plain company-setup 400.
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
-    const { data, error } = await this.supabaseFactory
-      .createAdmin()
-      .rpc('set_member_job_settings', {
-        p_caller: caller.userId,
-        p_tenant_id: caller.tenantId,
-        p_member_user_id: memberUserId,
-        p_can_create_jobs: settings.canCreateJobs,
-        p_job_approval_required: settings.jobApprovalRequired,
-      });
-    if (error) {
-      throw this.mapError(error, 'Failed to update the job settings');
-    }
-    const row = (
-      data as Array<{
-        member_id: string;
-        can_create_jobs: boolean;
+    const tenantId = caller.tenantId;
+    await this.pgPool.withTransaction(async (tx) => {
+      const locked = await tx.query<{
+        id: string;
+        role: MembershipRole;
+        status: string;
         job_approval_required: boolean;
-      }> | null
-    )?.[0];
-    if (!row) {
-      this.logger.error('set_member_job_settings returned no row');
-      throw new InternalServerErrorException({
-        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
-        message: 'Failed to update the job settings',
+      }>(
+        `select id, role, status, job_approval_required
+           from public.memberships
+          where user_id = $1 and tenant_id = $2
+          for update`,
+        [memberUserId, tenantId],
+      );
+      const member = locked.rows[0];
+      if (!member || member.status !== 'active') {
+        throw new NotFoundException({
+          error_code: ErrorCode.RESOURCE_NOT_FOUND,
+          message: 'This person is no longer an active member of your company.',
+        });
+      }
+      if (member.role !== Role.EMPLOYEE) {
+        throw new BadRequestException({
+          // The same code the retired RPC answered, so the console's copy for
+          // "not an employee" keeps working.
+          error_code: ErrorCode.NOT_AN_EMPLOYEE,
+          message: 'These job settings can only be changed for employees.',
+        });
+      }
+
+      // Compare against the RESOLVED value, not the raw override: with the
+      // company value on and no override, saving "off" must still write the
+      // person's off — the raw column would say "already false" and silently
+      // keep them creating jobs.
+      const currentModule = await tx.query<{ enabled: boolean }>(
+        `select enabled from public.effective_app_modules_v
+          where membership_id = $1 and module_key = 'create_jobs'`,
+        [member.id],
+      );
+      const oldCanCreate = currentModule.rows[0]?.enabled ?? false;
+      const oldApproval = member.job_approval_required;
+      if (
+        oldCanCreate === settings.canCreateJobs &&
+        oldApproval === settings.jobApprovalRequired
+      ) {
+        return;
+      }
+
+      if (oldCanCreate !== settings.canCreateJobs) {
+        await tx.query(
+          `insert into public.membership_app_modules
+             (membership_id, tenant_id, module_key, enabled, updated_at, updated_by)
+           values ($1, $2, 'create_jobs', $3, now(), $4)
+           on conflict (membership_id, module_key) do update
+             set enabled = excluded.enabled, updated_at = now(), updated_by = excluded.updated_by`,
+          [member.id, tenantId, settings.canCreateJobs, caller.userId],
+        );
+      }
+      if (oldApproval !== settings.jobApprovalRequired) {
+        await tx.query(
+          `update public.memberships
+              set job_approval_required = $1, updated_at = now()
+            where id = $2`,
+          [settings.jobApprovalRequired, member.id],
+        );
+      }
+      await insertAuditRows(tx, this.logger, {
+        actorUserId: caller.userId,
+        tenantId,
+        action: 'member.job_settings_change',
+        targetUserIds: [memberUserId],
+        details: {
+          old_can_create_jobs: oldCanCreate,
+          new_can_create_jobs: settings.canCreateJobs,
+          old_job_approval_required: oldApproval,
+          new_job_approval_required: settings.jobApprovalRequired,
+        },
       });
-    }
+    });
     return {
       userId: memberUserId,
-      canCreateJobs: row.can_create_jobs,
-      jobApprovalRequired: row.job_approval_required,
+      canCreateJobs: settings.canCreateJobs,
+      jobApprovalRequired: settings.jobApprovalRequired,
     };
   }
 
@@ -720,7 +777,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     if (caller.userId === memberUserId) {
@@ -759,7 +817,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     if (managerId !== null && managerId === memberUserId) {
@@ -898,7 +957,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     const row = await this.readEmploymentRow(caller.tenantId, memberUserId);
@@ -928,7 +988,8 @@ export class MembersService {
     if (!caller.tenantId) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Company setup required before managing members',
+        message:
+          'Please finish setting up your company before managing employees.',
       });
     }
     const tenantId = caller.tenantId;

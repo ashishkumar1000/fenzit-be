@@ -33,6 +33,7 @@ import { MonthlyService } from './monthly';
 import { MonthlyController } from './monthly.controller';
 import { ReminderJobMetricsBinder } from './reminder-metrics';
 import { SupabaseModule } from '../supabase/supabase.module';
+import { AppModulesModule } from '../app-modules/app-modules.module';
 import { PgModule } from '../common/pg/pg.module';
 import { StorageModule } from '../storage/storage.module';
 
@@ -47,7 +48,7 @@ import { StorageModule } from '../storage/storage.module';
  * etc.
  */
 @Module({
-  imports: [SupabaseModule, PgModule, StorageModule],
+  imports: [SupabaseModule, PgModule, StorageModule, AppModulesModule],
   controllers: [
     AttendanceController,
     OfficesController,

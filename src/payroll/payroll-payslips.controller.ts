@@ -19,6 +19,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { IdempotencyInterceptor } from '../common/interceptors/idempotency.interceptor';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { PayrollPayslipsService } from './payroll-payslips.service';
+import { AppModulesService } from '../app-modules/app-modules.service';
 
 /**
  * The payslip snapshot surface (CAP-7, story 23-8). Admin routes sit under
@@ -34,7 +35,10 @@ import { PayrollPayslipsService } from './payroll-payslips.service';
 @ApiBearerAuth()
 @Controller('payroll')
 export class PayrollPayslipsController {
-  constructor(private readonly payslipsService: PayrollPayslipsService) {}
+  constructor(
+    private readonly payslipsService: PayrollPayslipsService,
+    private readonly appModules: AppModulesService,
+  ) {}
 
   @Get('payslips')
   @Can('payroll.config')
@@ -61,7 +65,16 @@ export class PayrollPayslipsController {
       'Your payslip history — locked months only, newest first, each with its PDF request state (status, and a fresh presigned URL when ready)',
   })
   @ApiResponse({ status: 200, description: 'Your payslips (possibly empty)' })
-  ownHistory(@CurrentUser() user: RequestUser) {
+  @ApiResponse({
+    status: 403,
+    description: 'APP_MODULE_DISABLED — the owner turned Payslips off',
+  })
+  async ownHistory(@CurrentUser() user: RequestUser) {
+    await this.appModules.assertEnabled(
+      user.tenantId as string,
+      user.userId,
+      'payslips',
+    );
     return this.payslipsService.ownHistory(user);
   }
 
@@ -78,7 +91,19 @@ export class PayrollPayslipsController {
     description: 'Not run yet / not locked yet / none for you',
   })
   @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
-  ownPayslip(@CurrentUser() user: RequestUser, @Param('month') month: string) {
+  @ApiResponse({
+    status: 403,
+    description: 'APP_MODULE_DISABLED — the owner turned Payslips off',
+  })
+  async ownPayslip(
+    @CurrentUser() user: RequestUser,
+    @Param('month') month: string,
+  ) {
+    await this.appModules.assertEnabled(
+      user.tenantId as string,
+      user.userId,
+      'payslips',
+    );
     return this.payslipsService.ownPayslip(user, month);
   }
 
@@ -104,10 +129,19 @@ export class PayrollPayslipsController {
     status: 429,
     description: 'Too many reports in progress for the company (max 3)',
   })
-  requestPdfOwn(
+  @ApiResponse({
+    status: 403,
+    description: 'APP_MODULE_DISABLED — the owner turned Payslips off',
+  })
+  async requestPdfOwn(
     @CurrentUser() user: RequestUser,
     @Param('month') month: string,
   ) {
+    await this.appModules.assertEnabled(
+      user.tenantId as string,
+      user.userId,
+      'payslips',
+    );
     return this.payslipsService.requestPdfOwn(user, month);
   }
 
