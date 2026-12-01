@@ -681,7 +681,7 @@ export class AuthService {
       });
     }
 
-    // New company: subscription runs 90 days from now (CAP-3). A failure here
+    // New company: trial runs 180 days from now (CAP-3). A failure here
     // fails the setup; the owner retries and the repeat call sets it.
     try {
       await startCompanyValidity(admin, row['id'] as string);

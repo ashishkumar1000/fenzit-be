@@ -264,6 +264,45 @@ jobs regardless of the day window; the owner view keeps the pure window. A
 - `401` — Missing/invalid JWT
 - `422` — Invalid `jobsScope` (anything other than `today`/`all`)
 
+**`subscription` (2026-12-01, 180-day trial)** — every role carries the same
+eight fields; the clients decide who sees what:
+
+```json
+{ "validUntil": "<iso|null>", "planName": "Growth", "billingCycle": "Monthly",
+  "autoRenews": false, "access": "active" | "expired", "daysLeft": 61 | null,
+  "renewalDue": false, "trial": { "endsAt": "<iso>", "welcomeSeen": false } | null }
+```
+
+- `access` / `daysLeft` / `renewalDue` are resolved on the SERVER from
+  `tenants.validity_until` and the server clock, so a client clock or a local
+  flag can never extend access. `access: "expired"` once `now >= validUntil`;
+  `daysLeft` is the whole days left (ceil) and `null` when expired or
+  undated; `renewalDue` is `true` only while active with 7 days or fewer left.
+  A missing or unreadable date reads `active` (fail-safe): the guard, not this
+  field, refuses owner writes.
+- `trial` is non-null only for a company owner (not Fenzit staff) while
+  `tenants.trial_ends_at` is in the future and the subscription is active.
+  `welcomeSeen` comes from `tenants.trial_welcome_seen_at`.
+- Defaults for a tenant-less caller: `access: "active"`, `daysLeft: null`,
+  `renewalDue: false`, `trial: null`.
+
+#### `POST /api/v1/users/me/trial-welcome-seen` `[Bearer JWT, owner only]`
+
+Records the one-time trial welcome as shown (2026-12-01). No body. The app
+calls it when the welcome card is DISPLAYED, not when it is dismissed, so a
+force-quit, a reinstall or a second device can never show it twice.
+
+Idempotent: the update lands only while `trial_welcome_seen_at IS NULL`, so a
+repeat call never moves the recorded instant.
+
+**Response (200):** `{ "welcomeSeen": true }`
+
+**Responses:**
+- `200` — Recorded
+- `401` — Missing/invalid JWT
+- `403` — Not a company owner (employees, viewers, Fenzit staff, no company)
+- `500` — `Could not save the trial welcome`
+
 #### `GET /api/v1/users/me/access` `[Bearer JWT, any signed-in user]`
 
 The lean access check (2026-10-20). Use it to re-check access on launch and

@@ -54,7 +54,7 @@ export class UsersController {
   @ApiResponse({
     status: 200,
     description:
-      'Role-specific profile payload. Includes subscription.validUntil (UTC ISO-8601 end of the company subscription, or null with no company).',
+      'Role-specific profile payload. Includes subscription.validUntil (UTC ISO-8601 end of the company subscription, or null with no company), subscription.access (active/expired, server clock), subscription.daysLeft/renewalDue, and subscription.trial (owner-only, while the trial window is live).',
   })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
   @ApiResponse({ status: 400, description: 'Malformed cursor' })
@@ -82,6 +82,28 @@ export class UsersController {
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
   getMyAccess(@CurrentUser() user: RequestUser) {
     return this.usersService.getMyAccess(user);
+  }
+
+  @Post('me/trial-welcome-seen')
+  @AnyMember()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Record the one-time trial welcome as shown. Owner only; idempotent. ' +
+      'The app calls it when the welcome card is displayed, so reinstall or ' +
+      'a second device never shows it again.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: '{ welcomeSeen: true }',
+  })
+  @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
+  @ApiResponse({
+    status: 403,
+    description: 'Not a company owner',
+  })
+  markTrialWelcomeSeen(@CurrentUser() user: RequestUser) {
+    return this.usersService.markTrialWelcomeSeen(user);
   }
 
   @Patch('me')

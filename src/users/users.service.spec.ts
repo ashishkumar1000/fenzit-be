@@ -1,14 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
+  ForbiddenException,
   InternalServerErrorException,
 } from '@nestjs/common';
 import {
   UsersService,
+  daysLeftInPlan,
+  subscriptionAccess,
   type CompanyProfileResponse,
   type UserProfileResponse,
 } from './users.service';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
+import { ErrorCode } from '../common/enums/error-code.enum';
 import { CustomersService } from '../customers/customers.service';
 import { JobsService } from '../jobs/jobs.service';
 import { StorageService } from '../storage/storage.service';
@@ -47,6 +51,24 @@ function expectCompany(
   r: UserProfileResponse,
 ): asserts r is CompanyProfileResponse {
   if (r.role === Role.EMPLOYEE) throw new Error('expected company shape');
+}
+
+/**
+ * Pins the server clock for one test. The plan fields (access, daysLeft,
+ * renewalDue) are resolved from `validity_until` and Date.now(), so an exact
+ * assertion needs a fixed now: on 2026-12-01 the mocked 2027-01-31 end is
+ * 61 whole days away.
+ */
+async function withPinnedClock<T>(
+  iso: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(iso));
+  try {
+    return await fn();
+  } finally {
+    now.mockRestore();
+  }
 }
 
 describe('UsersService', () => {
@@ -448,14 +470,14 @@ describe('UsersService', () => {
     );
     const skillsHandler = userSkillsTableHandler(ownSkills, batchSkills);
     const customersHandler = customersTableHandler(batchCustomers);
+    const tenantsHandler = tenantsTableHandler(tenant, () =>
+      headReadStarts.push('tenants'),
+    );
 
     const from = jest.fn((table: string) => {
       if (table === 'users') return usersHandler;
       if (table === 'memberships') return membershipsHandler;
-      if (table === 'tenants')
-        return tenantsTableHandler(tenant, () =>
-          headReadStarts.push('tenants'),
-        );
+      if (table === 'tenants') return tenantsHandler;
       if (table === 'tenant_business_types')
         return tenantBusinessTypesTableHandler(opts.businessTypes, () =>
           headReadStarts.push('tenant_business_types'),
@@ -500,6 +522,7 @@ describe('UsersService', () => {
       membershipsHandler,
       skillsHandler,
       customersHandler,
+      tenantsHandler,
     };
   }
 
@@ -560,7 +583,7 @@ describe('UsersService', () => {
 
   describe('getMyProfile — owner', () => {
     it('returns the full owner profile: tenant, technicians, technicianCount, customers, jobs, jobCounts', async () => {
-      const { listBuilders, membershipsHandler } = mockAdmin({
+      const { listBuilders, membershipsHandler, tenantsHandler } = mockAdmin({
         technicians: { data: technicianListRows, error: null },
         jobsList: {
           data: [jobRow('j1', 'scheduled', '2026-06-21T00:00:00Z')],
@@ -578,7 +601,9 @@ describe('UsersService', () => {
       customersService.listCustomers.mockResolvedValue(emptyCustomersPage);
       customersService.countCustomers.mockResolvedValue(24);
 
-      const result = await service.getMyProfile(ownerUser, {});
+      const result = await withPinnedClock('2026-12-01T00:00:00Z', () =>
+        service.getMyProfile(ownerUser, {}),
+      );
 
       expect(result.role).toBe(Role.COMPANY_ADMIN);
       expect(result.id).toBe('owner-uuid');
@@ -589,13 +614,26 @@ describe('UsersService', () => {
       expect(result.technicians[0].employeeCode).toBe('EMP-004');
       // The banner's plan facts map from the tenants columns (review
       // 2026-11-28: dropping the columns from the select or swapping the
-      // mapping used to ship with every test green).
+      // mapping used to ship with every test green). access/daysLeft/
+      // renewalDue are resolved from the same date and the server clock
+      // (pinned above); the mocked row has no trial window, so trial is null.
       expect(result.subscription).toEqual({
         validUntil: '2027-01-31T00:00:00.000Z',
         planName: 'Growth',
         billingCycle: 'Monthly',
         autoRenews: false,
+        access: 'active',
+        daysLeft: 61,
+        renewalDue: false,
+        trial: null,
       });
+      // The tenants select actually REQUESTS the trial columns: the fake
+      // tenant row carries them regardless, so dropping them from the select
+      // would otherwise ship with every test green (and, in production, the
+      // welcome would report itself as already seen, or the trial vanish).
+      const tenantSelect = tenantsHandler.select.mock.calls[0][0] as string;
+      expect(tenantSelect).toContain('trial_ends_at');
+      expect(tenantSelect).toContain('trial_welcome_seen_at');
       // Both membership selects (own row + roster) actually REQUEST the
       // column — reverting the select widening would otherwise stay suite-green.
       const memberSelects = membershipsHandler.select.mock.calls.map(
@@ -1636,18 +1674,25 @@ describe('UsersService', () => {
         },
       });
 
-      const result = await service.getMyProfile(platformAdminUser, {});
+      const result = await withPinnedClock('2026-12-01T00:00:00Z', () =>
+        service.getMyProfile(platformAdminUser, {}),
+      );
 
       expect(result.role).toBe(Role.PLATFORM_ADMIN);
       expect(result.platformAdmin).toBe(true);
       expect(result.tenant?.id).toBe('tenant-uuid');
       // The plan facts come from the company's tenant row, not the admin's
-      // (non-)membership.
+      // (non-)membership. Platform admins never get the owner-only trial
+      // block, even inside the window.
       expect(result.subscription).toEqual({
         validUntil: '2027-01-31T00:00:00.000Z',
         planName: 'Growth',
         billingCycle: 'Monthly',
         autoRenews: false,
+        access: 'active',
+        daysLeft: 61,
+        renewalDue: false,
+        trial: null,
       });
       // Fenzit staff have no membership, so no employee code or status of
       // their own — and nothing is read to look for one.
@@ -1670,12 +1715,18 @@ describe('UsersService', () => {
       expect(result.tenant).toBeNull();
       // No company → no plan facts of its own; the documented defaults ride
       // out (the FE defaults match, so an older backend never blanks the
-      // banner).
+      // banner). With no date there is nothing to count down or renew, so
+      // access reads active and daysLeft stays null (the guard, not this
+      // field, is what refuses owner writes).
       expect(result.subscription).toEqual({
         validUntil: null,
         planName: 'Enterprise',
         billingCycle: 'Annual',
         autoRenews: true,
+        access: 'active',
+        daysLeft: null,
+        renewalDue: false,
+        trial: null,
       });
       expectCompany(result);
       expect(result.technicians).toEqual([]);
@@ -2206,6 +2257,405 @@ describe('UsersService', () => {
       expect(decoded.scope).toBe('profile-jobs-today');
       expect(decoded.id).toBe('a1111111-1111-4111-8111-111111111111');
       expect(decoded.createdAt).toBe('2026-06-21T04:00:00Z');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 180-day free trial + subscription window (CAP-3/CAP-5)
+  // ---------------------------------------------------------------------------
+
+  describe('subscriptionAccess and daysLeftInPlan — boundaries', () => {
+    const END_ISO = '2027-01-31T00:00:00.000Z';
+    const END_MS = Date.parse(END_ISO);
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it('reads active before the end and expired exactly at it', () => {
+      expect(subscriptionAccess(END_ISO, END_MS - 1)).toBe('active');
+      // The instant the plan ends closes access — not one tick later.
+      expect(subscriptionAccess(END_ISO, END_MS)).toBe('expired');
+      expect(subscriptionAccess(END_ISO, END_MS + 1)).toBe('expired');
+    });
+
+    it('counts whole days left, up to the 7-day reminder boundary', () => {
+      expect(daysLeftInPlan(END_ISO, 'active', END_MS - 7 * DAY)).toBe(7);
+      // Any part of a day still counts as one day left.
+      expect(daysLeftInPlan(END_ISO, 'active', END_MS - 7 * DAY + 1)).toBe(7);
+      expect(daysLeftInPlan(END_ISO, 'active', END_MS - 8 * DAY)).toBe(8);
+    });
+
+    it('has no days left once the plan has expired', () => {
+      expect(daysLeftInPlan(END_ISO, 'expired', END_MS - DAY)).toBeNull();
+      expect(
+        daysLeftInPlan(END_ISO, subscriptionAccess(END_ISO, END_MS), END_MS),
+      ).toBeNull();
+    });
+
+    it('treats a missing date as active, with nothing to count down', () => {
+      expect(subscriptionAccess(null, END_MS)).toBe('active');
+      expect(daysLeftInPlan(null, 'active', END_MS)).toBeNull();
+    });
+
+    it('fails safe on an unreadable date: active, no days left', () => {
+      expect(subscriptionAccess('not-a-date', END_MS)).toBe('active');
+      expect(daysLeftInPlan('not-a-date', 'active', END_MS)).toBeNull();
+    });
+  });
+
+  describe('getMyProfile — renewal reminder', () => {
+    const NOW_ISO = '2026-12-01T00:00:00Z';
+    const NOW_MS = Date.parse(NOW_ISO);
+    const DAY = 24 * 60 * 60 * 1000;
+
+    /** The shared tenant row with its end moved `days` from the pinned now. */
+    function tenantEndingInDays(days: number) {
+      return {
+        data: {
+          ...tenantRow,
+          validity_until: new Date(NOW_MS + days * DAY).toISOString(),
+        },
+        error: null,
+      };
+    }
+
+    it('asks for a renewal with 7 days left', async () => {
+      mockAdmin({ tenant: tenantEndingInDays(7) });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription).toEqual({
+        validUntil: '2026-12-08T00:00:00.000Z',
+        planName: 'Growth',
+        billingCycle: 'Monthly',
+        autoRenews: false,
+        access: 'active',
+        daysLeft: 7,
+        renewalDue: true,
+        trial: null,
+      });
+    });
+
+    it('stays quiet with 8 days left', async () => {
+      mockAdmin({ tenant: tenantEndingInDays(8) });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription).toEqual({
+        validUntil: '2026-12-09T00:00:00.000Z',
+        planName: 'Growth',
+        billingCycle: 'Monthly',
+        autoRenews: false,
+        access: 'active',
+        daysLeft: 8,
+        renewalDue: false,
+        trial: null,
+      });
+    });
+
+    it('reports expired with no days left and no renewal nag after the end', async () => {
+      mockAdmin({ tenant: tenantEndingInDays(-1) });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription).toEqual({
+        validUntil: '2026-11-30T00:00:00.000Z',
+        planName: 'Growth',
+        billingCycle: 'Monthly',
+        autoRenews: false,
+        access: 'expired',
+        daysLeft: null,
+        renewalDue: false,
+        trial: null,
+      });
+    });
+
+    it('fails safe on an unreadable date: active, no countdown, no nag', async () => {
+      mockAdmin({
+        tenant: {
+          data: { ...tenantRow, validity_until: 'not-a-date' },
+          error: null,
+        },
+      });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription).toEqual({
+        validUntil: null,
+        planName: 'Growth',
+        billingCycle: 'Monthly',
+        autoRenews: false,
+        access: 'active',
+        daysLeft: null,
+        renewalDue: false,
+        trial: null,
+      });
+    });
+  });
+
+  describe('getMyProfile — trial', () => {
+    const NOW_ISO = '2026-12-01T00:00:00Z';
+    const NOW_MS = Date.parse(NOW_ISO);
+    const DAY = 24 * 60 * 60 * 1000;
+    const TRIAL_END = new Date(NOW_MS + 30 * DAY).toISOString();
+
+    /** The shared tenant row carrying a trial window. */
+    function trialTenant(
+      patch: {
+        trial_ends_at?: string | null;
+        trial_welcome_seen_at?: string | null;
+      } = {},
+    ) {
+      return {
+        data: {
+          ...tenantRow,
+          trial_ends_at: TRIAL_END,
+          trial_welcome_seen_at: null,
+          ...patch,
+        },
+        error: null,
+      };
+    }
+
+    it('shows the owner the live trial window and the unread welcome', async () => {
+      mockAdmin({ tenant: trialTenant() });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription.trial).toEqual({
+        endsAt: TRIAL_END,
+        welcomeSeen: false,
+      });
+      // The trial window rides the same plan facts as the paid banner.
+      expect(result.subscription.access).toBe('active');
+    });
+
+    it('reports welcomeSeen once the one-time flag is set', async () => {
+      mockAdmin({
+        tenant: trialTenant({ trial_welcome_seen_at: '2026-11-30T10:00:00Z' }),
+      });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription.trial).toEqual({
+        endsAt: TRIAL_END,
+        welcomeSeen: true,
+      });
+    });
+
+    it('drops the trial block after the trial end', async () => {
+      mockAdmin({
+        tenant: trialTenant({
+          trial_ends_at: new Date(NOW_MS - 1).toISOString(),
+        }),
+      });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.subscription.trial).toBeNull();
+    });
+
+    it('never shows the trial block to an employee', async () => {
+      mockAdmin({
+        ownRow: { data: ownTechnicianRow, error: null },
+        ownMembership: { data: technicianMembership, error: null },
+        tenant: trialTenant(),
+      });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(technicianUser, {}),
+      );
+
+      expect(result.role).toBe(Role.EMPLOYEE);
+      expect(result.subscription.trial).toBeNull();
+    });
+
+    it('never shows the trial block to a viewer', async () => {
+      const viewerUser: RequestUser = { ...ownerUser, role: Role.VIEWER };
+      mockAdmin({ tenant: trialTenant() });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(viewerUser, {}),
+      );
+
+      expect(result.subscription.trial).toBeNull();
+    });
+
+    it('never shows the trial block to Fenzit staff carrying the owner role', async () => {
+      // Staff keep the owner role for some tenants; the welcome write already
+      // refuses them, so the trial block must stay hidden too — otherwise the
+      // welcome would reappear on every load and the banner would read
+      // "Trial Plan" for staff.
+      const staffOwner: RequestUser = { ...ownerUser, platformAdmin: true };
+      mockAdmin({ tenant: trialTenant() });
+
+      const result = await withPinnedClock(NOW_ISO, () =>
+        service.getMyProfile(staffOwner, {}),
+      );
+
+      expect(result.subscription.trial).toBeNull();
+    });
+
+    it('keeps the documented defaults for an owner with no company', async () => {
+      mockAdmin({});
+      const noCompany: RequestUser = { ...ownerUser, tenantId: null };
+
+      const result = await service.getMyProfile(noCompany, {});
+
+      expect(result.tenant).toBeNull();
+      expect(result.subscription).toEqual({
+        validUntil: null,
+        planName: 'Enterprise',
+        billingCycle: 'Annual',
+        autoRenews: true,
+        access: 'active',
+        daysLeft: null,
+        renewalDue: false,
+        trial: null,
+      });
+    });
+  });
+
+  describe('markTrialWelcomeSeen', () => {
+    type Filter = [op: string, column: string, value: unknown];
+
+    /**
+     * A fake `tenants` table that behaves like the real guarded UPDATE: the
+     * write only lands while `trial_welcome_seen_at` is NULL, so a second call
+     * cannot move the recorded instant. Every statement is recorded.
+     */
+    function mockTrialTenants(
+      opts: { seenAt?: string | null; error?: unknown } = {},
+    ) {
+      const state = { seenAt: opts.seenAt ?? null };
+      const statements: Array<{
+        patch: Record<string, unknown>;
+        filters: Filter[];
+      }> = [];
+      const from = jest.fn((table: string) => {
+        if (table !== 'tenants') throw new Error(`unexpected table ${table}`);
+        return {
+          update: (patch: Record<string, unknown>) => {
+            const filters: Filter[] = [];
+            const node = {
+              eq: (column: string, value: unknown) => {
+                filters.push(['eq', column, value]);
+                return node;
+              },
+              is: (column: string, value: unknown) => {
+                filters.push(['is', column, value]);
+                statements.push({ patch, filters });
+                if (opts.error) return Promise.resolve({ error: opts.error });
+                if (state.seenAt === null) {
+                  state.seenAt = patch.trial_welcome_seen_at as string;
+                }
+                return Promise.resolve({ error: null, data: null });
+              },
+            };
+            return node;
+          },
+        };
+      });
+      supabaseClientFactory.createAdmin.mockReturnValue({ from } as never);
+      return { from, state, statements };
+    }
+
+    it('records the instant once, scoped to the owner’s company and only while unread', async () => {
+      const { statements, state } = mockTrialTenants();
+
+      const result = await service.markTrialWelcomeSeen(ownerUser);
+
+      expect(result).toEqual({ welcomeSeen: true });
+      expect(statements).toHaveLength(1);
+      expect(statements[0].filters).toEqual([
+        ['eq', 'id', 'tenant-uuid'],
+        ['is', 'trial_welcome_seen_at', null],
+      ]);
+      const seenAt = statements[0].patch.trial_welcome_seen_at as string;
+      expect(Date.parse(seenAt)).not.toBeNaN();
+      // The same instant stamps updated_at — one write, one clock reading.
+      expect(statements[0].patch.updated_at).toBe(seenAt);
+      expect(state.seenAt).toBe(seenAt);
+    });
+
+    it('does not overwrite the first instant on a second call (idempotent)', async () => {
+      const { statements, state } = mockTrialTenants();
+
+      await service.markTrialWelcomeSeen(ownerUser);
+      const first = state.seenAt;
+
+      await service.markTrialWelcomeSeen(ownerUser);
+
+      expect(statements).toHaveLength(2);
+      // The second statement kept the same NULL guard, so the row it matched
+      // first is no longer eligible and the stored instant is unchanged.
+      expect(statements[1].filters).toEqual(statements[0].filters);
+      expect(state.seenAt).toBe(first);
+    });
+
+    it('refuses an employee with 403 and the documented message', async () => {
+      const { from } = mockTrialTenants();
+
+      const error = await service
+        .markTrialWelcomeSeen(technicianUser)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toEqual({
+        error_code: ErrorCode.FORBIDDEN,
+        message: 'Only the company owner can acknowledge the trial welcome',
+      });
+      expect(from).not.toHaveBeenCalled();
+    });
+
+    it('refuses a platform admin (the welcome is owner-only)', async () => {
+      const { from } = mockTrialTenants();
+      const staff: RequestUser = {
+        ...ownerUser,
+        role: Role.PLATFORM_ADMIN,
+        platformAdmin: true,
+      };
+
+      await expect(service.markTrialWelcomeSeen(staff)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(from).not.toHaveBeenCalled();
+    });
+
+    it('refuses an owner who has no company yet', async () => {
+      const { from } = mockTrialTenants();
+      const noCompany: RequestUser = { ...ownerUser, tenantId: null };
+
+      await expect(
+        service.markTrialWelcomeSeen(noCompany),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(from).not.toHaveBeenCalled();
+    });
+
+    it('returns 500 with the documented message when the write fails', async () => {
+      mockTrialTenants({ error: { code: '08006' } });
+
+      const error = await service
+        .markTrialWelcomeSeen(ownerUser)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(InternalServerErrorException);
+      expect((error as InternalServerErrorException).getResponse()).toEqual({
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+        message: 'Could not save the trial welcome',
+      });
     });
   });
 });

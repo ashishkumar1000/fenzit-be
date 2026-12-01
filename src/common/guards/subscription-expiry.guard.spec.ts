@@ -5,10 +5,16 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ErrorCode } from '../enums/error-code.enum';
 import { Role } from '../enums/role.enum';
-import { SubscriptionExpiryGuard } from './subscription-expiry.guard';
+import {
+  SUBSCRIPTION_EXPIRED_MESSAGE,
+  SubscriptionExpiryGuard,
+} from './subscription-expiry.guard';
 
 const TENANT_ID = '22222222-2222-4222-8222-222222222222';
+const EXPIRED = '2020-01-01T00:00:00.000Z';
+const FUTURE = '2999-01-01T00:00:00.000Z';
 
 /** Builds a guard whose tenants read returns the given validity_until. */
 function makeGuard(validityUntil: string | null) {
@@ -27,15 +33,19 @@ function makeGuard(validityUntil: string | null) {
   return { guard, from };
 }
 
-/** An HTTP request context: an owner's POST in the given tenant. */
-function ownerPost(): ExecutionContext {
+/** An HTTP request context for the given method and role in the tenant. */
+function companyRequest(
+  method: string,
+  role: Role = Role.COMPANY_ADMIN,
+  platformAdmin = false,
+): ExecutionContext {
   const request = {
-    method: 'POST',
+    method,
     user: {
       userId: '11111111-1111-4111-8111-111111111111',
       tenantId: TENANT_ID,
-      role: Role.COMPANY_ADMIN,
-      platformAdmin: false,
+      role,
+      platformAdmin,
     },
   };
   return {
@@ -43,6 +53,25 @@ function ownerPost(): ExecutionContext {
     getHandler: () => undefined,
     getClass: () => undefined,
   } as unknown as ExecutionContext;
+}
+
+/** An HTTP request context: an owner's POST in the given tenant. */
+function ownerPost(): ExecutionContext {
+  return companyRequest('POST');
+}
+
+/** The 402 a refused write must carry, with the documented code + message. */
+async function expectPaymentRequired(context: ExecutionContext) {
+  const { guard } = makeGuard(EXPIRED);
+  const error = await guard.canActivate(context).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(HttpException);
+  expect((error as HttpException).getStatus()).toBe(
+    HttpStatus.PAYMENT_REQUIRED,
+  );
+  expect((error as HttpException).getResponse()).toEqual({
+    error_code: ErrorCode.SUBSCRIPTION_EXPIRED,
+    message: SUBSCRIPTION_EXPIRED_MESSAGE,
+  });
 }
 
 describe('SubscriptionExpiryGuard', () => {
@@ -55,7 +84,7 @@ describe('SubscriptionExpiryGuard', () => {
   });
 
   it('refuses an owner write with 402 once the expiry date has passed', async () => {
-    const { guard } = makeGuard('2020-01-01T00:00:00.000Z');
+    const { guard } = makeGuard(EXPIRED);
 
     const error = await guard.canActivate(ownerPost()).catch((e: unknown) => e);
 
@@ -65,8 +94,63 @@ describe('SubscriptionExpiryGuard', () => {
     );
   });
 
+  it('refuses an owner PATCH and DELETE with 402 once expired', async () => {
+    await expectPaymentRequired(companyRequest('PATCH'));
+    await expectPaymentRequired(companyRequest('DELETE'));
+    await expectPaymentRequired(companyRequest('PUT'));
+  });
+
   it('lets an owner write through while the expiry date is in the future', async () => {
-    const { guard } = makeGuard('2999-01-01T00:00:00.000Z');
+    const { guard } = makeGuard(FUTURE);
+
+    await expect(guard.canActivate(ownerPost())).resolves.toBe(true);
+  });
+
+  it('lets an owner GET through inside an expired company, without reading the company', async () => {
+    const { guard, from } = makeGuard(EXPIRED);
+
+    await expect(guard.canActivate(companyRequest('GET'))).resolves.toBe(true);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('lets an owner HEAD/OPTIONS through inside an expired company', async () => {
+    const { guard, from } = makeGuard(EXPIRED);
+
+    await expect(guard.canActivate(companyRequest('HEAD'))).resolves.toBe(true);
+    await expect(guard.canActivate(companyRequest('OPTIONS'))).resolves.toBe(
+      true,
+    );
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('lets an employee POST through inside an expired company', async () => {
+    const { guard, from } = makeGuard(EXPIRED);
+
+    await expect(
+      guard.canActivate(companyRequest('POST', Role.EMPLOYEE)),
+    ).resolves.toBe(true);
+    // Staff are never blocked, so their write needs no subscription read.
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('lets a viewer POST through inside an expired company', async () => {
+    const { guard } = makeGuard(EXPIRED);
+
+    await expect(
+      guard.canActivate(companyRequest('POST', Role.VIEWER)),
+    ).resolves.toBe(true);
+  });
+
+  it('lets a platform admin write through inside an expired company', async () => {
+    const { guard } = makeGuard(EXPIRED);
+
+    await expect(
+      guard.canActivate(companyRequest('POST', Role.PLATFORM_ADMIN, true)),
+    ).resolves.toBe(true);
+  });
+
+  it('lets an owner write through when the company has no end date', async () => {
+    const { guard } = makeGuard(null);
 
     await expect(guard.canActivate(ownerPost())).resolves.toBe(true);
   });

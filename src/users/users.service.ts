@@ -2,6 +2,7 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
@@ -128,6 +129,54 @@ export function emptyTeamSummary(): TeamSummary {
   return { ...emptyHierarchy(), members: [] };
 }
 
+/** Server-resolved access for the company subscription. */
+export type SubscriptionAccess = 'active' | 'expired';
+
+/** The owner's live trial window (only while the trial is active). */
+export interface SubscriptionTrial {
+  endsAt: string;
+  /** True once the one-time welcome has been recorded for this company. */
+  welcomeSeen: boolean;
+}
+
+/** Days before the plan end when the renewal reminder starts showing. */
+export const RENEWAL_REMINDER_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Access is resolved from the stored date and the server clock. A missing or
+ * unreadable date is active: the roadblock must fail safe, exactly as the app
+ * already does, while owner writes stay guarded separately.
+ */
+export function subscriptionAccess(
+  validityUntil: string | null,
+  nowMs: number = Date.now(),
+): SubscriptionAccess {
+  if (!validityUntil) return 'active';
+  const until = Date.parse(validityUntil);
+  if (!Number.isFinite(until)) return 'active';
+  return nowMs >= until ? 'expired' : 'active';
+}
+
+/** Whole days left while the plan is active, else null. */
+export function daysLeftInPlan(
+  validityUntil: string | null,
+  access: SubscriptionAccess,
+  nowMs: number = Date.now(),
+): number | null {
+  if (access !== 'active' || !validityUntil) return null;
+  const until = Date.parse(validityUntil);
+  if (!Number.isFinite(until)) return null;
+  return Math.max(0, Math.ceil((until - nowMs) / DAY_MS));
+}
+
+/** A readable ISO instant, or null for one the database cannot give us. */
+function toIsoOrNull(value: string | null): string | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 interface UserProfileBase {
   id: string;
   employeeCode: string | null;
@@ -144,17 +193,21 @@ interface UserProfileBase {
   /** Fenzit staff flag (website admin tools). */
   platformAdmin: boolean;
   /**
-   * The company's subscription end (UTC ISO-8601), or null with no company.
-   * Shared by every role: the app decides who sees the roadblock.
-   * The 2026-11-27 overview banner also reads the plan facts — the display
-   * name, the billing cadence and the auto-renew note (tenants columns with
-   * per-company defaults, migration 20261127000006).
+   * The company's subscription facts. Shared by every role: the app decides
+   * who sees the roadblock and the trial surfaces. `access`, `daysLeft` and
+   * `renewalDue` are resolved here from `validity_until` and the server clock,
+   * so a client clock or a local flag can never extend access. `trial` is
+   * non-null only for the company admin while the trial window is live.
    */
   subscription: {
     validUntil: string | null;
     planName: string;
     billingCycle: string;
     autoRenews: boolean;
+    access: SubscriptionAccess;
+    daysLeft: number | null;
+    renewalDue: boolean;
+    trial: SubscriptionTrial | null;
   };
   /**
    * 24-5/CAP-5 — the caller's own place in the reporting tree, so a manager
@@ -294,6 +347,8 @@ interface TenantRow {
   plan_name: string;
   billing_cycle: string;
   auto_renews: boolean;
+  trial_ends_at: string | null;
+  trial_welcome_seen_at: string | null;
 }
 
 // PostgREST embeds a to-one/to-many related resource; normalize both possible
@@ -358,6 +413,46 @@ export class UsersService {
       tenant: user.tenantId ? { id: user.tenantId } : null,
       platformAdmin: user.platformAdmin,
     };
+  }
+
+  /**
+   * Records the one-time trial welcome as shown. Owner-only and idempotent:
+   * the update only lands while `trial_welcome_seen_at` is NULL, so a second
+   * device or a reload can never move the original instant. The app calls it
+   * as soon as the card is displayed, not only when it is dismissed, so a
+   * force-quit cannot show the welcome twice.
+   */
+  async markTrialWelcomeSeen(
+    user: RequestUser,
+  ): Promise<{ welcomeSeen: boolean }> {
+    if (
+      user.platformAdmin ||
+      user.role !== Role.COMPANY_ADMIN ||
+      !user.tenantId
+    ) {
+      throw new ForbiddenException({
+        error_code: ErrorCode.FORBIDDEN,
+        message: 'Only the company owner can acknowledge the trial welcome',
+      });
+    }
+    const now = new Date().toISOString();
+    const { error } = await this.supabaseClientFactory
+      .createAdmin()
+      .from('tenants')
+      .update({ trial_welcome_seen_at: now, updated_at: now })
+      .eq('id', user.tenantId)
+      .is('trial_welcome_seen_at', null);
+    if (error) {
+      this.logger.error('Failed to record the trial welcome:', {
+        error,
+        tenantId: user.tenantId,
+      });
+      throw new InternalServerErrorException({
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+        message: 'Could not save the trial welcome',
+      });
+    }
+    return { welcomeSeen: true };
   }
 
   /**
@@ -495,7 +590,7 @@ export class UsersService {
       ? admin
           .from('tenants')
           .select(
-            'id, company_name, gstin, address, state_code, upi_vpa, validity_until, plan_name, billing_cycle, auto_renews',
+            'id, company_name, gstin, address, state_code, upi_vpa, validity_until, plan_name, billing_cycle, auto_renews, trial_ends_at, trial_welcome_seen_at',
           )
           .eq('id', user.tenantId)
           .single<TenantRow>()
@@ -575,6 +670,10 @@ export class UsersService {
         planName: 'Enterprise',
         billingCycle: 'Annual',
         autoRenews: true,
+        access: 'active',
+        daysLeft: null,
+        renewalDue: false,
+        trial: null,
       },
       team: team ?? emptyTeamSummary(),
     };
@@ -612,13 +711,36 @@ export class UsersService {
         message: 'Failed to fetch profile',
       });
     }
+    const nowMs = Date.now();
+    const access = subscriptionAccess(tenantRow.validity_until, nowMs);
+    const daysLeft = daysLeftInPlan(tenantRow.validity_until, access, nowMs);
+    const trialEndsAt = toIsoOrNull(tenantRow.trial_ends_at);
+    const trialEndMs =
+      trialEndsAt === null ? Number.NaN : Date.parse(trialEndsAt);
+    const trialActive =
+      user.role === Role.COMPANY_ADMIN &&
+      // Fenzit staff carrying the owner role still see no trial surfaces, the
+      // same rule the welcome write enforces — otherwise the banner and the
+      // card would recur for staff on every load.
+      !user.platformAdmin &&
+      access === 'active' &&
+      Number.isFinite(trialEndMs) &&
+      nowMs < trialEndMs;
     base.subscription = {
-      validUntil: tenantRow.validity_until
-        ? new Date(tenantRow.validity_until).toISOString()
-        : null,
+      validUntil: toIsoOrNull(tenantRow.validity_until),
       planName: tenantRow.plan_name,
       billingCycle: tenantRow.billing_cycle,
       autoRenews: tenantRow.auto_renews,
+      access,
+      daysLeft,
+      renewalDue: daysLeft !== null && daysLeft <= RENEWAL_REMINDER_DAYS,
+      trial:
+        trialActive && trialEndsAt !== null
+          ? {
+              endsAt: trialEndsAt,
+              welcomeSeen: tenantRow.trial_welcome_seen_at !== null,
+            }
+          : null,
     };
 
     const tenant: TenantSummary = {

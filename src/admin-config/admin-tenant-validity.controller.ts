@@ -33,7 +33,9 @@ export class AdminTenantValidityController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Set when a company subscription ends (super admin only). Manual extension.',
+      'Set when a company subscription ends (super admin only). Manual ' +
+      'extension. While the free trial is still open, the trial end moves ' +
+      'with it, so the Trial Plan banner and the plan end never disagree.',
   })
   @ApiResponse({ status: 200, description: '{ tenantId, validUntil }' })
   @ApiResponse({ status: 403, description: 'Not a super admin' })
