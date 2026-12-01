@@ -24,6 +24,12 @@ permissions:
   contents: read
   statuses: write
 
+env:
+  # GitHub runners default to UTC. This repo's wall-clock dates, build logs
+  # and test assertions are IST (jest.setup.js pins the zone in-band too), so
+  # the zone is pinned for every job rather than per step.
+  TZ: Asia/Kolkata
+
 concurrency:
   group: render-deploy-status-${{ github.sha }}
   cancel-in-progress: false
