@@ -1,8 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   InternalServerErrorException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import {
   UsersService,
@@ -604,6 +606,106 @@ describe('UsersService', () => {
     });
   });
 
+  describe('getMyProfile — own employment and company logo', () => {
+    it('maps the caller’s own membership row onto employment', async () => {
+      // Every column carries a different value, so a swapped mapping fails.
+      const { membershipsHandler } = mockAdmin({
+        ownMembership: {
+          data: {
+            employee_code: 'EMP-009',
+            status: 'active',
+            join_date: '2026-01-12',
+            exit_date: null,
+            pan: 'AAAAA1111A',
+            date_of_birth: '1990-02-03',
+            father_name: 'Raghav',
+            mother_name: 'Latha',
+            spouse_name: 'Meera',
+            pf_account_number: 'PF-77',
+            uan_number: 'UAN-88',
+            designation: 'Supervisor',
+            department: 'Operations',
+            bank_account_number: '000111222',
+            ifsc_code: 'HDFC0000123',
+            bank_name: 'HDFC Bank',
+          },
+          error: null,
+        },
+      });
+
+      const result = await service.getMyProfile(ownerUser, {});
+
+      expect(result.employment).toEqual({
+        userId: 'owner-uuid',
+        employeeCode: 'EMP-009',
+        joinDate: '2026-01-12',
+        exitDate: null,
+        pan: 'AAAAA1111A',
+        dateOfBirth: '1990-02-03',
+        fatherName: 'Raghav',
+        motherName: 'Latha',
+        spouseName: 'Meera',
+        pfAccountNumber: 'PF-77',
+        uanNumber: 'UAN-88',
+        designation: 'Supervisor',
+        department: 'Operations',
+        bankAccountNumber: '000111222',
+        ifscCode: 'HDFC0000123',
+        bankName: 'HDFC Bank',
+      });
+      // The select must ask for the columns the mapping reads, or the row
+      // arrives without them and the console shows "Not added" everywhere.
+      const ownSelect = membershipsHandler.select.mock.calls
+        .map((c: unknown[]) => c[0] as string)
+        .find((cols) => cols.startsWith('employee_code'))!;
+      for (const column of [
+        'date_of_birth',
+        'father_name',
+        'designation',
+        'pan',
+        'bank_name',
+      ]) {
+        expect(ownSelect).toContain(column);
+      }
+    });
+
+    it('signs the company logo the tenant row carries', async () => {
+      mockAdmin({
+        tenant: {
+          data: { ...tenantRow, logo_key: `logos/tenant-uuid/abc.png` },
+          error: null,
+        },
+      });
+      presignSpy.mockClear();
+
+      const result = await service.getMyProfile(ownerUser, {});
+
+      expect(result.tenant?.logoUrl).toBe(
+        'https://signed.example/logos/tenant-uuid/abc.png',
+      );
+      expect(presignSpy).toHaveBeenCalledWith(
+        'logos/tenant-uuid/abc.png',
+        expect.any(Number),
+      );
+    });
+
+    it('still returns the profile when signing the logo fails', async () => {
+      mockAdmin({
+        tenant: {
+          data: { ...tenantRow, logo_key: `logos/tenant-uuid/abc.png` },
+          error: null,
+        },
+      });
+      presignSpy.mockRejectedValueOnce(new Error('signer down'));
+
+      const result = await service.getMyProfile(ownerUser, {});
+
+      // A signing outage costs the logo, not the boot call.
+      expect(result.tenant?.logoUrl).toBeNull();
+      expect(result.tenant?.companyName).toBe('Acme Services');
+    });
+  });
+
   describe('getMyProfile — owner', () => {
     it('returns the full owner profile: tenant, technicians, technicianCount, customers, jobs, jobCounts', async () => {
       const { listBuilders, membershipsHandler, tenantsHandler } = mockAdmin({
@@ -692,6 +794,9 @@ describe('UsersService', () => {
         address: '12 MG Road',
         stateCode: 'MH',
         upiVpa: null,
+        // No logo uploaded: the field is present and null (the console falls
+        // back to the Fenzit mark).
+        logoUrl: null,
         // No business types picked yet: the list is present, and empty.
         businessTypes: [],
       });
@@ -2719,6 +2824,158 @@ describe('UsersService', () => {
         error_code: ErrorCode.INTERNAL_SERVER_ERROR,
         message: 'Could not save the trial welcome',
       });
+    });
+  });
+
+  describe('updateMyProfile — the person’s own save (2026-12-02)', () => {
+    const employmentRow = {
+      user_id: 'tech-uuid',
+      employee_code: 'EMP-004',
+      join_date: '2026-01-01',
+      exit_date: null,
+      pan: null,
+      date_of_birth: '1990-01-01',
+      father_name: null,
+      mother_name: null,
+      spouse_name: null,
+      pf_account_number: null,
+      uan_number: null,
+      designation: 'Technician',
+      department: null,
+      bank_account_number: null,
+      ifsc_code: null,
+      bank_name: null,
+    };
+    const rpc = jest.fn().mockResolvedValue({ error: null });
+
+    beforeEach(() => {
+      supabaseClientFactory.createAdmin.mockReturnValue({ rpc } as never);
+      jest
+        .spyOn(service, 'getMyProfile')
+        .mockResolvedValue({} as UserProfileResponse);
+      pgQuery.mockImplementation((sql: string) => {
+        if (sql.trimStart().startsWith('select')) {
+          return Promise.resolve({ rows: [employmentRow], rowCount: 1 });
+        }
+        if (sql.includes('update public.memberships')) {
+          return Promise.resolve({
+            rows: [{ ...employmentRow, father_name: 'Ramesh' }],
+            rowCount: 1,
+          });
+        }
+        return Promise.resolve({ rows: [], rowCount: 1 });
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      rpc.mockClear();
+    });
+
+    it('writes a personal field through the membership update and audits the field name', async () => {
+      await service.updateMyProfile(technicianUser, { fatherName: 'Ramesh' });
+
+      const statements = (pgQuery.mock.calls as Array<[string]>).map(
+        ([sql]) => sql,
+      );
+      expect(
+        statements.some((sql) => sql.includes('update public.memberships')),
+      ).toBe(true);
+      expect(
+        statements.some((sql) => sql.includes('update public.users')),
+      ).toBe(false);
+      const auditCall = (
+        rpc.mock.calls as Array<
+          [
+            string,
+            { p_action: string; p_details: { changed_fields: string[] } },
+          ]
+        >
+      ).find(([name]) => name === 'write_audit_row');
+      expect(auditCall?.[1].p_action).toBe('user.profile_update');
+      expect(auditCall?.[1].p_details.changed_fields).toContain('father_name');
+    });
+
+    it('writes name and email on the users row without touching the membership', async () => {
+      await service.updateMyProfile(technicianUser, {
+        name: 'Ravi K',
+        email: 'ravi@example.com',
+      });
+
+      const statements = (pgQuery.mock.calls as Array<[string]>).map(
+        ([sql]) => sql,
+      );
+      expect(
+        statements.some((sql) => sql.includes('update public.memberships')),
+      ).toBe(false);
+      expect(
+        statements.some((sql) => sql.includes('update public.users')),
+      ).toBe(true);
+      const usersCall = (pgQuery.mock.calls as Array<[string, unknown[]]>).find(
+        ([sql]) => sql.includes('update public.users'),
+      )!;
+      expect(usersCall[1]).toEqual(['tech-uuid', 'Ravi K', 'ravi@example.com']);
+    });
+
+    it('answers 409 EMAIL_TAKEN when the email belongs to another account', async () => {
+      pgQuery.mockImplementation((sql: string) => {
+        if (sql.includes('update public.users')) {
+          return Promise.reject(
+            Object.assign(new Error('duplicate email'), {
+              code: '23505',
+              constraint: 'users_email_key',
+            }),
+          );
+        }
+        return Promise.resolve({ rows: [], rowCount: 1 });
+      });
+
+      const error = await service
+        .updateMyProfile(technicianUser, { email: 'taken@example.com' })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        error_code: ErrorCode.EMAIL_TAKEN,
+      });
+    });
+
+    it('refuses an empty save before writing anything', async () => {
+      const error = await service
+        .updateMyProfile(technicianUser, {})
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect(pgQuery).not.toHaveBeenCalled();
+    });
+
+    it('refuses work details for a person with no company', async () => {
+      const staff: RequestUser = {
+        userId: 'staff-uuid',
+        tenantId: null,
+        role: Role.PLATFORM_ADMIN,
+        platformAdmin: true,
+        rawJwt: 'jwt',
+      };
+
+      const error = await service
+        .updateMyProfile(staff, { designation: 'Support' })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(pgQuery).not.toHaveBeenCalled();
+    });
+
+    it('refuses a date of birth that is under 14', async () => {
+      const tooYoung = new Date(Date.now() - 13 * 365 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+
+      const error = await service
+        .updateMyProfile(technicianUser, { dateOfBirth: tooYoung })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
     });
   });
 });

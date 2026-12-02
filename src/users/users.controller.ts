@@ -110,13 +110,17 @@ export class UsersController {
   @AnyMember()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: "Update the current user's own display name",
+    summary: "Update the current user's own name, email and personal details",
   })
   @ApiResponse({
     status: 200,
     description: 'Updated profile payload (same shape as GET /users/me)',
   })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
+  @ApiResponse({
+    status: 409,
+    description: 'EMAIL_TAKEN — that email belongs to another account',
+  })
   @ApiResponse({ status: 422, description: 'Validation error' })
   updateMyProfile(
     @CurrentUser() user: RequestUser,

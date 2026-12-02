@@ -104,6 +104,32 @@ export class StorageService {
     }
   }
 
+  /**
+   * Reads the first `bytes` of an object (default 12), or null when no object
+   * exists at the key. Used by the image confirm step to check magic bytes
+   * without downloading the whole file.
+   */
+  async getObjectHead(key: string, bytes = 12): Promise<Uint8Array | null> {
+    try {
+      const head = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Range: `bytes=0-${bytes - 1}`,
+        }),
+      );
+      const body = head.Body as
+        { transformToByteArray?: () => Promise<Uint8Array> } | undefined;
+      if (!body?.transformToByteArray) return null;
+      return await body.transformToByteArray();
+    } catch (err) {
+      const status = (err as { $metadata?: { httpStatusCode?: number } })
+        .$metadata?.httpStatusCode;
+      if (status === 404) return null;
+      throw err;
+    }
+  }
+
   /** Best-effort delete. A failure is logged, never thrown: the caller's
    *  change has already been saved, and a stray object is harmless. */
   async deleteObject(key: string): Promise<void> {

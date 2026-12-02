@@ -364,17 +364,85 @@ it runs no database query of its own.
 - `200` — Access payload above
 - `401` — Missing/invalid JWT
 
-#### `PATCH /api/v1/users/me` `[Bearer JWT, Role: owner | technician]`
+#### `PATCH /api/v1/users/me` `[Bearer JWT, Role: owner | technician | employee | viewer | platform_admin]`
 
-Update the caller's own display name. Returns the same shape as
-`GET /users/me`.
+Update the caller's own ordinary details — the display name, the sign-in email
+and the personal half of the employment record (SPEC-web-profile-and-org-logo,
+2026-12-02). Returns the same shape as `GET /users/me`.
 
-**Body:** `{ name }`
+**Body:** any subset of `{ name, email, dateOfBirth, fatherName, motherName,
+spouseName, designation, department }` — at least one key. A `null` clears a
+personal field. The **user row and the membership row are written in one
+transaction**, so both land or neither does.
+
+Read-only here, by decision: `phoneNumber`, `employeeCode`, `role`, `status`,
+`company`, `joinDate`, and the statutory/bank set (`pan`, `pfAccountNumber`,
+`uanNumber`, `bankAccountNumber`, `ifscCode`). Those stay owner-managed through
+the member record; unknown keys are stripped by the global validation pipe
+rather than saved.
 
 **Responses:**
 - `200` — Updated profile payload
+- `400` — `VALIDATION_ERROR`: nothing to change, or personal fields sent by a
+  caller with no company
 - `401` — Missing/invalid JWT
-- `422` — Validation error
+- `404` — `RESOURCE_NOT_FOUND`: no membership row for the caller's company
+- `409` — `EMAIL_TAKEN`: that email belongs to another account
+- `422` — Validation error (shape, email format, date)
+- `500` — The transaction failed
+
+#### Profile photos and the organisation logo
+
+Both are two-phase and identical in shape: the client asks for a presigned PUT,
+uploads straight to R2, then confirms so the backend can check the object.
+
+| Route | Role | Body | Notes |
+|---|---|---|---|
+| `POST /users/me/avatar/upload-url` | any signed-in | `{ mimeType, sizeBytes }` | `image/jpeg` or `image/png`, 2 MB or less |
+| `PUT /users/me/avatar` | any signed-in | `{ key }` | key must sit under `avatars/<userId>/` |
+| `POST /company/logo/upload-url` | `company.manage` | `{ mimeType, sizeBytes }` | key minted under `logos/<tenantId>/` |
+| `PUT /company/logo` | `company.manage` | `{ key }` | conditional on the key it read, so a racing save is not overwritten |
+| `DELETE /company/logo` | `company.manage` | — | clears `logo_key` and deletes the object |
+
+The confirm step re-checks the key prefix (ownership), R2's size and
+content-type metadata, and the file's magic bytes, and **deletes the object on
+any refusal** — a client cannot smuggle a PDF in by declaring `image/png`.
+
+**Responses (both confirms):**
+- `200` — Stored; the avatar returns the profile payload, the logo the company
+- `403` — `FORBIDDEN`: key outside the caller's namespace
+- `404` — `RESOURCE_NOT_FOUND`: no such object; upload it first
+- `409` — `IMAGE_UPLOAD_STALE`: logo only: another save replaced it mid-upload
+- `422` — `IMAGE_INVALID`: not a PNG/JPG of 2 MB or less (object deleted)
+
+`GET /users/me` carries `avatarUrl` (the caller's own photo) and
+`tenant.logoUrl` (the company logo, when set) as short-lived presigned read
+links; a fresh profile read mints a fresh one.
+
+#### `GET /users/me` employment block
+
+The profile payload carries `employment: EmploymentView | null` — the caller's
+own membership row: `employeeCode`, `status`, `joinDate`, `dateOfBirth`,
+`fatherName`, `motherName`, `spouseName`, `designation`, `department`, and the
+read-only statutory/bank fields. It is `null` for Fenzit staff and for anyone
+with no membership. The console renders the personal fields as inputs and the
+statutory ones as a collapsed read-only sheet.
+
+#### `PATCH /api/v1/company` `[Bearer JWT, permission: company.manage]`
+
+Update the company's own details from the console's Profile tab. Returns the
+company summary (`{ id, companyName, gstin, address, stateCode, upiVpa,
+logoUrl, businessTypes }`).
+
+**Body:** any subset of `{ companyName, gstin, address, upiVpa,
+businessTypeCodes }`. `companyName` cannot be blank. `stateCode` is derived
+from `gstin` and is never writable.
+
+**Responses:**
+- `200` — Updated company summary
+- `400` — `VALIDATION_ERROR`: malformed body
+- `403` — `FORBIDDEN`: not a company admin
+- `422` — Blank company name, or an invalid GSTIN
 
 ---
 

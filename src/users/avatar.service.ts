@@ -1,10 +1,7 @@
 import {
-  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   Logger,
-  NotFoundException,
-  UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
@@ -17,6 +14,7 @@ import {
   AVATAR_MIME_TO_EXT,
   AVATAR_UPLOAD_TTL_SECONDS,
 } from './avatar.constants';
+import { confirmImageUpload } from '../common/uploads/image-upload';
 
 interface AvatarOwnerRow {
   avatar_key: string | null;
@@ -61,32 +59,11 @@ export class AvatarService {
    * once the new key is saved.
    */
   async confirmUpload(user: RequestUser, key: string): Promise<void> {
-    if (!key.startsWith(`avatars/${user.userId}/`)) {
-      throw new ForbiddenException({
-        error_code: ErrorCode.FORBIDDEN,
-        message: 'Forbidden',
-      });
-    }
-
-    const expectedType = key.endsWith('.png') ? 'image/png' : 'image/jpeg';
-    const meta = await this.storageService.getObjectMeta(key);
-    if (!meta) {
-      throw new NotFoundException({
-        error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'Photo not found. Upload it first.',
-      });
-    }
-    if (
-      meta.contentLength < 1 ||
-      meta.contentLength > AVATAR_MAX_BYTES ||
-      meta.contentType !== expectedType
-    ) {
-      await this.storageService.deleteObject(key);
-      throw new UnprocessableEntityException({
-        error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'Photo must be a JPEG or PNG, 2 MB or smaller',
-      });
-    }
+    await confirmImageUpload(this.storageService, {
+      key,
+      keyPrefix: `avatars/${user.userId}/`,
+      label: 'Photo',
+    });
 
     const admin = this.supabaseClientFactory.createAdmin();
     const { data: owner, error: readError } = await admin

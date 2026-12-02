@@ -1,8 +1,13 @@
 import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
   Injectable,
   InternalServerErrorException,
   Logger,
-  ForbiddenException,
+  NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
@@ -48,6 +53,14 @@ import {
 import { JobStatus } from '../jobs/enums/job-status.enum';
 import { GetProfileQueryDto } from './dto/get-profile-query.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import type { UpdateEmploymentDto } from '../members/dto/update-employment.dto';
+import type { EmploymentView } from '../members/dto/employment-view.dto';
+import {
+  buildEmploymentUpdate,
+  readEmploymentInTx,
+  writeEmploymentInTx,
+} from '../members/employment-write';
+import { istTodayIso } from '../reports/registry/report-params.util';
 import { StorageService } from '../storage/storage.service';
 import {
   BusinessTypeItem,
@@ -68,6 +81,16 @@ const PROFILE_JOBS_CURSOR_SCOPE: CursorScope = 'profile-jobs';
 // same rule as the jobs-list timeline scopes.
 const PROFILE_JOBS_TODAY_CURSOR_SCOPE: CursorScope = 'profile-jobs-today';
 
+/** The personal employment columns a person may change on their own record. */
+const SELF_EMPLOYMENT_KEYS = [
+  'dateOfBirth',
+  'fatherName',
+  'motherName',
+  'spouseName',
+  'designation',
+  'department',
+] as const satisfies ReadonlyArray<keyof UpdateEmploymentDto>;
+
 export interface TenantSummary {
   id: string;
   companyName: string;
@@ -75,6 +98,8 @@ export interface TenantSummary {
   address: string | null;
   stateCode: string;
   upiVpa: string | null;
+  /** Short-lived link to the company logo, or null when none is set. */
+  logoUrl: string | null;
   /** The company's picked business types, in display order. */
   businessTypes: BusinessTypeItem[];
 }
@@ -184,6 +209,47 @@ function toIsoOrNull(value: string | null): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
+/** The membership's snake-case columns as the employment view the app reads. */
+function toOwnEmployment(
+  row: {
+    employee_code: string;
+    join_date: string | null;
+    exit_date: string | null;
+    pan: string | null;
+    date_of_birth: string | null;
+    father_name: string | null;
+    mother_name: string | null;
+    spouse_name: string | null;
+    pf_account_number: string | null;
+    uan_number: string | null;
+    designation: string | null;
+    department: string | null;
+    bank_account_number: string | null;
+    ifsc_code: string | null;
+    bank_name: string | null;
+  },
+  userId: string,
+): EmploymentView {
+  return {
+    userId,
+    employeeCode: row.employee_code,
+    joinDate: row.join_date,
+    exitDate: row.exit_date,
+    pan: row.pan,
+    dateOfBirth: row.date_of_birth,
+    fatherName: row.father_name,
+    motherName: row.mother_name,
+    spouseName: row.spouse_name,
+    pfAccountNumber: row.pf_account_number,
+    uanNumber: row.uan_number,
+    designation: row.designation,
+    department: row.department,
+    bankAccountNumber: row.bank_account_number,
+    ifscCode: row.ifsc_code,
+    bankName: row.bank_name,
+  };
+}
+
 interface UserProfileBase {
   id: string;
   employeeCode: string | null;
@@ -194,6 +260,13 @@ interface UserProfileBase {
   phoneNumber: string;
   /** The membership status, or null when the person has no company. Null means no access. */
   status: string | null;
+  /**
+   * The caller's own employment record (the personal columns plus the
+   * read-only statutory and bank fields), or null for Fenzit staff and a
+   * person with no membership. Editability is the client's rule; the write
+   * route only accepts the personal subset.
+   */
+  employment: EmploymentView | null;
   /** Short-lived link to the person's own photo, or null when none is set. */
   avatarUrl: string | null;
   tenant: TenantSummary | null;
@@ -357,6 +430,7 @@ interface TenantRow {
   address: string | null;
   state_code: string;
   upi_vpa: string | null;
+  logo_key: string | null;
   validity_until: string | null;
   plan_name: string;
   billing_cycle: string;
@@ -413,6 +487,20 @@ export class UsersService {
     private readonly storageService: StorageService,
     private readonly pg: PgPoolFactory,
   ) {}
+
+  /** A logo link, or null when there is no logo or signing is unavailable. */
+  private async presignLogoOrNull(key: string | null): Promise<string | null> {
+    if (!key) return null;
+    try {
+      return await this.storageService.presignReadUrl(
+        key,
+        AVATAR_READ_TTL_SECONDS,
+      );
+    } catch (error: unknown) {
+      this.logger.warn('Could not sign the company logo link:', { error });
+      return null;
+    }
+  }
 
   /**
    * The lean access check: role, company and platform-admin flag, read from
@@ -573,12 +661,28 @@ export class UsersService {
       employee_code: string;
       status: string;
       job_approval_required: boolean;
+      join_date: string | null;
+      exit_date: string | null;
+      pan: string | null;
+      date_of_birth: string | null;
+      father_name: string | null;
+      mother_name: string | null;
+      spouse_name: string | null;
+      pf_account_number: string | null;
+      uan_number: string | null;
+      designation: string | null;
+      department: string | null;
+      bank_account_number: string | null;
+      ifsc_code: string | null;
+      bank_name: string | null;
     };
     const membershipQuery =
       user.tenantId && user.role !== Role.PLATFORM_ADMIN
         ? admin
             .from('memberships')
-            .select('employee_code, status, job_approval_required')
+            .select(
+              'employee_code, status, job_approval_required, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, designation, department, bank_account_number, ifsc_code, bank_name',
+            )
             .eq('user_id', user.userId)
             .eq('tenant_id', user.tenantId)
             .maybeSingle<OwnMembershipRow>()
@@ -614,7 +718,7 @@ export class UsersService {
       ? admin
           .from('tenants')
           .select(
-            'id, company_name, gstin, address, state_code, upi_vpa, validity_until, plan_name, billing_cycle, auto_renews, trial_ends_at, trial_welcome_seen_at',
+            'id, company_name, gstin, address, state_code, upi_vpa, logo_key, validity_until, plan_name, billing_cycle, auto_renews, trial_ends_at, trial_welcome_seen_at',
           )
           .eq('id', user.tenantId)
           .single<TenantRow>()
@@ -711,6 +815,8 @@ export class UsersService {
       countryCode: ownRow.country_code,
       phoneNumber: ownRow.phone_number,
       status: membership?.status ?? null,
+      employment:
+        membership === null ? null : toOwnEmployment(membership, user.userId),
       avatarUrl: ownRow.avatar_key
         ? await this.storageService.presignReadUrl(
             ownRow.avatar_key,
@@ -805,6 +911,7 @@ export class UsersService {
       address: tenantRow.address,
       stateCode: tenantRow.state_code,
       upiVpa: tenantRow.upi_vpa,
+      logoUrl: await this.presignLogoOrNull(tenantRow.logo_key),
       businessTypes: businessTypes ?? [],
     };
 
@@ -876,26 +983,144 @@ export class UsersService {
     };
   }
 
+  /**
+   * The caller's own profile save. One transaction for both rows: the `users`
+   * columns (name, email) and the personal `memberships` columns, so a failed
+   * write leaves neither half applied. Employment rules and column names come
+   * from the members module's single source; anything outside the self DTO's
+   * six personal fields was already stripped by the validation pipe.
+   */
   async updateMyProfile(
     user: RequestUser,
     dto: UpdateProfileDto,
   ): Promise<UserProfileResponse> {
-    const admin = this.supabaseClientFactory.createAdmin();
+    const employmentPatch: UpdateEmploymentDto = {};
+    let hasEmployment = false;
+    for (const key of SELF_EMPLOYMENT_KEYS) {
+      const value = dto[key];
+      if (value !== undefined) {
+        (employmentPatch as Record<string, unknown>)[key] = value;
+        hasEmployment = true;
+      }
+    }
+    const hasOwnFields = dto.name !== undefined || dto.email !== undefined;
+    if (!hasOwnFields && !hasEmployment) {
+      throw new UnprocessableEntityException({
+        error_code: ErrorCode.VALIDATION_ERROR,
+        message: 'Change something before saving',
+      });
+    }
+    if (hasEmployment && !user.tenantId) {
+      throw new BadRequestException({
+        error_code: ErrorCode.VALIDATION_ERROR,
+        message:
+          'Please finish setting up your company before adding work details.',
+      });
+    }
+    const tenantId = user.tenantId;
 
-    const { error } = await admin
-      .from('users')
-      .update({ name: dto.name })
-      .eq('id', user.userId);
+    const changedFields: string[] = [];
+    try {
+      await this.pg.withTransaction(async (tx) => {
+        if (hasEmployment && tenantId) {
+          const row = await readEmploymentInTx(tx, tenantId, user.userId);
+          if (!row) {
+            throw new NotFoundException({
+              error_code: ErrorCode.RESOURCE_NOT_FOUND,
+              message: 'You are not a member of this company',
+            });
+          }
+          const update = buildEmploymentUpdate(
+            row,
+            employmentPatch,
+            istTodayIso(),
+          );
+          if (update.changedFields.length > 0) {
+            await writeEmploymentInTx(tx, tenantId, user.userId, update);
+            changedFields.push(...update.changedFields);
+          }
+        }
 
-    if (error) {
-      this.logger.error('Failed to update own name:', { error });
+        if (hasOwnFields) {
+          const sets: string[] = [];
+          const values: Array<string | null> = [];
+          if (dto.name !== undefined) {
+            sets.push(`name = $${values.length + 2}`);
+            values.push(dto.name);
+            changedFields.push('name');
+          }
+          if (dto.email !== undefined) {
+            sets.push(`email = $${values.length + 2}`);
+            values.push(dto.email ?? null);
+            changedFields.push('email');
+          }
+          // `users` has no updated_at trigger, so the write sets it itself —
+          // the same as the tenants writes and the trial-welcome stamp do.
+          sets.push('updated_at = now()');
+          await tx.query(
+            `update public.users set ${sets.join(', ')} where id = $1`,
+            [user.userId, ...values],
+          );
+        }
+      });
+    } catch (error: unknown) {
+      if (error instanceof HttpException) throw error;
+      const dbError = error as { code?: string; constraint?: string };
+      if (
+        dbError.code === '23505' &&
+        dbError.constraint === 'users_email_key'
+      ) {
+        throw new ConflictException({
+          error_code: ErrorCode.EMAIL_TAKEN,
+          message: 'That email is already linked to another account',
+        });
+      }
+      if (
+        dbError.code === '23514' &&
+        dbError.constraint === 'users_email_format'
+      ) {
+        throw new UnprocessableEntityException({
+          error_code: ErrorCode.VALIDATION_ERROR,
+          message: 'Enter a valid email address',
+        });
+      }
+      this.logger.error('Failed to update own profile:', { error });
       throw new InternalServerErrorException({
         error_code: ErrorCode.INTERNAL_SERVER_ERROR,
         message: 'Failed to update profile',
       });
     }
 
+    if (changedFields.length > 0) {
+      await this.auditProfileUpdate(user, changedFields);
+    }
     return this.getMyProfile(user, {});
+  }
+
+  /** Best-effort: a failed audit never undoes the person's save. */
+  private async auditProfileUpdate(
+    user: RequestUser,
+    changedFields: string[],
+  ): Promise<void> {
+    try {
+      const admin = this.supabaseClientFactory.createAdmin();
+      const call = (await admin.rpc('write_audit_row', {
+        p_actor: user.userId,
+        p_action: 'user.profile_update',
+        p_tenant_id: user.tenantId,
+        p_target_user: user.userId,
+        p_details: { changed_fields: changedFields },
+      })) as { error: { message?: string } | null };
+      if (call.error) {
+        this.logger.error('Failed to write the profile audit entry:', {
+          error: call.error,
+        });
+      }
+    } catch (auditError: unknown) {
+      this.logger.error('Failed to write the profile audit entry:', {
+        error: auditError,
+      });
+    }
   }
 
   private async listTechnicians(

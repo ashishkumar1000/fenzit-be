@@ -8,6 +8,18 @@ export const PAN_SHAPE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 export const IFSC_SHAPE = /^[A-Z]{4}[A-Z0-9]{7}$/;
 export const MIN_AGE_YEARS = 14;
 
+/**
+ * Max lengths for the free-text personal fields. One source for the owner's
+ * employment dialog, the self-service profile DTO and the generated contract.
+ */
+export const EMPLOYMENT_FIELD_MAX = {
+  fatherName: 100,
+  motherName: 100,
+  spouseName: 100,
+  designation: 100,
+  department: 100,
+} as const;
+
 const isLeapYear = (year: number) =>
   (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 

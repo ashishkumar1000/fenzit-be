@@ -3,8 +3,11 @@ import { ApiProperty } from '@nestjs/swagger';
 /**
  * The employment record behind one membership: the CAP-13 field set the
  * statutory wage slip is printed from (GET/PATCH members/:userId/employment).
- * Served to the company admin only — it never rides the member list, the
- * roster, or `/me`.
+ *
+ * Served to the company admin from the member record, and to the person
+ * themselves as `GET /users/me` → `employment` (SPEC-web-profile-and-org-logo,
+ * 2026-12-02) — self-service reads the whole row but writes only the personal
+ * half (see `UpdateProfileDto`). It never rides the member list or the roster.
  */
 export class EmploymentView {
   @ApiProperty({ example: '8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d' })

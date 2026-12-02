@@ -180,4 +180,14 @@ export enum ErrorCode {
    *  caller (403). The message names the component and says who turned it off;
    *  the app should not have offered the surface in the first place. */
   APP_MODULE_DISABLED = 'APP_MODULE_DISABLED',
+  /** The email a person tried to save is already linked to another account
+   *  (409). One email belongs to one person. */
+  EMAIL_TAKEN = 'EMAIL_TAKEN',
+  /** An uploaded image is not a PNG/JPG of 2 MB or less (422). The object has
+   *  already been deleted when this is returned. */
+  IMAGE_INVALID = 'IMAGE_INVALID',
+  /** Another save replaced the organisation logo while this upload was in
+   *  flight (409). The upload has been deleted; the console shows the logo
+   *  that actually won rather than pretending this one was stored. */
+  IMAGE_UPLOAD_STALE = 'IMAGE_UPLOAD_STALE',
 }

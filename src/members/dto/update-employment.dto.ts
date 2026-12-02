@@ -9,6 +9,7 @@ import {
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   BANK_ACCOUNT_SHAPE,
+  EMPLOYMENT_FIELD_MAX,
   IFSC_SHAPE,
   PAN_SHAPE,
   UAN_SHAPE,
@@ -43,13 +44,13 @@ const DATE_MESSAGE = 'must be a real calendar date written as YYYY-MM-DD';
 
 const MAX = {
   employeeCode: 50,
-  fatherName: 100,
-  motherName: 100,
-  spouseName: 100,
+  fatherName: EMPLOYMENT_FIELD_MAX.fatherName,
+  motherName: EMPLOYMENT_FIELD_MAX.motherName,
+  spouseName: EMPLOYMENT_FIELD_MAX.spouseName,
   pfAccountNumber: 50,
   uanNumber: 12,
-  designation: 100,
-  department: 100,
+  designation: EMPLOYMENT_FIELD_MAX.designation,
+  department: EMPLOYMENT_FIELD_MAX.department,
   bankAccountNumber: 18,
   bankName: 100,
 } as const;
