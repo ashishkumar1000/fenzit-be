@@ -22,13 +22,28 @@ import {
   INVITE_SMS_CAP_PER_PHONE,
   INVITE_SMS_CAP_WINDOW_MINUTES,
 } from './invite-sms-cap.constants';
+import { shouldSkipSmsForDevClient } from '../../common/sms/dev-client-channel';
 
 /**
  * `refused_cap`: the per-phone cap stopped the send, so nothing was sent
  * (story 21-2, decision 2026-11-11). Resend turns it into a 429.
+ *
+ * `skipped_dev_client`: a development client (debug build, local dev server)
+ * asked for this request while the pre-release flag is on, so the provider was
+ * never called (spec-dev-client-sms-skip). The invite stands and no cap slot
+ * is used.
+ *
+ * Keep in step with the two SQL checks in
+ * supabase/migrations/20261202000001_skipped_dev_client_status.sql — the audit
+ * insert swallows its own errors, so a mismatch there fails silently.
  */
 export type InviteSmsStatus =
-  'sent' | 'failed' | 'not_configured' | 'refused_cap' | 'skipped_active';
+  | 'sent'
+  | 'failed'
+  | 'not_configured'
+  | 'refused_cap'
+  | 'skipped_active'
+  | 'skipped_dev_client';
 type AuditOutcome = InviteSmsStatus;
 
 export interface InviteSmsRequest {
@@ -38,6 +53,8 @@ export interface InviteSmsRequest {
   countryCode: string;
   phoneNumber: string;
   name: string;
+  /** Raw `X-Client-Channel` request value, captured at the request boundary. */
+  clientChannel?: string;
 }
 
 /**
@@ -104,6 +121,15 @@ export class InviteSmsService {
       if (pending?.status !== 'invited') {
         await this.writeAudit(admin, req, masked, 'skipped_active');
         return 'skipped_active';
+      }
+      // A development client skips the provider here: after the pending guard
+      // (so an activated person still reads `skipped_active`), and before the
+      // hash, the company lookup and the cap reservation — so a missing key or
+      // a database blip cannot turn this no-op into `failed`, and no cap slot
+      // is consumed.
+      if (shouldSkipSmsForDevClient(req.clientChannel)) {
+        await this.writeAudit(admin, req, masked, 'skipped_dev_client');
+        return 'skipped_dev_client';
       }
       // The hash is made before the reservation. A missing key then stops the
       // SMS, so no message goes out without its counter row.

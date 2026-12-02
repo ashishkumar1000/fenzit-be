@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Body,
+  Headers,
   HttpCode,
   HttpStatus,
   Res,
@@ -30,6 +31,7 @@ import { SetupCompanyDto } from './dto/setup-company.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
 import { Can } from '../common/decorators/can.decorator';
 import { AnyMember } from '../common/decorators/any-member.decorator';
+import { CLIENT_CHANNEL_HEADER } from '../common/sms/dev-client-channel';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -47,7 +49,7 @@ export class AuthController {
   @ApiResponse({
     status: 200,
     description:
-      'OTP handed to the SMS provider. The response never carries the code — testing uses the flag-gated master code.',
+      'OTP handed to the SMS provider, or skipped for a dev client. The response never carries the code — testing uses the flag-gated master code.',
     schema: {
       example: {
         otp_session_id: '550e8400-e29b-41d4-a716-446655440000',
@@ -72,8 +74,11 @@ export class AuthController {
     description:
       'OTP_SEND_FAILED — the SMS gateway rejected or failed the send. Retryable. The session was deleted unless the outcome was a timeout (the SMS may still arrive).',
   })
-  async sendOtp(@Body() dto: SendOtpDto) {
-    return this.authService.sendOtp(dto);
+  async sendOtp(
+    @Body() dto: SendOtpDto,
+    @Headers(CLIENT_CHANNEL_HEADER) clientChannel: string | undefined,
+  ) {
+    return this.authService.sendOtp(dto, clientChannel);
   }
 
   @Public()
@@ -197,7 +202,7 @@ export class AuthController {
   @ApiResponse({
     status: 201,
     description:
-      'Invite created — an invited membership for the person, with their employee code. sms_status says what happened to the invite SMS: sent, failed (the invite is kept), refused_cap (the 5-per-hour limit for this number stopped the text; the invite is kept), skipped_active (the person activated before the send, so no text went) or not_configured (sending is switched off). Re-inviting a person who was removed from this company brings back their old membership: it keeps their old employee code and clears their exit date (the joining date is kept).',
+      'Invite created — an invited membership for the person, with their employee code. sms_status says what happened to the invite SMS: sent, failed (the invite is kept), refused_cap (the 5-per-hour limit for this number stopped the text; the invite is kept), skipped_active (the person activated before the send, so no text went), skipped_dev_client (a development client asked, so the provider was not called; the invite is kept) or not_configured (sending is switched off). Re-inviting a person who was removed from this company brings back their old membership: it keeps their old employee code and clears their exit date (the joining date is kept).',
     schema: {
       example: {
         invite_id: '550e8400-e29b-41d4-a716-446655440000',
@@ -225,8 +230,9 @@ export class AuthController {
   async inviteMember(
     @CurrentUser() user: RequestUser,
     @Body() dto: InviteMemberDto,
+    @Headers(CLIENT_CHANNEL_HEADER) clientChannel: string | undefined,
   ) {
-    return this.authService.inviteMember(user, dto);
+    return this.authService.inviteMember(user, dto, clientChannel);
   }
 
   @Post('company')

@@ -37,26 +37,29 @@ describe('buildCorsOptions', () => {
   });
 
   it('allows every header the web app sends, so no call fails its preflight', () => {
-    // Keep in step with fenzit-web: services/api.ts sends the correlation and
-    // session ids, features/admin/adminApi.ts sends X-Client, and
-    // bulkImport/importApi.ts sends X-Company-Id and X-Idempotency-Key. The
-    // browser refuses the whole request when one header is missing here, so
-    // the session bootstrap (GET /users/me) was the first casualty.
+    // Pinned exactly, not with arrayContaining: a header that silently falls
+    // out of the list breaks a real request (the browser refuses the whole
+    // call) and this assertion is what catches it. Keep in step with
+    // fenzit-web: services/api.ts sends the correlation and session ids plus
+    // X-Client-Channel (dev server only, listed here in the constant's
+    // lower-case wire form — names are case-insensitive), features/admin/
+    // adminApi.ts sends X-Client, and bulkImport/importApi.ts sends
+    // X-Company-Id and X-Idempotency-Key.
+    expect(CORS_ALLOWED_HEADERS).toEqual([
+      'Authorization',
+      'Content-Type',
+      CORRELATION_HEADER,
+      SESSION_HEADER,
+      'x-idempotency-key',
+      'X-Company-Id',
+      'X-Client',
+      'x-client-channel',
+    ]);
+
     const allowed =
       buildCorsOptions(['https://fenzit.com']).allowedHeaders ?? [];
 
     expect(allowed).toEqual(CORS_ALLOWED_HEADERS);
-    expect(allowed).toEqual(
-      expect.arrayContaining([
-        'Authorization',
-        'Content-Type',
-        CORRELATION_HEADER,
-        SESSION_HEADER,
-        'x-idempotency-key',
-        'X-Company-Id',
-        'X-Client',
-      ]),
-    );
   });
 
   it('exposes Retry-After and the correlation id, and nothing else', () => {

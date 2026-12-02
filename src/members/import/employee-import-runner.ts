@@ -31,6 +31,8 @@ export interface RunInput {
   inviteMode: 'now' | 'later';
   rows: PendingRow[];
   today: string;
+  /** `X-Client-Channel` captured at commit; a dev client's rows are skipped. */
+  clientChannel?: string;
 }
 
 /**
@@ -140,6 +142,7 @@ export class EmployeeImportRunner {
         countryCode: '+91',
         phoneNumber: row.clean.mobile ?? '',
         name: row.clean.fullName,
+        clientChannel: input.clientChannel,
       })
       .catch(() => 'failed' as const);
     // A failed status save only loses the label; the row and the run go on.

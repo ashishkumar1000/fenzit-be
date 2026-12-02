@@ -3,6 +3,7 @@ import {
   CORRELATION_HEADER,
   SESSION_HEADER,
 } from '../correlation/correlation-headers';
+import { CLIENT_CHANNEL_HEADER } from '../sms/dev-client-channel';
 
 /**
  * Sent by the browser on every mutating call. The BE dedupes on it, so the
@@ -24,6 +25,10 @@ export const CORS_ALLOWED_HEADERS = [
   // Tags which client made the call — 'web' from the web app, its only sender
   // today. CORS matches header names case-insensitively.
   'X-Client',
+  // Marks a development client ('dev') so the API can skip the SMS provider
+  // while the pre-release flag is on (spec-dev-client-sms-skip). Sent by the
+  // local Vite dev server and the debug app builds.
+  CLIENT_CHANNEL_HEADER,
 ];
 
 /**

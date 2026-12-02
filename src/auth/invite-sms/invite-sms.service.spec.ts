@@ -38,6 +38,10 @@ interface Harness {
 function harness(opts: {
   reserve?: { data: unknown; error: unknown };
   send?: jest.Mock;
+  /** The membership's status as the pending guard reads it. */
+  membershipStatus?: string;
+  /** null = the hash key is missing (config throws, as it does locally). */
+  hashKey?: string | null;
 }): Harness {
   const send = opts.send ?? jest.fn().mockResolvedValue(undefined);
   const rpc = jest
@@ -57,7 +61,7 @@ function harness(opts: {
             eq: () => ({
               eq: () => ({
                 maybeSingle: async () => ({
-                  data: { status: 'invited' },
+                  data: { status: opts.membershipStatus ?? 'invited' },
                   error: null,
                 }),
               }),
@@ -87,7 +91,14 @@ function harness(opts: {
     }),
   };
   const factory = { createAdmin: jest.fn().mockReturnValue(admin) };
-  const config = { getOrThrow: jest.fn().mockReturnValue(HASH_KEY) };
+  const config =
+    opts.hashKey === null
+      ? {
+          getOrThrow: () => {
+            throw new Error('INVITE_SMS_HASH_KEY is not set');
+          },
+        }
+      : { getOrThrow: jest.fn().mockReturnValue(opts.hashKey ?? HASH_KEY) };
 
   const service = new InviteSmsService(
     { send },
@@ -184,6 +195,105 @@ describe('InviteSmsService.sendInviteSms', () => {
     expect(send).not.toHaveBeenCalled();
     expect(h.auditInsert).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: 'failed' }),
+    );
+  });
+});
+
+// The dev-client skip (spec-dev-client-sms-skip): a debug build or the local
+// dev server sends no text while the pre-release flag is on, and the invite
+// still stands. The placement is the contract — after the pending guard, before
+// the hash and the cap reservation — so no slot is burned and a local config
+// gap cannot turn the no-op into `failed`.
+describe('InviteSmsService: development client', () => {
+  const prevFlag = process.env['OTP_DEV_ECHO'];
+
+  beforeEach(() => {
+    process.env['OTP_DEV_ECHO'] = 'true';
+  });
+
+  afterEach(() => {
+    if (prevFlag === undefined) delete process.env['OTP_DEV_ECHO'];
+    else process.env['OTP_DEV_ECHO'] = prevFlag;
+  });
+
+  it('returns skipped_dev_client, sends nothing and consumes no cap slot', async () => {
+    const send = jest.fn();
+    const h = harness({ send });
+
+    await expect(
+      h.service.sendInviteSms({ ...REQUEST, clientChannel: 'dev' }),
+    ).resolves.toBe('skipped_dev_client');
+
+    expect(send).not.toHaveBeenCalled();
+    // No reservation attempted, so the number's hourly window is untouched.
+    expect(h.rpc).not.toHaveBeenCalled();
+    expect(h.counterDeleteEq).not.toHaveBeenCalled();
+  });
+
+  it('writes one audit row naming the skip, with the number masked', async () => {
+    const h = harness({});
+
+    await h.service.sendInviteSms({ ...REQUEST, clientChannel: 'dev' });
+
+    expect(h.auditInsert).toHaveBeenCalledTimes(1);
+    const row = h.auditInsert.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(row).toMatchObject({ outcome: 'skipped_dev_client' });
+    expect(JSON.stringify(row)).not.toContain(REQUEST.phoneNumber);
+  });
+
+  it('accepts the padded header value a client may send', async () => {
+    const h = harness({});
+
+    await expect(
+      h.service.sendInviteSms({ ...REQUEST, clientChannel: ' dev\n' }),
+    ).resolves.toBe('skipped_dev_client');
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+
+  // The existing guard wins: an activated person reads skipped_active even
+  // when a dev client asked, so the two reasons never blur.
+  it('keeps skipped_active for an activated person, ahead of the dev skip', async () => {
+    const h = harness({ membershipStatus: 'active' });
+
+    await expect(
+      h.service.sendInviteSms({ ...REQUEST, clientChannel: 'dev' }),
+    ).resolves.toBe('skipped_active');
+    expect(h.auditInsert).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'skipped_active' }),
+    );
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+
+  it('sends as today for an unknown or wrongly cased value', async () => {
+    for (const value of ['DEV', 'devtools', 'production', '']) {
+      const h = harness({});
+      await expect(
+        h.service.sendInviteSms({ ...REQUEST, clientChannel: value }),
+      ).resolves.toBe('sent');
+      expect(h.send).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('sends as today once the pre-release flag is off (the go-live flip)', async () => {
+    delete process.env['OTP_DEV_ECHO'];
+    const h = harness({});
+
+    await expect(
+      h.service.sendInviteSms({ ...REQUEST, clientChannel: 'dev' }),
+    ).resolves.toBe('sent');
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  // The skip sits before the hash on purpose: a missing local key must not
+  // turn a designed no-op into a failed send.
+  it('skips even when the hash key is missing, instead of failing', async () => {
+    const h = harness({ hashKey: null });
+
+    await expect(
+      h.service.sendInviteSms({ ...REQUEST, clientChannel: 'dev' }),
+    ).resolves.toBe('skipped_dev_client');
+    expect(h.auditInsert).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'skipped_dev_client' }),
     );
   });
 });

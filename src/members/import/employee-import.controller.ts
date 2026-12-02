@@ -43,6 +43,7 @@ import {
 import { ERROR_ROWS_FILENAME } from './employee-import-error-rows';
 import { CommitImportDto } from './dto/commit-import.dto';
 import { IdempotencyInterceptor } from '../../common/interceptors/idempotency.interceptor';
+import { CLIENT_CHANNEL_HEADER } from '../../common/sms/dev-client-channel';
 import { ValidateImportDto } from './dto/validate-import.dto';
 import { ImportFileError } from './employee-import.parse';
 import {
@@ -206,6 +207,9 @@ export class EmployeeImportController {
     @CurrentUser() user: RequestUser,
     @Headers('x-idempotency-key') idempotencyKey: string | undefined,
     @Body() dto: CommitImportDto,
+    // Captured here because the run starts after the 202: the background
+    // runner has no request to read the header from (spec-dev-client-sms-skip).
+    @Headers(CLIENT_CHANNEL_HEADER) clientChannel: string | undefined,
   ) {
     if (!idempotencyKey) {
       throw new UnprocessableEntityException({
@@ -214,7 +218,7 @@ export class EmployeeImportController {
           'Something is wrong with this request. Please update the app and try again.',
       });
     }
-    return this.commitService.start(user, dto, idempotencyKey);
+    return this.commitService.start(user, dto, idempotencyKey, clientChannel);
   }
 
   @Post('error-rows')

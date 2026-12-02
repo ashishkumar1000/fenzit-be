@@ -1,5 +1,6 @@
 import {
   Controller,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -19,6 +20,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AnyMember } from '../common/decorators/any-member.decorator';
 import { IdempotencyInterceptor } from '../common/interceptors/idempotency.interceptor';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CLIENT_CHANNEL_HEADER } from '../common/sms/dev-client-channel';
 import { InviteSmsResendService } from './invite-sms/invite-sms-resend.service';
 
 /**
@@ -62,7 +64,7 @@ export class InviteSmsController {
   @ApiResponse({
     status: 201,
     description:
-      'Resend attempted. sms_status: sent, failed (not counted toward the cap, except a timeout), skipped_active (the person activated before the send, so no text went) or not_configured (sending is off).',
+      'Resend attempted. sms_status: sent, failed (not counted toward the cap, except a timeout), skipped_active (the person activated before the send, so no text went), skipped_dev_client (a development client asked, so the provider was not called) or not_configured (sending is off).',
     schema: { example: { sms_status: 'sent' } },
   })
   @ApiResponse({
@@ -88,7 +90,8 @@ export class InviteSmsController {
   async resendInviteSms(
     @CurrentUser() user: RequestUser,
     @Param('membershipUserId', ParseUUIDPipe) membershipUserId: string,
+    @Headers(CLIENT_CHANNEL_HEADER) clientChannel: string | undefined,
   ) {
-    return this.resendService.resend(user, membershipUserId);
+    return this.resendService.resend(user, membershipUserId, clientChannel);
   }
 }

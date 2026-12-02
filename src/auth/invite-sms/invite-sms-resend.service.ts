@@ -45,6 +45,7 @@ export class InviteSmsResendService {
   async resend(
     caller: RequestUser,
     membershipUserId: string,
+    clientChannel?: string,
   ): Promise<{ sms_status: InviteSmsStatus }> {
     // Rule 1: only a company admin of this company. The permission matrix
     // grants invite_sms.resend to company_admin alone, and the platform
@@ -104,13 +105,16 @@ export class InviteSmsResendService {
     }
 
     // Rules 4 to 7: the cap, the send and the audit all happen in the shared
-    // path. A refused cap is a 429 here, with no SMS and no counter row.
+    // path. A refused cap is a 429 here, with no SMS and no counter row. The
+    // dev-client skip rides the same path (the request's header is threaded
+    // through), so a resend from a dev client sends nothing either.
     const status = await this.inviteSmsService.sendInviteSms({
       tenantId,
       membershipUserId: data.user_id,
       countryCode: data.users.country_code,
       phoneNumber: data.users.phone_number,
       name: data.users.name ?? '',
+      clientChannel,
     });
 
     if (status === 'refused_cap') {

@@ -23,6 +23,10 @@ tokens minted by `GET /api/v1/auth/realtime-token` are socket-only).
 - **Time:** All timestamps are UTC `TIMESTAMPTZ`; date filtering for jobs uses **IST day**
   (`src/common/utils/ist-day-range.util.ts`, timezone `Asia/Kolkata`).
 - **Rate limiting:** Applied to OTP send endpoint (returns 429).
+- **Dev-client SMS skip:** `X-Client-Channel: dev` — sent by debug app builds
+  and the local Vite dev server — makes the API skip the SMS provider while
+  `OTP_DEV_ECHO=true` (see "Dev-client SMS skip" below). A release app and a
+  built web bundle send no header; absent means production.
 - **Profile photos (`avatarUrl`):** On the endpoints listed in the sections
   below that mention photos (not every response that names a person), the
   field is `avatarUrl: string | null` — a read link that expires after one
@@ -69,6 +73,39 @@ session is deleted unless the outcome was a timeout (MSG91 may already have
 dispatched — the SMS can still arrive, so the session is kept); either way
 the response is retryable and the rate-limit counter stays incremented.
 
+### Dev-client SMS skip (pre-launch only)
+
+A development client — a `debug`/`metroDebug` app build or the local Vite dev
+server — marks its requests with `X-Client-Channel: dev`. While
+`OTP_DEV_ECHO=true`, the send paths skip the provider for exactly those
+requests:
+
+- `POST /api/v1/auth/otp/send` still creates the session, counts against the
+  same rate limit and answers the same `200` body; the provider is not called
+  and one `otp_delivery` log line carries `outcome: "skipped_dev_client"`. The
+  flag-gated master code still verifies, because verification is untouched.
+- `POST /api/v1/auth/invite` and
+  `POST /api/v1/auth/invite/:membershipUserId/resend-sms` answer
+  `sms_status: "skipped_dev_client"`: the invite is saved, no per-phone cap
+  slot is used, and the audit row records the same value.
+- Employee bulk import captures the header at commit and carries it into the
+  background run, so each row's `sms_status` reads `skipped_dev_client`.
+
+The skip is the last check, not the first: an activated person still answers
+`skipped_active`, and a placeholder invite template still answers
+`not_configured`. Only a pending invite with a live template can read
+`skipped_dev_client`.
+
+The header is a cost control, not a security boundary: any client can set it,
+and the only effect is that its own SMS is not sent — the code stays hashed
+server-side and never leaves the API. It is not read by OTP verification,
+guards or permissions, and no response carries a code.
+
+**Go-live:** unsetting `OTP_DEV_ECHO` removes the master code, the email
+shortcut and this skip together. After that, dev builds send real SMS again;
+the durable answer is a dev backend, not a permanent bypass. This sits in the
+go-live checklist beside the master-code and email-shortcut removal.
+
 ## Auth Roles
 
 | Role         | Can read                  | Can write                |
@@ -97,7 +134,7 @@ Liveness probe. No JWT required. Not under `/api/v1` prefix.
 
 Request an OTP for a phone number. Returns an `otp_session_id` used to verify.
 The OTP is delivered over SMS by the configured provider (see "OTP delivery"
-above).
+above), or skipped for a dev client (see "Dev-client SMS skip").
 
 **Body:** `{ countryCode: string (must be "+91"), phoneNumber: string (exactly 10 digits, no country code) }`
 Only Indian numbers can sign in by phone. Any other dial code is refused with `422`, before an SMS is sent.

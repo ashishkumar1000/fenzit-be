@@ -622,4 +622,97 @@ describe('Auth Integration Tests (e2e)', () => {
       expect(response.statusCode).toBe(401);
     });
   });
+
+  // The dev-client skip at the real HTTP boundary (spec-dev-client-sms-skip):
+  // the header is read by a @Headers decorator, which the unit specs call
+  // around. One inject proves the decorator is bound to the right parameter and
+  // the wire name matches what the clients send.
+  describe('POST /api/v1/auth/otp/send — dev-client channel', () => {
+    let app: NestFastifyApplication;
+    const send = jest.fn();
+    const prevFlag = process.env['OTP_DEV_ECHO'];
+
+    beforeAll(async () => {
+      process.env['OTP_DEV_ECHO'] = 'true';
+      const moduleFixture: TestingModule = await Test.createTestingModule({
+        imports: [AppModule],
+      })
+        .overrideProvider(SupabaseClientFactory)
+        .useValue({
+          create: jest.fn(),
+          createAdmin: jest.fn().mockReturnValue(mockAdminClient),
+        })
+        .overrideProvider(SmsDeliveryProvider)
+        .useValue({ send })
+        .compile();
+
+      app = moduleFixture.createNestApplication<NestFastifyApplication>(
+        new FastifyAdapter(),
+      );
+      app.setGlobalPrefix('api/v1', { exclude: ['internal/webhooks/storage'] });
+      app.useGlobalPipes(new ValidationPipe(VALIDATION_PIPE_OPTIONS));
+      await app.init();
+      await app.getHttpAdapter().getInstance().ready();
+    });
+
+    afterAll(async () => {
+      await app.close();
+      if (prevFlag === undefined) delete process.env['OTP_DEV_ECHO'];
+      else process.env['OTP_DEV_ECHO'] = prevFlag;
+    });
+
+    beforeEach(() => {
+      send.mockReset();
+      send.mockResolvedValue(undefined);
+    });
+
+    it('skips the provider for a debug client and still answers the normal 200', async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/otp/send',
+        headers: { 'x-client-channel': 'dev' },
+        payload: { countryCode: '+91', phoneNumber: '9000000011' },
+      });
+
+      expect(response.statusCode).toBe(200);
+      // The session is real: the response carries its id and the master code
+      // (or a real SMS once the flag is off) can verify it.
+      expect(JSON.parse(response.body)).toHaveProperty('otp_session_id');
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('sends for every other value, including a near miss sent by a real client', async () => {
+      for (const [phone, value] of [
+        ['9000000012', undefined],
+        ['9000000013', 'DEV'],
+        ['9000000014', 'production'],
+      ] as const) {
+        send.mockClear();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/otp/send',
+          headers: value ? { 'x-client-channel': value } : {},
+          payload: { countryCode: '+91', phoneNumber: phone },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('sends for a dev header once the flag is off — the go-live flip', async () => {
+      delete process.env['OTP_DEV_ECHO'];
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/otp/send',
+          headers: { 'x-client-channel': 'dev' },
+          payload: { countryCode: '+91', phoneNumber: '9000000015' },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        process.env['OTP_DEV_ECHO'] = 'true';
+      }
+    });
+  });
 });

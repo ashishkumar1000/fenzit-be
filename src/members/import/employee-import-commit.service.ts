@@ -59,6 +59,7 @@ export class EmployeeImportCommitService
     user: RequestUser,
     dto: CommitImportDto,
     idempotencyKey: string,
+    clientChannel?: string,
   ): Promise<{
     batchId: string;
     total: number;
@@ -96,6 +97,9 @@ export class EmployeeImportCommitService
       inviteMode: dto.inviteMode,
       rows: batch.pendingRows,
       today,
+      // Held in memory for the run: the request is gone by the time a row
+      // sends, and a replay (idempotency) never launches a run.
+      clientChannel,
     });
     return {
       batchId: batch.batchId,

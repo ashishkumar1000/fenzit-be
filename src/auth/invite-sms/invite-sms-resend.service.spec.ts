@@ -240,4 +240,22 @@ describe('InviteSmsResendService: cap and status', () => {
       name: 'Ravi Kumar',
     });
   });
+
+  // A dev build resends while testing the invite flow; the shared send path
+  // skips the provider, and the answer must be a 201 status, not the 429 a
+  // burned cap slot would produce (spec-dev-client-sms-skip).
+  it('passes the request channel to the send path', async () => {
+    const h = build({});
+    await h.service.resend(caller(Role.COMPANY_ADMIN), MEMBER, 'dev');
+    expect(h.sendInviteSms).toHaveBeenCalledWith(
+      expect.objectContaining({ clientChannel: 'dev' }),
+    );
+  });
+
+  it('a dev-client resend answers skipped_dev_client, not a cap error', async () => {
+    const h = build({ smsStatus: 'skipped_dev_client' });
+    await expect(
+      h.service.resend(caller(Role.COMPANY_ADMIN), MEMBER, 'dev'),
+    ).resolves.toEqual({ sms_status: 'skipped_dev_client' });
+  });
 });

@@ -32,6 +32,7 @@ import {
   InviteSmsStatus,
 } from './invite-sms/invite-sms.service';
 import { RequestUser } from '../common/interfaces/request-user.interface';
+import { shouldSkipSmsForDevClient } from '../common/sms/dev-client-channel';
 
 export interface TenantResponse {
   id: string;
@@ -106,6 +107,7 @@ export class AuthService {
 
   async sendOtp(
     dto: SendOtpDto,
+    clientChannel?: string,
   ): Promise<{ otp_session_id: string; expires_at: string }> {
     const { countryCode, phoneNumber } = dto;
     const e164 = `${countryCode}${phoneNumber}`;
@@ -147,7 +149,24 @@ export class AuthService {
     };
 
     await this.otpSessionStore.set(sessionId, session, OTP_TTL_SECONDS);
-    await this.deliverOtp(sessionId, e164, otp);
+    // A development client (debug build, local dev server) never reaches the
+    // provider while the pre-release flag is on — SMS credit is spent only on
+    // real logins. The session, its rate-limit slot, the response shape and
+    // verification are unchanged; the code stays on the server and the
+    // flag-gated master code still signs in.
+    if (shouldSkipSmsForDevClient(clientChannel)) {
+      this.logger.log(
+        JSON.stringify({
+          event: 'otp_delivery',
+          phone: e164,
+          provider: this.smsDeliveryProvider.constructor.name,
+          outcome: 'skipped_dev_client',
+          durationMs: 0,
+        }),
+      );
+    } else {
+      await this.deliverOtp(sessionId, e164, otp);
+    }
 
     // SECURITY: the response NEVER carries the code. The old OTP_DEV_ECHO
     // echo (bug-bash 2026-10-02 F2: an echo on a public endpoint is
@@ -253,8 +272,10 @@ export class AuthService {
 
   /** The pre-release master code rides the SAME env flag the old response
    *  echo used (OTP_DEV_ECHO — flipping it for the SMS cutover disables the
-   *  master with no code change, see the constant's note). That flag's only
-   *  remaining job is this gate. */
+   *  master with no code change, see the constant's note). The flag now gates
+   *  three pre-release behaviours — this master code, the email login
+   *  shortcut and the dev-client SMS skip (common/sms/dev-client-channel.ts) —
+   *  so the cutover flip removes all three together. */
   private preReleaseMasterEnabled(): boolean {
     return process.env['OTP_DEV_ECHO']?.trim() === 'true';
   }
@@ -532,6 +553,7 @@ export class AuthService {
   async inviteMember(
     caller: RequestUser,
     dto: InviteMemberDto,
+    clientChannel?: string,
   ): Promise<{
     invite_id: string;
     employee_code: string;
@@ -613,6 +635,7 @@ export class AuthService {
       countryCode: dto.countryCode,
       phoneNumber: dto.phoneNumber,
       name: dto.name,
+      clientChannel,
     });
     return {
       invite_id: invite.membershipUserId,

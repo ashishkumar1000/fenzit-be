@@ -244,6 +244,125 @@ describe('AuthService', () => {
       }
     });
 
+    // --- Dev-client skip (spec-dev-client-sms-skip) ------------------------
+
+    /** Flag ON for one test, whatever the suite's default was. */
+    async function withFlag<T>(work: () => Promise<T>): Promise<T> {
+      const prev = process.env['OTP_DEV_ECHO'];
+      process.env['OTP_DEV_ECHO'] = 'true';
+      try {
+        return await work();
+      } finally {
+        if (prev === undefined) delete process.env['OTP_DEV_ECHO'];
+        else process.env['OTP_DEV_ECHO'] = prev;
+      }
+    }
+
+    function arrangeSend() {
+      otpSessionStore.increment.mockResolvedValue({
+        count: 1,
+        windowRemainingSeconds: 600,
+      });
+      otpSessionStore.set.mockResolvedValue(undefined);
+      smsDeliveryProvider.send.mockResolvedValue(undefined);
+    }
+
+    it('a dev-client request never reaches the provider, and the session it created is unchanged', async () => {
+      await withFlag(async () => {
+        arrangeSend();
+        const dto: SendOtpDto = {
+          countryCode: '+91',
+          phoneNumber: '9876543210',
+        };
+        const logSpy = jest
+          .spyOn(service['logger'], 'log')
+          .mockImplementation(() => undefined);
+
+        const result = await service.sendOtp(dto, 'dev');
+
+        // The cost is the text: everything the login needs stays in place.
+        expect(smsDeliveryProvider.send).not.toHaveBeenCalled();
+        expect(otpSessionStore.increment).toHaveBeenCalledWith(
+          '+919876543210',
+          600,
+        );
+        expect(otpSessionStore.set).toHaveBeenCalledWith(
+          result.otp_session_id,
+          expect.objectContaining({
+            countryCode: '+91',
+            phoneNumber: '9876543210',
+            otpHash: expect.any(String),
+            attempts: 0,
+            locked: false,
+          }),
+          expect.any(Number),
+        );
+        expect(result.expires_at).toBeDefined();
+        // Still never the code.
+        expect(result).not.toHaveProperty('otp');
+        // The one signal the delivery metrics and Render logs rely on.
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.stringContaining('"outcome":"skipped_dev_client"'),
+        );
+        logSpy.mockRestore();
+      });
+    });
+
+    it('sends exactly as today when the header is absent, unknown, or wrongly cased', async () => {
+      await withFlag(async () => {
+        const dto: SendOtpDto = {
+          countryCode: '+91',
+          phoneNumber: '9876543210',
+        };
+
+        for (const value of [undefined, '', 'DEV', 'devtools', 'production']) {
+          smsDeliveryProvider.send.mockClear();
+          smsDeliveryProvider.send.mockResolvedValue(undefined);
+          arrangeSend();
+
+          await service.sendOtp(dto, value);
+
+          expect(smsDeliveryProvider.send).toHaveBeenCalledTimes(1);
+        }
+      });
+    });
+
+    it('sends for a `dev` header once the pre-release flag is off (the go-live flip)', async () => {
+      const prev = process.env['OTP_DEV_ECHO'];
+      delete process.env['OTP_DEV_ECHO'];
+      try {
+        arrangeSend();
+        await service.sendOtp(
+          { countryCode: '+91', phoneNumber: '9876543210' },
+          'dev',
+        );
+        expect(smsDeliveryProvider.send).toHaveBeenCalledTimes(1);
+      } finally {
+        if (prev === undefined) delete process.env['OTP_DEV_ECHO'];
+        else process.env['OTP_DEV_ECHO'] = prev;
+      }
+    });
+
+    it('keeps the rate limit: a dev-client request counts and the sixth is still 429', async () => {
+      await withFlag(async () => {
+        otpSessionStore.increment.mockResolvedValue({
+          count: 6,
+          windowRemainingSeconds: 333,
+        });
+
+        await expect(
+          service.sendOtp(
+            { countryCode: '+91', phoneNumber: '9876543210' },
+            'dev',
+          ),
+        ).rejects.toMatchObject({
+          status: 429,
+          response: expect.objectContaining({ retryAfterSeconds: 333 }),
+        });
+        expect(smsDeliveryProvider.send).not.toHaveBeenCalled();
+      });
+    });
+
     // --- Delivery failure semantics (PRD FR-BE4) --------------------------
 
     it('a definitive provider failure answers 502 OTP_SEND_FAILED and deletes the just-created session', async () => {
@@ -390,6 +509,45 @@ describe('AuthService', () => {
         });
         expect(result).toHaveProperty('token', 'master-jwt');
         expect(otpSessionStore.delete).toHaveBeenCalled();
+      } finally {
+        if (prevEcho === undefined) delete process.env['OTP_DEV_ECHO'];
+        else process.env['OTP_DEV_ECHO'] = prevEcho;
+      }
+    });
+
+    it('a dev-client send still signs in with the master code — the header never reaches verification', async () => {
+      const prevEcho = process.env['OTP_DEV_ECHO'];
+      process.env['OTP_DEV_ECHO'] = 'true';
+      try {
+        otpSessionStore.increment.mockResolvedValue({
+          count: 1,
+          windowRemainingSeconds: 600,
+        });
+        otpSessionStore.set.mockResolvedValue(undefined);
+
+        const sent = await service.sendOtp(
+          { countryCode: '+91', phoneNumber: '9876543210' },
+          'dev',
+        );
+        expect(smsDeliveryProvider.send).not.toHaveBeenCalled();
+
+        // The session the skipped send created is a normal one: the code is
+        // hashed on the server and the flag-gated master code still verifies,
+        // so development logins keep working without an SMS.
+        const stored = otpSessionStore.set.mock.calls[0]?.[1] as OtpSession;
+        otpSessionStore.get.mockResolvedValue(stored);
+        otpSessionStore.delete.mockResolvedValue(undefined);
+        jwtService.signAsync.mockResolvedValueOnce('dev-jwt');
+        supabaseClientFactory.createAdmin.mockReturnValue(
+          loginAdmin({ user: userRow() }) as never,
+        );
+
+        await expect(
+          service.verifyOtp({
+            otpSessionId: sent.otp_session_id,
+            otpCode: '1039',
+          }),
+        ).resolves.toHaveProperty('token', 'dev-jwt');
       } finally {
         if (prevEcho === undefined) delete process.env['OTP_DEV_ECHO'];
         else process.env['OTP_DEV_ECHO'] = prevEcho;
@@ -1202,6 +1360,38 @@ describe('AuthService', () => {
         employee_code: 'EMP-004',
         sms_status: 'refused_cap',
       });
+    });
+
+    it('hands the request channel to the SMS path, so a dev client can skip it', async () => {
+      supabaseClientFactory.createAdmin.mockReturnValue(
+        makeInviteAdmin() as never,
+      );
+      currentTx = makeInviteTx().tx;
+      inviteSmsService.sendInviteSms.mockResolvedValueOnce(
+        'skipped_dev_client',
+      );
+
+      expect(await service.inviteMember(adminUser, dto, 'dev')).toEqual({
+        invite_id: 'new-person-uuid',
+        employee_code: 'EMP-004',
+        sms_status: 'skipped_dev_client',
+      });
+      expect(inviteSmsService.sendInviteSms).toHaveBeenCalledWith(
+        expect.objectContaining({ clientChannel: 'dev' }),
+      );
+    });
+
+    it('a normal request carries no channel — absent means production', async () => {
+      supabaseClientFactory.createAdmin.mockReturnValue(
+        makeInviteAdmin() as never,
+      );
+      currentTx = makeInviteTx().tx;
+
+      await service.inviteMember(adminUser, dto);
+
+      expect(inviteSmsService.sendInviteSms).toHaveBeenCalledWith(
+        expect.objectContaining({ clientChannel: undefined }),
+      );
     });
 
     it('creates the invite in one transaction: locks, minted code, skills, audit (201 path)', async () => {
