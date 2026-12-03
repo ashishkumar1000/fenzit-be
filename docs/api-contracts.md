@@ -247,7 +247,10 @@ Role-branched profile payload — the app's primary boot call.
   or changed. Contact Fenzit support to change the owner."). False for
   everyone else, Fenzit staff included. Every member on `GET /members`, the
   paged list and `GET /members/:userId` carries the same `isOwner`.
-  `GET /users/me/access` does not.
+  `GET /users/me/access` does not. Answered by `PATCH /members/:userId/active`
+  (`active: false`), `PATCH /members/:userId/role` (any role, including the
+  same one) and `DELETE /members/:userId`; `POST /admin/users/:userId/disable`
+  is not blocked (Fenzit staff only).
 - **Both roles carry `employeeCode: string | null`** (2026-10-15,
   SPEC-human-readable-ids): the caller's per-tenant human reference
   (`'EMP-004'`), allocated by a DB trigger at creation and never reused.

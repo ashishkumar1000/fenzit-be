@@ -6,6 +6,7 @@ import {
   tdsProjection,
 } from './run-math';
 import { assembleLop } from './run-lop';
+import { pfDeduction } from './statutory';
 import { capPayable, payableWindow } from './run-window';
 
 /** The canonical fixture's window/LOP/money arithmetic, verbatim. */
@@ -103,6 +104,17 @@ describe('run-lop — the fixture LOP counts', () => {
     // October's LOP set is the whole month, uncapped: 3.5 + 1.0 = 4.5.
     const fullEmployment = { joinDate: '2026-09-01', exitDate: null };
     const october = payableWindow(fullEmployment, '2026-10');
+    // The fixture G money row, computed from the same inputs (gross is the
+    // sum of the rounded component lines, not a rounded total).
+    const basicLine = earnedLine(20000, 26, 21.5);
+    const hraLine = earnedLine(8000, 26, 21.5);
+    expect(basicLine).toBe('16538.46');
+    expect(hraLine).toBe('6615.38');
+    const gross = Number(basicLine) + Number(hraLine);
+    expect(gross.toFixed(2)).toBe('23153.84');
+    const pf = pfDeduction(basicLine, '25000').employee;
+    expect(pf).toBe('1984.62');
+    expect((gross - Number(pf) - 200).toFixed(2)).toBe('20969.22');
     expect(october).toHaveLength(31);
     expect(assembleLop(october, withLeave, leaveFacts, new Map()).lopDays).toBe(
       4.5,

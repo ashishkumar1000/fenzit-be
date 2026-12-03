@@ -195,7 +195,7 @@ export class PayrollMonthStatusService {
       lastRunDivisor,
       canLock: refusal === null,
       lockBlockedReason: refusal?.message ?? null,
-      ownerName: owner ? owner.name?.trim() || null : null,
+      ownerName: owner ? owner.name?.trim() || 'the company owner' : null,
       cutoffDay: null,
       payDate: null,
       effectiveFrom: null,

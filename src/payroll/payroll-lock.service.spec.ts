@@ -249,6 +249,14 @@ describe('PayrollLockService — owner-only (28-4)', () => {
     await expect(t.service.lock(ownerAdmin, '2026-10')).resolves.toMatchObject({
       month: '2026-10',
     });
+    // The newest completed run must come from the SQL, not from row order:
+    // an older completed run's divisor must never decide the lock.
+    const runsSql = String(
+      t.txQueries
+        .map(([q]) => String(q))
+        .find((q) => q.includes('from public.payroll_runs')),
+    );
+    expect(runsSql).toContain('order by finished_at desc nulls last');
   });
 
   it('refuses when the divisor changed after the last run', async () => {

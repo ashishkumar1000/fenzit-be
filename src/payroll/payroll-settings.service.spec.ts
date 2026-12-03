@@ -27,6 +27,8 @@ function build(
     } | null;
     readError?: { message: string };
     currentDivisor?: string;
+    /** What the row already stored (the coalesce result). */
+    storedFirstMonth?: string;
   } = {},
 ) {
   const audits: Array<Record<string, unknown>> = [];
@@ -162,10 +164,18 @@ describe('PayrollSettingsService', () => {
   });
 
   it('claimFirstSalaryMonth keeps the value already saved (it never moves)', async () => {
-    const { service } = build({ storedFirstMonth: '2026-09' });
+    const { service, tx } = build({ storedFirstMonth: '2026-09' });
     await expect(
       service.claimFirstSalaryMonth('tenant-1', '2026-11'),
     ).resolves.toBe('2026-09');
+    // The never-moves rule is the SQL's coalesce, not the mock's answer.
+    const sql = String(
+      tx.query.mock.calls
+        .map(([q]) => String(q))
+        .find((q) => q.includes('returning first_salary_month')),
+    );
+    expect(sql).toContain('coalesce(');
+    expect(sql).toContain('excluded.first_salary_month');
   });
 
   it('claimFirstSalaryMonth saves a month when none is stored', async () => {

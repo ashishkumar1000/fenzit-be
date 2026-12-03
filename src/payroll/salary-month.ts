@@ -50,6 +50,14 @@ export function runRefusal(
       message: `${monthLabel(month)} was paid outside Fenzit — your first salary month is ${monthLabel(firstSalaryMonth ?? salaryMonth)}`,
     };
   }
+  // "You can run X from 1 Y" is the friendly copy for the month right after
+  // the salary month; a month further ahead is simply not the salary month.
+  if (month > nextMonth(salaryMonth)) {
+    return {
+      code: ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+      message: `Lock ${monthName(salaryMonth)} first`,
+    };
+  }
   const following = nextMonth(month);
   if (today < `${following}-01`) {
     return {

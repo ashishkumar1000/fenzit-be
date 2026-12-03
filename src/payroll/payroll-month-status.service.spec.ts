@@ -46,6 +46,7 @@ function build(
     pending?: number;
     missing?: number;
     countsError?: boolean;
+    ownerId?: string;
   } = {},
 ) {
   const admin = {

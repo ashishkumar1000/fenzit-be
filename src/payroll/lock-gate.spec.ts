@@ -148,6 +148,15 @@ describe('lockRefusal (story 28-4)', () => {
       });
     });
 
+    it('a month two or more ahead names the month to lock first', () => {
+      expect(
+        lockRefusal(withInput({ month: '2027-02', today: '2027-03-01' })),
+      ).toMatchObject({
+        code: ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+        message: 'Lock November first',
+      });
+    });
+
     it('the month rules outrank run state ("from 1 January", never "run payroll first")', () => {
       expect(
         lockRefusal(

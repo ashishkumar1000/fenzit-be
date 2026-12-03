@@ -85,6 +85,14 @@ export function lockRefusal(input: LockGateInput): LockRefusal | null {
       `${monthLabel(month)} was paid outside Fenzit — your first salary month is ${monthLabel(input.firstSalaryMonth ?? input.salaryMonth)}`,
     );
   }
+  // The "from 1 X" copy is for the month right after the salary month; a
+  // month further ahead is simply not the salary month.
+  if (month > nextMonth(input.salaryMonth)) {
+    return conflict(
+      ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+      `Lock ${monthName(input.salaryMonth)} first`,
+    );
+  }
   const following = nextMonth(month);
   if (input.today < `${following}-01`) {
     return conflict(

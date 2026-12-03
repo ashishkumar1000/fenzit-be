@@ -192,7 +192,7 @@ export async function transitionLeaveDays(
  * The 23-7 follow-up carve-out: the pending arm stays UNGATED (a pending
  * day never fed a run, and a disabled employee's queue must not keep
  * ghosts), but the APPROVED arm skips any date a locked payroll month
- * owns — under a same-day run+lock the cutoff-day "today" is frozen, and
+ * owns — under a same-day run+lock the month's "today" is frozen, and
  * the sweep must not rewrite the input the run already consumed. The
  * disable itself never fails for it (logged, like the check-in skip).
  */

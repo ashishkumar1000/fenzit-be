@@ -112,13 +112,11 @@ describe('payroll-date-gate (story 28-3: no cut-off ownership)', () => {
       q.sql.includes('pg_advisory_xact_lock_shared'),
     );
     expect(lockCalls).toHaveLength(2);
-    const monthOrder = lockCalls.map((q) =>
-      // The advisory key embeds the month; assert the call order via the
-      // second bound value's key determinism is not possible, so assert the
-      // gate asked for October first by looking at the whole-key params.
-      String(q.params?.[0]),
-    );
-    expect(new Set(monthOrder).size).toBe(2);
+    // The key embeds the month, so the sorted order is observable.
+    expect(lockCalls.map((q) => String(q.params?.[0]))).toEqual([
+      'payroll-run:tenant-1:2026-10',
+      'payroll-run:tenant-1:2026-11',
+    ]);
     // The lock read happens after every advisory lock.
     const firstRead = queries.findIndex((q) =>
       q.sql.includes('from public.payroll_month_locks'),

@@ -1,10 +1,12 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
 import {
   seedCompany,
   purgeCompany,
   serviceRoleClient,
 } from '../helpers/rls-seed';
+import { resolveDefaultManager } from '../../src/common/members/default-manager';
 
 /**
  * Story 28-2 — the database's half of "one owner per company" (real DB).
@@ -14,14 +16,20 @@ import {
  * and that `setup_tenant_for_owner` marks a new company's creator as its owner
  * without ever producing a second one.
  *
- * Runs only against a real database (.env), including the live project — this
- * is the deliberate exception to the member-function suites' POINTS_AT_LIVE
- * guard (the live DB is the house target and all of its data is dummy). Every
- * row is a throwaway UUID company, purged before and after.
+ * Runs only against a real database when explicitly opted in
+ * (`ALLOW_LIVE_PROBES=1`), including the live project — this is the deliberate
+ * exception to the member-function suites' POINTS_AT_LIVE guard (the live DB
+ * is the house target and all of its data is dummy). The opt-in keeps a
+ * routine `test:e2e:real` (which loads .env) from touching live rows by
+ * accident. Every row is a throwaway UUID company, purged before and after.
  */
 const SUPABASE_URL = process.env['SUPABASE_URL'] ?? '';
+const DATABASE_URL = process.env['DATABASE_URL'] ?? '';
 const IS_REAL_DB =
-  SUPABASE_URL !== '' && !SUPABASE_URL.includes('test.supabase.co');
+  process.env['ALLOW_LIVE_PROBES'] === '1' &&
+  SUPABASE_URL !== '' &&
+  !SUPABASE_URL.includes('test.supabase.co') &&
+  DATABASE_URL !== '';
 
 // Real-DB seeding and teardown take seconds, not milliseconds.
 jest.setTimeout(60_000);
@@ -29,6 +37,7 @@ jest.setTimeout(60_000);
 describe('one owner per company (28-2, real DB)', () => {
   const maybeIt = IS_REAL_DB ? it : it.skip;
   let service: SupabaseClient;
+  let pool: Pool;
 
   const TENANT = randomUUID();
   const CREATOR = randomUUID();
@@ -41,6 +50,11 @@ describe('one owner per company (28-2, real DB)', () => {
 
   beforeAll(async () => {
     service = serviceRoleClient();
+    pool = new Pool({
+      connectionString: DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+      max: 2,
+    });
   });
 
   async function cleanup() {
@@ -63,8 +77,9 @@ describe('one owner per company (28-2, real DB)', () => {
       companyName: 'Owner probe',
       createdBy: CREATOR,
       people: [
-        { id: CREATOR, phone: phones[0], role: 'company_admin' },
+        // OTHER_ADMIN's membership is created first; CREATOR (the owner) last.
         { id: OTHER_ADMIN, phone: phones[1], role: 'company_admin' },
+        { id: CREATOR, phone: phones[0], role: 'company_admin' },
         { id: SETUP_USER, phone: phones[2], role: null },
       ],
     });
@@ -79,7 +94,33 @@ describe('one owner per company (28-2, real DB)', () => {
 
   afterAll(async () => {
     await cleanup();
+    await pool.end();
   });
+
+  maybeIt(
+    'the default manager follows the owner over an earlier-created admin, and falls back when the owner is disabled',
+    async () => {
+      // OTHER_ADMIN was created first; the owner still wins the ranking.
+      await expect(resolveDefaultManager(pool as never, TENANT)).resolves.toBe(
+        CREATOR,
+      );
+
+      const off = await service
+        .from('users')
+        .update({ disabled: true })
+        .eq('id', CREATOR);
+      expect(off.error).toBeNull();
+      await expect(resolveDefaultManager(pool as never, TENANT)).resolves.toBe(
+        OTHER_ADMIN,
+      );
+
+      const on = await service
+        .from('users')
+        .update({ disabled: false })
+        .eq('id', CREATOR);
+      expect(on.error).toBeNull();
+    },
+  );
 
   maybeIt('refuses a second owner in the same company', async () => {
     const { error } = await service

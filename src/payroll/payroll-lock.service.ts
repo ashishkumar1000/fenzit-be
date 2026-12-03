@@ -92,10 +92,10 @@ export class PayrollLockService {
     // The decide+insert runs as ONE transaction holding the month's
     // payroll-run advisory key EXCLUSIVELY — the same key the run engine's
     // payslip-write transaction takes and the attendance date gate holds
-    // shared. That order makes every interleaving safe: no run can enqueue
-    // past the run read below and execute against a locked month (the engine
-    // re-probes the lock inside its write tx), and no correction can commit
-    // between this decision and the lock insert. The owner check, the month
+    // shared. That order makes the money safe: a run that enqueues meanwhile
+    // is failed by the engine's own lock re-probe inside its write tx (never
+    // written against a locked month), and no correction can commit between
+    // this decision and the lock insert. The owner check, the month
     // rules and the divisor check all read inside it (SNR2).
     const row = await this.pg.withTransaction(async (tx) => {
       await tx.query(

@@ -66,7 +66,7 @@ export function payableWindow(
 }
 
 /** The divisor cap keeps the EARLIEST dates; the discarded tail loses pay
- * and LOP alike (within the payable month). */
+ * only — LOP still counts every month date (28-3, fixture G). */
 export function capPayable(window: string[], divisor: number): string[] {
   return window.slice(0, divisor);
 }

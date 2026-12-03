@@ -589,7 +589,7 @@ export class LeaveService {
     // touching frozen payslip input (the disable sweep's past-pending
     // cancel is accepted on the same grounds). revoke's actionable dates
     // are today-or-future, so its gate only fires under a same-day run+lock
-    // (the run opens on the cut-off day) — the backstop, not the norm.
+    // (the run opens once the month has ended) — the backstop, not the norm.
     if (config.cause === 'approve' || config.cause === 'owner_revoke') {
       await assertPayrollDatesEditable(tx, tenantId, actionDates);
     }

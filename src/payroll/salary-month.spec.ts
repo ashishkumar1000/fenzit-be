@@ -96,6 +96,15 @@ describe('runRefusal — the run gate', () => {
     ).toBeNull();
   });
 
+  it('a month two or more ahead names the open month, never a from-date', () => {
+    // February 2027 is two months past a November salary month: on 1 March a
+    // "from 1 March" sentence would be contradicted by the very next day.
+    expect(runRefusal('2027-02', '2026-09', '2026-11', '2027-03-01')).toEqual({
+      code: ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+      message: 'Lock November first',
+    });
+  });
+
   it('December rolls into January of the next year', () => {
     expect(
       runRefusal('2026-12', '2026-09', '2026-12', '2026-12-31'),
