@@ -29,6 +29,8 @@ import {
   UpdateOffCycleLineDto,
 } from './dto/payroll-offcycle.dto';
 import { PayrollOffCycleService } from './payroll-offcycle.service';
+import { PayrollOffCycleCancelService } from './offcycle-cancel.service';
+import { PayrollOffCycleUpdateService } from './offcycle-update.service';
 
 /**
  * The extra-payments staging surface (CAP-10, story 23-9; salary-month add
@@ -36,14 +38,19 @@ import { PayrollOffCycleService } from './payroll-offcycle.service';
  * payslips carry the lines). POST carries the house IdempotencyInterceptor
  * and accepts only the current salary month (locked, run-in-progress and
  * employee gates refuse); PATCH re-targets a staged line (month, amount,
- * label, tag, employee — the wrong-employee and orphan remedies). A locked
- * month refuses with 409 PAYROLL_MONTH_LOCKED.
+ * label, tag, employee — the wrong-employee and orphan remedies) and may
+ * move only to the current salary month. A locked month refuses with 409
+ * PAYROLL_MONTH_LOCKED; a run in progress refuses edit and cancel.
  */
 @ApiTags('Payroll')
 @ApiBearerAuth()
 @Controller('payroll')
 export class PayrollOffCycleController {
-  constructor(private readonly offCycleService: PayrollOffCycleService) {}
+  constructor(
+    private readonly offCycleService: PayrollOffCycleService,
+    private readonly updateService: PayrollOffCycleUpdateService,
+    private readonly cancelService: PayrollOffCycleCancelService,
+  ) {}
 
   @Post('off-cycle-lines')
   @Can('payroll.config')
@@ -77,7 +84,7 @@ export class PayrollOffCycleController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "The company's off-cycle lines, newest first (optionally one month) — staged vs applied is visible here",
+      "The company's extra payments, newest first (optionally one month or one employee) — staged vs applied is visible here",
   })
   @ApiQuery({ name: 'month', required: false, example: '2026-12' })
   @ApiQuery({ name: 'membershipId', required: false, format: 'uuid' })
@@ -107,12 +114,12 @@ export class PayrollOffCycleController {
   @ApiResponse({
     status: 422,
     description:
-      'The line is applied, the edited amount is an unacknowledged negative, RECOVERY_MORE_THAN_PAY (the change would leave recoveries bigger than the month’s pay), or the salary could not be worked out',
+      'Applied (plain copy naming the salary month) or a rule refusal (sign, acknowledgment, no structure, not an active employee, recovery more than pay)',
   })
   @ApiResponse({
     status: 409,
     description:
-      'The target month is locked (PAYROLL_MONTH_LOCKED), the (employee, month, label) already exists (DUPLICATE_RESOURCE), or the line was re-targeted concurrently (OFFCYCLE_LINE_CHANGED)',
+      'The target month is locked (PAYROLL_MONTH_LOCKED), a run for a month the edit touches is queued or running (PAYROLL_RUN_IN_PROGRESS), the (employee, month, reason) already exists (DUPLICATE_RESOURCE), the line was re-targeted concurrently (OFFCYCLE_LINE_CHANGED), or the month is not the salary month (PAYROLL_NOT_SALARY_MONTH)',
   })
   @ApiResponse({ status: 404, description: 'The line is not in this company' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
@@ -121,7 +128,7 @@ export class PayrollOffCycleController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateOffCycleLineDto,
   ): Promise<OffCycleLineView> {
-    return this.offCycleService.update(user, id, dto);
+    return this.updateService.update(user, id, dto);
   }
 
   @Delete('off-cycle-lines/:id')
@@ -134,18 +141,25 @@ export class PayrollOffCycleController {
   @ApiResponse({ status: 204, description: 'Cancelled' })
   @ApiResponse({
     status: 422,
-    description: 'The line is applied',
+    description:
+      'Applied, or cancelling would leave recoveries above pay (RECOVERY_MORE_THAN_PAY)',
   })
   @ApiResponse({
     status: 409,
-    description: 'PAYROLL_MONTH_LOCKED — the month is locked',
+    description:
+      'PAYROLL_MONTH_LOCKED — the month is locked; PAYROLL_RUN_IN_PROGRESS — a run is queued or running; OFFCYCLE_LINE_CHANGED — the line was re-targeted concurrently',
   })
   @ApiResponse({ status: 404, description: 'The line is not in this company' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
+  @ApiResponse({
+    status: 500,
+    description:
+      'The change could not be saved. The audit row is written in the same transaction, so a failed audit rolls the cancel back.',
+  })
   remove(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
-    return this.offCycleService.remove(user, id);
+    return this.cancelService.remove(user, id);
   }
 }

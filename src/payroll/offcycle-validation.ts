@@ -2,14 +2,9 @@ import { ConflictException, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import type { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
-import type { PgPoolFactory } from '../common/pg/pg-pool.factory';
-import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { monthLabel } from '../common/month-label';
 import { internalError, validationError } from './payroll.helpers';
-import type {
-  PayrollMonthStatusService,
-  SalaryMonthFacts,
-} from './payroll-month-status.service';
+import type { SalaryMonthFacts } from './payroll-month-status.service';
 
 type AdminClient = ReturnType<SupabaseClientFactory['createAdmin']>;
 
@@ -51,47 +46,6 @@ export function assertLabel(label: string | undefined): void {
 export function assertMonthShape(month: string): void {
   if (!MONTH_SHAPE.test(month)) {
     throw validationError('month must be a real month written as YYYY-MM');
-  }
-}
-
-/** Company-local today, from the database clock (never the server's). */
-export function tenantToday(
-  pg: PgPoolFactory,
-  tenantId: string,
-): Promise<string> {
-  return pg.withTransaction(async (tx) => {
-    const res = await tx.query<{ today: string }>(
-      `select coalesce(
-         (select (now() at time zone (select timezone from public.tenants
-                   where id = $1::uuid))::date::text),
-         (select (now() at time zone 'UTC')::date::text)
-       ) as today`,
-      [tenantId],
-    );
-    return res.rows[0]?.today ?? '';
-  });
-}
-
-/** The edit month rule (23-9, unchanged): the current open month or an
- *  earlier unlocked month within the runnable bound. Used only by update
- *  until 28-9 replaces it. */
-export async function assertEditableMonth(
-  pg: PgPoolFactory,
-  monthStatus: PayrollMonthStatusService,
-  user: RequestUser,
-  tenantId: string,
-  month: string,
-): Promise<void> {
-  assertMonthShape(month);
-  const today = await tenantToday(pg, tenantId);
-  if (month > today.slice(0, 7)) {
-    throw validationError(
-      `${month} has not started yet — off-cycle lines target the current open month or an earlier one`,
-    );
-  }
-  const status = await monthStatus.monthStatus(user, month);
-  if (status.firstPayrollMonth !== null && month < status.firstPayrollMonth) {
-    throw validationError(status.notRunnableReason ?? '');
   }
 }
 
@@ -217,6 +171,20 @@ export async function assertNoRunInProgress(
       error_code: ErrorCode.PAYROLL_RUN_IN_PROGRESS,
       message: `Payroll is running for ${monthLabel(month)}. Try again once it finishes.`,
     });
+  }
+}
+
+/** An applied line is money already on payslips (28-9 D6): the only fix is a
+ *  new line in the current salary month. */
+export function assertLineStaged(
+  status: string,
+  month: string,
+  salaryMonth: string,
+): void {
+  if (status !== 'staged') {
+    throw validationError(
+      `This payment is already on the ${monthLabel(month)} payslips. To fix it, add a new line in ${monthLabel(salaryMonth)}.`,
+    );
   }
 }
 

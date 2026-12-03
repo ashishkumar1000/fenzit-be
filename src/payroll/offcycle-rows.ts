@@ -1,4 +1,7 @@
 import type { Logger } from '@nestjs/common';
+import { UnprocessableEntityException } from '@nestjs/common';
+import { ErrorCode } from '../common/enums/error-code.enum';
+import { monthLabel } from '../common/month-label';
 import type { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import type { OffCycleLineView } from './dto/payroll-offcycle.dto';
 
@@ -31,6 +34,28 @@ export function isUniqueViolation(e: unknown): boolean {
     e !== null &&
     (e as { code?: string }).code === '23505'
   );
+}
+
+/** A cancel refused only because it would strand recoveries (28-9 D5) gets
+ *  the removal sentence, not the add one. Any other error is rethrown. */
+export function rethrowRemovalRefusal(
+  error: unknown,
+  name: string,
+  month: string,
+): never {
+  const body = (error as { getResponse?: () => unknown }).getResponse?.() ?? {};
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    (body as { error_code?: string }).error_code ===
+      ErrorCode.RECOVERY_MORE_THAN_PAY
+  ) {
+    throw new UnprocessableEntityException({
+      error_code: ErrorCode.RECOVERY_MORE_THAN_PAY,
+      message: `Cancelling this would leave ${name}'s recoveries bigger than their pay for ${monthLabel(month)}. Cancel or reduce a recovery first.`,
+    });
+  }
+  throw error;
 }
 
 export function toView(

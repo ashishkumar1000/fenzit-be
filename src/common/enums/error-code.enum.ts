@@ -189,9 +189,10 @@ export enum ErrorCode {
   PAYROLL_DIVISOR_CHANGED = 'PAYROLL_DIVISOR_CHANGED',
   /** A recovery (negative extra payment) is bigger than the employee's pay
    *  for the month (422, story 28-8): the structure's monthly total plus
-   *  the month's earnings. The message carries the most that can be
-   *  recovered. Unlike the rest of this block it is a valid-shape business
-   *  refusal, not a 409 state conflict. */
+   *  the month's earnings. The add and edit messages carry the most that
+   *  can be recovered; cancelling an earning that would strand recoveries
+   *  (28-9) carries its own removal sentence. Unlike the rest of this block
+   *  it is a valid-shape business refusal, not a 409 state conflict. */
   RECOVERY_MORE_THAN_PAY = 'RECOVERY_MORE_THAN_PAY',
   // Leave accrual (23-13)
   /** The request needs more days of this type than the derived balance
