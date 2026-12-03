@@ -187,6 +187,10 @@ export enum ErrorCode {
   /** The wage divisor was changed after the month's last run (409): run
    *  the month again, then lock (story 28-4). */
   PAYROLL_DIVISOR_CHANGED = 'PAYROLL_DIVISOR_CHANGED',
+  /** The month cannot be locked while it holds a Staged extra payment (409):
+   *  run it again so the payment is included, or cancel it. Raised by the
+   *  lock and shown by month status as `lockBlockedReason` (story 28-11). */
+  PAYROLL_EXTRAS_NOT_IN_RUN = 'PAYROLL_EXTRAS_NOT_IN_RUN',
   /** A recovery (negative extra payment) is bigger than the employee's pay
    *  for the month (422, story 28-8): the structure's monthly total plus
    *  the month's earnings. The add and edit messages carry the most that

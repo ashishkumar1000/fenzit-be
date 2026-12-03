@@ -22,12 +22,8 @@ function build(
     divisor?: string;
     lockedMonths?: string[];
     runRows?: RunRow[];
-    stagedLines?: Array<{
-      label: string;
-      amount: string;
-      tag: string;
-      employee_name: string | null;
-    }>;
+    stagedCount?: number;
+    countThrows?: boolean;
     insertRows?: Array<Record<string, unknown>>;
     today?: string;
     lockRow?: Record<string, unknown> | null;
@@ -70,7 +66,8 @@ function build(
         };
       }
       if (sql.includes('payroll_off_cycle_lines')) {
-        return { rows: opts.stagedLines ?? [] };
+        if (opts.countThrows) throw new Error('count down');
+        return { rows: [{ n: opts.stagedCount ?? 0 }] };
       }
       if (sql.includes('insert into public.payroll_month_locks')) {
         return {
@@ -203,6 +200,59 @@ describe('PayrollLockService — owner-only (28-4)', () => {
       p_action: 'payroll.month_locked',
       p_details: { month: '2026-10', issuedOn: '2026-11-05' },
     });
+  });
+
+  it('refuses while a staged extra payment waits, after the key, and never lists it', async () => {
+    const t = build({ stagedCount: 2 });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.status).toBe(409);
+    expect(err.body['error_code']).toBe('PAYROLL_EXTRAS_NOT_IN_RUN');
+    expect(String(err.body['message'])).toBe(
+      '2 extra payments for October 2026 are not in the last run — run again, or cancel any for Employees who have left',
+    );
+    const keyAt = t.txQueries.findIndex((q) =>
+      String(q[0]).includes('pg_advisory_xact_lock'),
+    );
+    const countAt = t.txQueries.findIndex((q) =>
+      String(q[0]).includes('payroll_off_cycle_lines'),
+    );
+    expect(keyAt).toBeLessThan(countAt);
+    expect(t.txQueries[countAt][1]).toEqual(['tenant-A', '2026-10']);
+    expect(
+      t.txQueries.some((q) =>
+        String(q[0]).includes('insert into public.payroll_month_locks'),
+      ),
+    ).toBe(false);
+  });
+
+  it('fails closed when the staged count cannot be read — nothing is locked', async () => {
+    const t = build({ countThrows: true });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.status).toBe(500);
+    expect(String(err.body['message'])).toBe(
+      'Failed to lock the payroll month',
+    );
+    expect(
+      t.txQueries.some((q) =>
+        String(q[0]).includes('insert into public.payroll_month_locks'),
+      ),
+    ).toBe(false);
+  });
+
+  it('stores an empty staged list and the extra-payment remedy on a successful lock', async () => {
+    const t = build();
+    await t.service.lock(ownerAdmin, '2026-10');
+    const insert = t.txQueries.find((q) =>
+      String(q[0]).includes('insert into public.payroll_month_locks'),
+    );
+    const confirmation = JSON.parse(String(insert?.[1]?.[3])) as {
+      stagedOffCycleLines?: unknown;
+      remedy?: unknown;
+    };
+    expect(confirmation.stagedOffCycleLines).toEqual([]);
+    expect(String(confirmation.remedy)).toContain(
+      'extra payment in the next salary month',
+    );
   });
 
   it('takes the exclusive advisory key as the first statement', async () => {

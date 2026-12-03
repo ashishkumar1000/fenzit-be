@@ -24,6 +24,7 @@ import {
 } from './dto/payroll-settings.dto';
 import { LockView } from './dto/payroll-lock.dto';
 import { lockRefusal } from './lock-gate';
+import { countStagedExtras } from './staged-extras';
 import { PayrollClock } from './payroll-clock.service';
 import { readOwner } from './payroll-owner';
 import { DEFAULT_DIVISOR } from './payroll-settings.service';
@@ -47,12 +48,12 @@ const asDivisor = (value: unknown): DivisorConvention | null =>
  * rules and their sentences live in `lockRefusal` (lock-gate.ts), shared
  * with the month-status read. A month that never completed a run cannot be
  * locked, nor one with a run still queued or running, nor one whose last
- * run used a different divisor from today's setting. The lock saves the
- * company-local lock date on every payslip row of the month as its date of
- * issue. The confirmation echoes the permanence copy, the off-cycle remedy,
- * and the staged off-cycle lines the month still carries (23-9 lists them —
- * by lock time each is an orphan the admin can re-target to an unlocked
- * month). Zero database functions.
+ * run used a different divisor from today's setting, nor one that still
+ * holds a Staged extra payment (28-11: run again so it is included, or
+ * cancel it). The lock saves the company-local lock date on every payslip
+ * row of the month as its date of issue. The confirmation echoes the
+ * permanence copy and the extra-payment remedy; its staged list stays empty
+ * because the lock refuses before it. Zero database functions.
  */
 @Injectable()
 export class PayrollLockService {
@@ -127,6 +128,12 @@ export class PayrollLockService {
         [tenantId, month],
       );
 
+      const stagedExtras = await countStagedExtras(
+        tx,
+        tenantId,
+        month,
+        'Failed to lock the payroll month',
+      );
       const lockedMonths = new Set(locks.rows.map((r) => r.month));
       const firstSalaryMonth = settings.rows[0]?.first_salary_month ?? null;
       const latestCompleted = runs.rows.find((r) => r.status === 'completed');
@@ -145,6 +152,7 @@ export class PayrollLockService {
         lastRunDivisor: asDivisor(latestCompleted?.divisor),
         divisor:
           asDivisor(settings.rows[0]?.divisor_convention) ?? DEFAULT_DIVISOR,
+        stagedExtras,
       });
       if (refusal) {
         throw new HttpException(
@@ -153,37 +161,15 @@ export class PayrollLockService {
         );
       }
 
-      // The remedy line LISTS what the month already owes off-cycle (23-9):
-      // every staged line by lock time is one the completed run did not
-      // consume — orphaned, and re-targetable to an unlocked month.
-      const stagedRes = await tx.query<{
-        label: string;
-        amount: string;
-        tag: string;
-        employee_name: string | null;
-      }>(
-        `select l.label, l.amount::text as amount, l.tag, u.name as employee_name
-           from public.payroll_off_cycle_lines l
-           join public.memberships m on m.id = l.membership_id
-           join public.users u on u.id = m.user_id
-          where l.tenant_id = $1::uuid and l.month = $2 and l.status = 'staged'
-          order by l.created_at asc, l.id asc`,
-        [tenantId, month],
-      );
-      const stagedLines = stagedRes.rows.map((r) => ({
-        employee: r.employee_name ?? 'unknown employee',
-        label: r.label,
-        amount: r.amount,
-        tag: r.tag,
-      }));
-
       const confirmation = {
         statement: `${monthLabel(month)}'s payroll is now final — its payslips, deductions and attendance can no longer change`,
         permanence:
           'A lock cannot be undone — there is no unlock. Re-running the month and editing its payslips are refused from now on.',
         remedy:
-          'If something is missing after the lock, stage it as an off-cycle line on the NEXT open month — a locked month cannot take new lines, but the next run can carry the money.',
-        stagedOffCycleLines: stagedLines,
+          "If something is missing after the lock, add it as an extra payment in the next salary month — a locked month cannot take new extra payments, and that month's run will pay it.",
+        // Always empty since 28-11: the lock refuses while a line is staged.
+        // Kept so older consoles that read the key do not break.
+        stagedOffCycleLines: [],
       };
       const inserted = await tx.query<LockRow>(
         `insert into public.payroll_month_locks

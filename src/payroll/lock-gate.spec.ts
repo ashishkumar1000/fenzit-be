@@ -18,9 +18,48 @@ const base: LockGateInput = {
   hasCompletedRun: true,
   lastRunDivisor: 'fixed-26',
   divisor: 'fixed-26',
+  stagedExtras: 0,
 };
 
 const withInput = (patch: Partial<LockGateInput>) => ({ ...base, ...patch });
+
+describe('lockRefusal — staged extra payments (28-11)', () => {
+  it('refuses one staged payment in the singular and several in the plural', () => {
+    const one = lockRefusal(withInput({ stagedExtras: 1 }));
+    expect(one?.code).toBe(ErrorCode.PAYROLL_EXTRAS_NOT_IN_RUN);
+    expect(one?.httpStatus).toBe(409);
+    expect(one?.message).toBe(
+      '1 extra payment for November 2026 is not in the last run — run again, or cancel it if the Employee has left',
+    );
+
+    const many = lockRefusal(withInput({ stagedExtras: 3 }));
+    expect(many?.message).toBe(
+      '3 extra payments for November 2026 are not in the last run — run again, or cancel any for Employees who have left',
+    );
+  });
+
+  it('says "run payroll first" before the staged sentence, and "run again" for a divisor change', () => {
+    expect(
+      lockRefusal(
+        withInput({
+          stagedExtras: 1,
+          hasCompletedRun: false,
+          lastRunDivisor: null,
+        }),
+      )?.code,
+    ).toBe(ErrorCode.PAYROLL_MONTH_NOT_RUN);
+    expect(
+      lockRefusal(withInput({ stagedExtras: 1, lastRunDivisor: 'fixed-30' }))
+        ?.code,
+    ).toBe(ErrorCode.PAYROLL_DIVISOR_CHANGED);
+  });
+
+  it('a run in flight outranks the staged sentence', () => {
+    expect(
+      lockRefusal(withInput({ stagedExtras: 2, runInFlight: true }))?.code,
+    ).toBe(ErrorCode.PAYROLL_RUN_IN_PROGRESS);
+  });
+});
 
 describe('lockRefusal (story 28-4)', () => {
   it('lets the owner lock the ended salary month with a matching divisor', () => {
@@ -31,6 +70,7 @@ describe('lockRefusal (story 28-4)', () => {
     it('a non-owner is refused, whatever the month state', () => {
       for (const patch of [
         {},
+        { stagedExtras: 2 },
         { locked: true },
         { month: '2026-08' },
         { runInFlight: true },

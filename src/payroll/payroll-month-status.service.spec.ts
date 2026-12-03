@@ -44,6 +44,8 @@ function build(
     locksError?: { message: string };
     runsError?: { message: string };
     pending?: number;
+    staged?: number;
+    stagedThrows?: boolean;
     missing?: number;
     countsError?: boolean;
     ownerId?: string;
@@ -87,7 +89,11 @@ function build(
             },
           ],
         };
+      if (opts.stagedThrows && sql.includes('payroll_off_cycle_lines'))
+        throw new Error('staged count down');
       if (opts.countsError) throw new Error('counts down');
+      if (sql.includes('payroll_off_cycle_lines'))
+        return { rows: [{ n: opts.staged ?? 0 }] };
       if (sql.includes('leave_request_days'))
         return { rows: [{ n: opts.pending ?? 0 }] };
       if (sql.includes('attendance_records'))
@@ -137,9 +143,12 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
 
   it('refuses a month that is not YYYY-MM or current', async () => {
     const { service } = build();
-    const err = await service.monthStatus(user, '2026-13').catch((e) => e);
+    const err = await service
+      .monthStatus(user, '2026-13')
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BadRequestException);
-    expect((err as BadRequestException).getResponse()).toMatchObject({
+    if (!(err instanceof BadRequestException)) throw new Error('expected 400');
+    expect(err.getResponse()).toMatchObject({
       error_code: ErrorCode.VALIDATION_ERROR,
     });
   });
@@ -238,6 +247,68 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
     });
     await expect(service.monthStatus(user, 'current')).resolves.toMatchObject({
       reminderPhase: null,
+    });
+  });
+
+  it('counts staged extra payments and blocks the lock once the month has run', async () => {
+    const t = build({
+      ownerId: 'admin-1',
+      staged: 2,
+      runs: [
+        {
+          month: '2026-09',
+          status: 'completed',
+          summary: { divisor: 'fixed-26' },
+        },
+      ],
+    });
+    const view = await t.service.monthStatus(user, '2026-09');
+    expect(view.stagedExtras).toEqual({ count: 2, notInLastRun: 2 });
+    expect(view.canLock).toBe(false);
+    expect(view.lockBlockedReason).toBe(
+      '2 extra payments for September 2026 are not in the last run — run again, or cancel any for Employees who have left',
+    );
+    const count = t.tx.query.mock.calls.find((c) =>
+      String(c[0]).includes('payroll_off_cycle_lines'),
+    );
+    expect(count?.[1]).toEqual(['tenant-1', '2026-09']);
+  });
+
+  it('before the first run the count is not "not in the last run" and the reason stays run-first', async () => {
+    const t = build({ ownerId: 'admin-1', staged: 1 });
+    const view = await t.service.monthStatus(user, '2026-09');
+    expect(view.stagedExtras).toEqual({ count: 1, notInLastRun: 0 });
+    expect(view.canLock).toBe(false);
+    expect(String(view.lockBlockedReason)).toContain(
+      'no completed payroll run',
+    );
+  });
+
+  it('counts the month that was asked, not the salary month', async () => {
+    const t = build({ staged: 4 });
+    await t.service.monthStatus(user, '2026-08');
+    const count = t.tx.query.mock.calls.find((c) =>
+      String(c[0]).includes('payroll_off_cycle_lines'),
+    );
+    expect(count?.[1]).toEqual(['tenant-1', '2026-08']);
+  });
+
+  it('a locked month with a legacy staged line shows the count but stays locked', async () => {
+    const t = build({
+      ownerId: 'admin-1',
+      lockedMonths: ['2026-09'],
+      staged: 1,
+    });
+    const view = await t.service.monthStatus(user, '2026-09');
+    expect(view.stagedExtras.count).toBe(1);
+    expect(view.canLock).toBe(false);
+    expect(String(view.lockBlockedReason)).toContain('locked');
+  });
+
+  it('a failed staged count fails the read closed', async () => {
+    const t = build({ stagedThrows: true });
+    await expect(t.service.monthStatus(user, '2026-09')).rejects.toMatchObject({
+      status: 500,
     });
   });
 

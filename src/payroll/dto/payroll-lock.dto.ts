@@ -15,7 +15,7 @@ export class LockView {
 
   @ApiProperty({
     description:
-      'The confirmation the admin accepted: the permanence statement, the off-cycle remedy, and how many staged off-cycle lines the month already carries.',
+      'The confirmation the admin accepted: the permanence statement and the extra-payment remedy (the staged list is always empty — the lock refuses while a line is staged).',
   })
   confirmation: Record<string, unknown>;
 }

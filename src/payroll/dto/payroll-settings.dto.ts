@@ -52,6 +52,22 @@ export class PayrollSettingsView {
   updatedAt: string | null;
 }
 
+/** Extra payments still waiting in the month (28-11). */
+export class StagedExtrasView {
+  @ApiProperty({
+    example: 1,
+    description: 'How many extra payments are still Staged in this month.',
+  })
+  count: number;
+
+  @ApiProperty({
+    example: 0,
+    description:
+      'The same count once the month has a completed run (they are not in it: run again, or cancel). 0 before the first run.',
+  })
+  notInLastRun: number;
+}
+
 /** What one month looks like for payroll, as the month-status API answers. */
 export class PayrollMonthStatusView {
   @ApiProperty({ example: '2026-11' })
@@ -112,7 +128,7 @@ export class PayrollMonthStatusView {
 
   @ApiProperty({
     description:
-      'Whether the person asking can lock this month right now. Only the company owner can, and only for the salary month once it has ended with a completed run on the current divisor.',
+      'Whether the person asking can lock this month right now. Only the company owner can, and only for the salary month once it has ended with a completed run on the current divisor and no Staged extra payment.',
   })
   canLock: boolean;
 
@@ -120,9 +136,16 @@ export class PayrollMonthStatusView {
     type: String,
     nullable: true,
     description:
-      'Plain text: why this month cannot be locked right now (including "Only {owner} can lock salary"). Null when canLock.',
+      'Plain text: why this month cannot be locked right now (including "Only {owner} can lock salary", and the staged-extra-payment sentence). Null when canLock.',
   })
   lockBlockedReason: string | null;
+
+  @ApiProperty({
+    type: StagedExtrasView,
+    description:
+      'Extra payments still Staged for this month. The month cannot be locked while any is Staged (run again so it is included, or cancel it).',
+  })
+  stagedExtras: StagedExtrasView;
 
   @ApiProperty({
     type: String,

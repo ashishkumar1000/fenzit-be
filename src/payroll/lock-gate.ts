@@ -35,6 +35,8 @@ export interface LockGateInput {
   lastRunDivisor: DivisorConvention | null;
   /** The company's divisor setting now. */
   divisor: DivisorConvention;
+  /** Staged extra payments in this month (28-11). */
+  stagedExtras: number;
 }
 
 export interface LockRefusal {
@@ -124,5 +126,20 @@ export function lockRefusal(input: LockGateInput): LockRefusal | null {
       `The wage divisor was changed after the last ${monthName(month)} run — run ${monthName(month)} again, then lock`,
     );
   }
+  if (input.stagedExtras > 0) {
+    return conflict(
+      ErrorCode.PAYROLL_EXTRAS_NOT_IN_RUN,
+      extrasNotInRunMessage(month, input.stagedExtras),
+    );
+  }
   return null;
+}
+
+/** One sentence for a month that still owes staged extra payments (28-11). */
+export function extrasNotInRunMessage(month: string, count: number): string {
+  const label = monthLabel(month);
+  if (count === 1) {
+    return `1 extra payment for ${label} is not in the last run — run again, or cancel it if the Employee has left`;
+  }
+  return `${count} extra payments for ${label} are not in the last run — run again, or cancel any for Employees who have left`;
 }

@@ -5319,7 +5319,9 @@ describe('Payroll journey (real DB, real routes)', () => {
       expect(String(lockBody.confirmation['permanence'])).toContain(
         'cannot be undone',
       );
-      expect(String(lockBody.confirmation['remedy'])).toContain('off-cycle');
+      expect(String(lockBody.confirmation['remedy'])).toContain(
+        'extra payment',
+      );
       // 23-9: the confirmation LISTS the month's staged lines — by lock
       // time this block consumed them all, so the list is empty.
       expect(lockBody.confirmation['stagedOffCycleLines']).toEqual([]);

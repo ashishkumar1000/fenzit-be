@@ -82,7 +82,7 @@ export class PayrollConfigController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'One month for payroll: the salary month (runnableMonth), whether this month can be run today and why not, the reminder phase, the salary month loose ends, the divisor and the last run divisor, the lock flag. Pass `current` for the salary month.',
+      'One month for payroll: the salary month (runnableMonth), whether this month can be run today and why not, the reminder phase, the salary month loose ends, the divisor and the last run divisor, the lock flag and why it is blocked (including staged extra payments), and the staged extra-payment count. Pass `current` for the salary month.',
   })
   @ApiOkResponse({
     type: PayrollMonthStatusView,
@@ -99,17 +99,17 @@ export class PayrollConfigController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "Permanently lock the salary month — its payslips, deductions and every attendance and leave date of the month become final. Only the company owner can lock, only once the month has ended, with a completed run on the current divisor, and not while a run is in progress. The lock date is each payslip's date of issue. There is no unlock: missed pay goes through an off-cycle payout instead.",
+      "Permanently lock the salary month — its payslips, deductions and every attendance and leave date of the month become final. Only the company owner can lock, only once the month has ended, with a completed run on the current divisor, and not while a run is in progress. The lock date is each payslip's date of issue. There is no unlock: missed pay goes through an extra payment in the next salary month instead.",
   })
   @ApiOkResponse({
     type: LockView,
     description:
-      'The lock, with the confirmation copy the admin accepted (permanence, the off-cycle remedy, staged off-cycle lines)',
+      'The lock, with the confirmation copy the admin accepted (permanence and the extra-payment remedy; the staged list is always empty)',
   })
   @ApiResponse({
     status: 409,
     description:
-      'Already locked, not the salary month, not ended yet, a run still in progress, no completed run yet ("run payroll first"), or the divisor changed after the last run ("run again")',
+      'Already locked, not the salary month, not ended yet, a run still in progress, no completed run yet ("run payroll first"), the divisor changed after the last run ("run again"), or the month still has a Staged extra payment (PAYROLL_EXTRAS_NOT_IN_RUN)',
   })
   @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
   @ApiResponse({

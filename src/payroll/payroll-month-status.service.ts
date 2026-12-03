@@ -15,6 +15,7 @@ import {
 import { PayrollClock } from './payroll-clock.service';
 import { PayrollSettingsService } from './payroll-settings.service';
 import { lockRefusal } from './lock-gate';
+import { countStagedExtras } from './staged-extras';
 import { readOwner } from './payroll-owner';
 import { monthEnd } from './run-window';
 import {
@@ -110,7 +111,7 @@ export class PayrollMonthStatusService {
     const facts = await this.facts(tenantId);
     const month = monthParam === 'current' ? facts.salaryMonth : monthParam;
 
-    // One pooled client carries the owner read and both counts, sequentially:
+    // One pooled client carries the owner read and all three counts, sequentially:
     // month status sits on the employee payslip path, and opening two
     // transactions per call would starve the pool with its 5 slots.
     const [runsRead, monthContext] = await Promise.all([
@@ -130,10 +131,16 @@ export class PayrollMonthStatusService {
           facts.salaryMonth,
           facts.today,
         );
-        return { owner, looseEnds };
+        const stagedExtras = await countStagedExtras(
+          tx,
+          tenantId,
+          month,
+          'Failed to load the payroll month status',
+        );
+        return { owner, looseEnds, stagedExtras };
       }),
     ]);
-    const { owner, looseEnds } = monthContext;
+    const { owner, looseEnds, stagedExtras } = monthContext;
     if (runsRead.error) {
       this.logger.error('Failed to read the completed runs:', {
         error: runsRead.error,
@@ -165,6 +172,7 @@ export class PayrollMonthStatusService {
       : null;
     // The same rule book the lock itself uses (28-4): the button state and
     // the real refusal cannot disagree.
+    const hasCompletedRun = completed.some((r) => r.month === month);
     const refusal = lockRefusal({
       month,
       today: facts.today,
@@ -174,9 +182,10 @@ export class PayrollMonthStatusService {
       owner,
       locked,
       runInFlight,
-      hasCompletedRun: completed.some((r) => r.month === month),
+      hasCompletedRun,
       lastRunDivisor,
       divisor: facts.divisorConvention,
+      stagedExtras,
     });
 
     return {
@@ -195,6 +204,10 @@ export class PayrollMonthStatusService {
       lastRunDivisor,
       canLock: refusal === null,
       lockBlockedReason: refusal?.message ?? null,
+      stagedExtras: {
+        count: stagedExtras,
+        notInLastRun: hasCompletedRun ? stagedExtras : 0,
+      },
       ownerName: owner ? owner.name?.trim() || 'the company owner' : null,
       cutoffDay: null,
       payDate: null,
@@ -257,7 +270,7 @@ export class PayrollMonthStatusService {
         pendingLeaveRequests: pending.rows[0]?.n ?? 0,
         missingCheckouts: missing.rows[0]?.n ?? 0,
       };
-    } catch (error) {
+    } catch (error: unknown) {
       this.logger.error('Failed to count the salary month loose ends:', {
         error,
       });
