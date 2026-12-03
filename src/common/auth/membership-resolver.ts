@@ -8,7 +8,12 @@ export interface ResolvedAccess {
   platformAdmin: boolean;
   disabled: boolean;
   /** The person's ACTIVE membership, or null (new, invited, or removed). */
-  membership: { tenantId: string; role: MembershipRole } | null;
+  membership: {
+    tenantId: string;
+    role: MembershipRole;
+    /** Story 28-2: this membership is the company owner. */
+    isOwner: boolean;
+  } | null;
 }
 
 interface UserAccessRow {
@@ -19,6 +24,7 @@ interface UserAccessRow {
     tenant_id: string;
     role: string;
     status: string;
+    is_owner: boolean;
   }> | null;
 }
 
@@ -41,7 +47,7 @@ export class MembershipResolver {
       .from('users')
       // memberships has two keys to users (user_id, invited_by): name the one.
       .select(
-        'id, platform_admin, disabled, memberships:memberships!memberships_user_id_fkey(tenant_id, role, status)',
+        'id, platform_admin, disabled, memberships:memberships!memberships_user_id_fkey(tenant_id, role, status, is_owner)',
       )
       .eq('id', userId)
       .maybeSingle<UserAccessRow>();
@@ -60,7 +66,11 @@ export class MembershipResolver {
       platformAdmin: data.platform_admin,
       disabled: data.disabled,
       membership: active
-        ? { tenantId: active.tenant_id, role: active.role as MembershipRole }
+        ? {
+            tenantId: active.tenant_id,
+            role: active.role as MembershipRole,
+            isOwner: active.is_owner === true,
+          }
         : null,
     };
   }

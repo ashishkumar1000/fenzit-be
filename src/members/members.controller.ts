@@ -126,7 +126,7 @@ export class MembersController {
   @ApiResponse({
     status: 409,
     description:
-      'The member is not in a state this move allows, or the company would be left without an active admin',
+      'The member is not in a state this move allows, the company would be left without an active admin, or OWNER_PROTECTED (the member is the company owner)',
   })
   setActive(
     @CurrentUser() user: RequestUser,
@@ -149,7 +149,8 @@ export class MembersController {
   })
   @ApiResponse({
     status: 409,
-    description: 'LAST_ADMIN — the company would have no admin',
+    description:
+      'LAST_ADMIN — the company would have no admin, or OWNER_PROTECTED — the member is the company owner',
   })
   changeRole(
     @CurrentUser() user: RequestUser,
@@ -307,7 +308,8 @@ export class MembersController {
   })
   @ApiResponse({
     status: 409,
-    description: 'LAST_ADMIN — the company would have no admin',
+    description:
+      'LAST_ADMIN — the company would have no admin, or OWNER_PROTECTED — the member is the company owner',
   })
   @ApiResponse({
     status: 403,

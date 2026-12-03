@@ -37,6 +37,7 @@ import {
 } from './member-remove';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { memberRpcException } from '../common/members/member-rpc-error';
+import { ownerProtectedException } from '../common/members/owner-guard';
 import {
   avatarUrlFor,
   presignAvatarUrls,
@@ -397,6 +398,7 @@ export class MembersService {
       });
     }
     if (caller.userId === memberUserId) {
+      if (caller.isOwner) throw ownerProtectedException();
       throw new ForbiddenException({
         error_code: ErrorCode.MEMBERSHIP_SELF,
         message: 'You cannot change your own access — ask another admin',
@@ -417,8 +419,9 @@ export class MembersService {
         role: string;
         employee_code: string;
         manager_id: string | null;
+        is_owner: boolean;
       }>(
-        `select status, role, employee_code, manager_id from public.memberships
+        `select status, role, employee_code, manager_id, is_owner from public.memberships
           where user_id = $1 and tenant_id = $2 for update`,
         [memberUserId, tenantId],
       );
@@ -429,6 +432,8 @@ export class MembersService {
           message: 'The person is not a member of this company',
         });
       }
+      // Story 28-2: the owner is never deactivated.
+      if (!active && row.is_owner) throw ownerProtectedException();
       if (row.status !== expectedFrom) {
         throw new ConflictException({
           error_code: ErrorCode.MEMBERSHIP_STATE,
@@ -562,6 +567,7 @@ export class MembersService {
       });
     }
     if (caller.userId === memberUserId) {
+      if (caller.isOwner) throw ownerProtectedException();
       throw new ForbiddenException({
         error_code: ErrorCode.FORBIDDEN,
         message: 'You cannot change your own role',
@@ -586,8 +592,9 @@ export class MembersService {
         role: string;
         status: string;
         manager_id: string | null;
+        is_owner: boolean;
       }>(
-        `select id, role, status, manager_id from public.memberships
+        `select id, role, status, manager_id, is_owner from public.memberships
           where user_id = $1 and tenant_id = $2 and status <> 'removed'
           for update`,
         [memberUserId, tenantId],
@@ -599,6 +606,9 @@ export class MembersService {
           message: 'The person is not a member of this company',
         });
       }
+
+      // Story 28-2: the owner's role never changes, not even to the same role.
+      if (member.is_owner) throw ownerProtectedException();
 
       // A same-role call is a no-op: no write, no audit row.
       if (member.role === nextRole) {
@@ -782,6 +792,7 @@ export class MembersService {
       });
     }
     if (caller.userId === memberUserId) {
+      if (caller.isOwner) throw ownerProtectedException();
       throw new ForbiddenException({
         error_code: ErrorCode.FORBIDDEN,
         message: 'You cannot remove yourself',

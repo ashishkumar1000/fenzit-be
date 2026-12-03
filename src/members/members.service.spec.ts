@@ -170,8 +170,8 @@ function buildMembershipWrite(
                 : [],
         };
       }
-      if (sql.includes('order by (m.user_id = t.created_by) desc')) {
-        // Story 24-8: the company's default manager.
+      if (sql.includes('order by m.is_owner desc')) {
+        // Story 24-8: the company's default manager (the owner since 28-2).
         return {
           rows: [opts.defaultManager ?? 'u-owner'].map((user_id) => ({
             user_id,
@@ -521,6 +521,7 @@ describe('MembersService', () => {
           'employeeCode',
           'email',
           'headcount',
+          'isOwner',
           'jobApprovalRequired',
           'managerId',
           'managerName',
@@ -751,6 +752,50 @@ describe('MembersService', () => {
       expect(
         queries.some((q) => q.sql.includes('insert into public.audit_log')),
       ).toBe(false);
+    });
+
+    it('28-2: refuses to change the owner’s role — even to the same role — with 409 OWNER_PROTECTED and no write', async () => {
+      for (const next of ['viewer', 'company_admin'] as const) {
+        const { tx, queries } = buildMembershipWrite({
+          member: membershipRow({ role: 'company_admin', is_owner: true }),
+          otherAdmins: 1,
+        });
+        const { service } = build({ tx });
+
+        const err = await service
+          .changeRole(companyAdmin, 'member-1', next as never)
+          .catch((e: unknown) => e);
+
+        expect(err).toBeInstanceOf(ConflictException);
+        expect(bodyOf(err)).toMatchObject({
+          error_code: 'OWNER_PROTECTED',
+          message:
+            "The owner can't be removed or changed. Contact Fenzit support to change the owner.",
+        });
+        expect(
+          queries.some((q) => q.sql.includes('update public.memberships')),
+        ).toBe(false);
+        expect(
+          queries.some((q) => q.sql.includes('insert into public.audit_log')),
+        ).toBe(false);
+      }
+    });
+
+    it('28-2: the owner acting on their own role gets the owner message, not the self message', async () => {
+      const { tx } = buildMembershipWrite();
+      const { service } = build({ tx });
+
+      const err = await service
+        .changeRole(
+          { ...companyAdmin, isOwner: true },
+          'admin-1',
+          'viewer' as never,
+        )
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(bodyOf(err)).toMatchObject({ error_code: 'OWNER_PROTECTED' });
+      expect(tx.query).not.toHaveBeenCalled();
     });
 
     it('refuses to demote the only active admin — a disabled co-admin does not count', async () => {
@@ -1133,6 +1178,40 @@ describe('MembersService', () => {
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ConflictException);
       expect(bodyOf(err)).toMatchObject({ error_code: 'LAST_ADMIN' });
+    });
+
+    it('28-2: refuses to remove the owner with 409 OWNER_PROTECTED, before any write', async () => {
+      const { tx, queries } = buildMembershipWrite({
+        member: membershipRow({ role: 'company_admin', is_owner: true }),
+        otherAdmins: 1,
+      });
+      const { service } = build({ tx });
+
+      const err = await service
+        .remove(companyAdmin, 'member-1')
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(bodyOf(err)).toMatchObject({ error_code: 'OWNER_PROTECTED' });
+      expect(
+        queries.some((q) => q.sql.includes("set status = 'removed'")),
+      ).toBe(false);
+      expect(
+        queries.some((q) => q.sql.includes('insert into public.audit_log')),
+      ).toBe(false);
+    });
+
+    it('28-2: the owner removing themselves gets the owner message, not the self message', async () => {
+      const { tx } = buildMembershipWrite();
+      const { service } = build({ tx });
+
+      const err = await service
+        .remove({ ...companyAdmin, isOwner: true }, 'admin-1')
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(bodyOf(err)).toMatchObject({ error_code: 'OWNER_PROTECTED' });
+      expect(tx.query).not.toHaveBeenCalled();
     });
 
     it('maps a not-found member to 404', async () => {
@@ -2444,7 +2523,7 @@ describe('MembersService', () => {
           if (sql.includes('for update'))
             return { rows: opts.memberRow ? [opts.memberRow] : [] };
           if (sql.includes('as serves')) return { rows: [{ serves: true }] };
-          if (sql.includes('order by (m.user_id = t.created_by) desc'))
+          if (sql.includes('order by m.is_owner desc'))
             return { rows: [{ user_id: opts.defaultManager ?? 'u-owner' }] };
           if (sql.includes('count(*)::int'))
             return { rows: [{ n: opts.otherAdmins ?? 0 }] };
@@ -2500,6 +2579,38 @@ describe('MembersService', () => {
 
       expect(err).toBeInstanceOf(ForbiddenException);
       expect(bodyOf(err)).toMatchObject({ error_code: 'MEMBERSHIP_SELF' });
+      expect(tx.query).not.toHaveBeenCalled();
+    });
+
+    it('28-2: refuses to deactivate the owner with 409 OWNER_PROTECTED and no update', async () => {
+      const { service, queries } = buildSetActive({
+        memberRow: membershipRow({ role: 'company_admin', is_owner: true }),
+        otherAdmins: 1,
+      });
+
+      const err = await service
+        .setActive(companyAdmin, 'member-1', false)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(bodyOf(err)).toMatchObject({ error_code: 'OWNER_PROTECTED' });
+      expect(
+        queries.some((q) => q.sql.includes('update public.memberships')),
+      ).toBe(false);
+      expect(
+        queries.some((q) => q.sql.includes('insert into public.audit_log')),
+      ).toBe(false);
+    });
+
+    it('28-2: the owner deactivating themselves gets the owner message, not the self message', async () => {
+      const { service, tx } = buildSetActive();
+
+      const err = await service
+        .setActive({ ...companyAdmin, isOwner: true }, 'admin-1', false)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(bodyOf(err)).toMatchObject({ error_code: 'OWNER_PROTECTED' });
       expect(tx.query).not.toHaveBeenCalled();
     });
 

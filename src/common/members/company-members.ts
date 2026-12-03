@@ -33,6 +33,8 @@ export interface CompanyMember {
   /** Job switches (CAP-1). Meaningful for employees; false / true for others. */
   canCreateJobs: boolean;
   jobApprovalRequired: boolean;
+  /** Story 28-2: this member is the company owner (never removed, deactivated or demoted). */
+  isOwner: boolean;
   /** Present only when `withSkills` was requested. */
   skills?: Array<{ id: string; name: string }>;
 }
@@ -59,6 +61,7 @@ interface MemberRow {
   employee_code: string;
   created_at: string;
   job_approval_required: boolean;
+  is_owner: boolean;
   users: {
     name: string | null;
     email: string | null;
@@ -93,7 +96,7 @@ export async function listCompanyMembers(
   let qb = admin
     .from('memberships')
     .select(
-      `id, user_id, role, status, employee_code, created_at, job_approval_required, ${USER_EMBED}(${userCols})`,
+      `id, user_id, role, status, employee_code, created_at, job_approval_required, is_owner, ${USER_EMBED}(${userCols})`,
     )
     .eq('tenant_id', tenantId)
     .order('created_at', { ascending: true });
@@ -140,6 +143,7 @@ export async function listCompanyMembers(
       avatarKey: row.users!.avatar_key ?? null,
       canCreateJobs: createJobs.get(row.id) ?? false,
       jobApprovalRequired: row.job_approval_required,
+      isOwner: row.is_owner === true,
       ...(filter.withSkills
         ? {
             skills: (row.users!.user_skills ?? []).flatMap((us) =>

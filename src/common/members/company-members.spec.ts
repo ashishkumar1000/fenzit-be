@@ -122,8 +122,20 @@ describe('listCompanyMembers', () => {
       avatarKey: null,
       canCreateJobs: false,
       jobApprovalRequired: true,
+      isOwner: false,
     });
     expect(member).not.toHaveProperty('skills');
+  });
+
+  it('28-2: reads is_owner and carries isOwner true for the company owner', async () => {
+    const { admin, calls } = stub({
+      data: [row({ is_owner: true })],
+      error: null,
+    });
+    const [member] = await listCompanyMembers(admin, 'tenant-A');
+    expect(member.isOwner).toBe(true);
+    // The select must ask for the column, or the flag above could never be true.
+    expect((calls[0][1] as unknown[])[0]).toContain('is_owner');
   });
 
   it('carries the photo key through, and null when the person has no photo', async () => {

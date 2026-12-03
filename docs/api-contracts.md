@@ -241,6 +241,13 @@ Role-branched profile payload — the app's primary boot call.
   `jobs.data[].technician.avatarUrl` (both roles); the caller's own photo is
   `avatarUrl` at the top level. See Conventions › Profile photos.
 
+- **Both roles carry `isOwner: boolean`** (2026-12-03, story 28-2): true
+  only for the company owner, the one admin who can never be removed,
+  deactivated or demoted (409 `OWNER_PROTECTED`: "The owner can't be removed
+  or changed. Contact Fenzit support to change the owner."). False for
+  everyone else, Fenzit staff included. Every member on `GET /members`, the
+  paged list and `GET /members/:userId` carries the same `isOwner`.
+  `GET /users/me/access` does not.
 - **Both roles carry `employeeCode: string | null`** (2026-10-15,
   SPEC-human-readable-ids): the caller's per-tenant human reference
   (`'EMP-004'`), allocated by a DB trigger at creation and never reused.

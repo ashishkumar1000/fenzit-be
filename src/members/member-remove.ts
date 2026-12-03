@@ -8,6 +8,7 @@ import { ErrorCode } from '../common/enums/error-code.enum';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { insertAuditRows } from '../common/members/audit-rows';
 import { resolveDefaultManager } from '../common/members/default-manager';
+import { ownerProtectedException } from '../common/members/owner-guard';
 import { readSubtreeMemberIds } from '../common/members/hierarchy';
 import {
   affectedApprovalRequesters,
@@ -53,8 +54,9 @@ export async function removeInTx(
     role: string;
     status: string;
     manager_id: string | null;
+    is_owner: boolean;
   }>(
-    `select id, role, status, manager_id from public.memberships
+    `select id, role, status, manager_id, is_owner from public.memberships
       where user_id = $1 and tenant_id = $2 and status <> 'removed'
       for update`,
     [memberUserId, tenantId],
@@ -66,6 +68,9 @@ export async function removeInTx(
       message: 'The person is not a member of this company',
     });
   }
+
+  // Story 28-2: the owner is never removed.
+  if (member.is_owner) throw ownerProtectedException();
 
   if (member.role === 'company_admin' && member.status === 'active') {
     await assertAnotherActiveAdmin(tx, tenantId, member.id);

@@ -1260,6 +1260,32 @@ describe('UsersService', () => {
     });
   });
 
+  describe('getMyProfile — isOwner (story 28-2)', () => {
+    it('carries the owner flag from the request user (read from the database per request)', async () => {
+      mockAdmin({});
+      customersService.listCustomers.mockResolvedValue(emptyCustomersPage);
+      customersService.countCustomers.mockResolvedValue(0);
+
+      const result = await withPinnedClock('2026-12-01T00:00:00Z', () =>
+        service.getMyProfile({ ...ownerUser, isOwner: true }, {}),
+      );
+
+      expect(result.isOwner).toBe(true);
+    });
+
+    it('reads a missing flag as false, never undefined', async () => {
+      mockAdmin({});
+      customersService.listCustomers.mockResolvedValue(emptyCustomersPage);
+      customersService.countCustomers.mockResolvedValue(0);
+
+      const result = await withPinnedClock('2026-12-01T00:00:00Z', () =>
+        service.getMyProfile(ownerUser, {}),
+      );
+
+      expect(result.isOwner).toBe(false);
+    });
+  });
+
   describe('getMyProfile — technician', () => {
     it('returns the technician profile: own skills, own jobs, own jobCounts', async () => {
       mockAdmin({
@@ -1295,6 +1321,8 @@ describe('UsersService', () => {
       expect(result.role).toBe(Role.EMPLOYEE);
       if (result.role !== Role.EMPLOYEE)
         throw new Error('expected technician shape');
+      // Story 28-2: an employee is never the owner; the flag is always present.
+      expect(result.isOwner).toBe(false);
       // AD-17: first load carries the same access facts me/access serves.
       expect(result.attendance).toEqual({
         attendanceEnabled: true,

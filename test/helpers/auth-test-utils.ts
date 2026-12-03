@@ -18,6 +18,8 @@ export interface FakePerson {
   role?: MembershipRole | null;
   platformAdmin?: boolean;
   disabled?: boolean;
+  /** Story 28-2: this person owns their company. Default false. */
+  isOwner?: boolean;
 }
 
 /** A login token the guard accepts (identity + the `typ: 'access'` marker). */
@@ -44,7 +46,13 @@ export function fakeMembershipResolver(
         platformAdmin: p.platformAdmin ?? false,
         disabled: p.disabled ?? false,
         membership:
-          p.tenantId && p.role ? { tenantId: p.tenantId, role: p.role } : null,
+          p.tenantId && p.role
+            ? {
+                tenantId: p.tenantId,
+                role: p.role,
+                isOwner: p.isOwner ?? false,
+              }
+            : null,
       });
     },
     companyExists: (tenantId: string) =>

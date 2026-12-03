@@ -14,5 +14,10 @@ export interface RequestUser {
    *  when the person has no active membership. */
   role: Role | null;
   platformAdmin: boolean;
+  /** Story 28-2: true when the caller is the owner of `tenantId`. Always set
+   *  by JwtAuthGuard from the database; optional only so hand-built test
+   *  users need not name it. A missing value means false. Never true for
+   *  Fenzit staff. */
+  isOwner?: boolean;
   rawJwt: string;
 }

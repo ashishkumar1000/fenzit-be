@@ -135,6 +135,8 @@ export class JwtAuthGuard implements CanActivate {
       tenantId,
       role,
       platformAdmin: access.platformAdmin,
+      // Staff act on a named company but never own it.
+      isOwner: !access.platformAdmin && access.membership?.isOwner === true,
       rawJwt: token,
     };
 

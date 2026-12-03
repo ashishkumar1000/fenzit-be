@@ -258,6 +258,7 @@ describe('JwtAuthGuard', () => {
         tenantId: TENANT_ID,
         role: Role.EMPLOYEE,
         platformAdmin: false,
+        isOwner: false,
         rawJwt: 'valid-token',
       });
     });
@@ -284,6 +285,53 @@ describe('JwtAuthGuard', () => {
         tenantId: null,
         platformAdmin: false,
       });
+    });
+
+    it('28-2: marks the company owner from the database membership', async () => {
+      verifiesAs(loginClaims());
+      const { ctx, request, reflector } = makeContext(headers());
+      await build(reflector, [
+        {
+          userId: USER_ID,
+          tenantId: TENANT_ID,
+          role: Role.COMPANY_ADMIN,
+          isOwner: true,
+        },
+      ]).canActivate(ctx);
+      expect(userOf(request).isOwner).toBe(true);
+    });
+
+    it('28-2: a non-owner admin and a person with no membership are not owners', async () => {
+      for (const people of [
+        [{ userId: USER_ID, tenantId: TENANT_ID, role: Role.COMPANY_ADMIN }],
+        [{ userId: USER_ID }],
+      ] as FakePerson[][]) {
+        verifiesAs(loginClaims());
+        const { ctx, request, reflector } = makeContext(headers());
+        await build(reflector, people).canActivate(ctx);
+        expect(userOf(request).isOwner).toBe(false);
+      }
+    });
+
+    it('28-2: Fenzit staff are never the owner, even on a company they own a row for', async () => {
+      verifiesAs(loginClaims());
+      const { ctx, request, reflector } = makeContext(
+        headers({ 'x-company-id': TENANT_ID }),
+      );
+      await build(
+        reflector,
+        [
+          {
+            userId: USER_ID,
+            tenantId: TENANT_ID,
+            role: Role.COMPANY_ADMIN,
+            platformAdmin: true,
+            isOwner: true,
+          },
+        ],
+        [TENANT_ID],
+      ).canActivate(ctx);
+      expect(userOf(request).isOwner).toBe(false);
     });
   });
 

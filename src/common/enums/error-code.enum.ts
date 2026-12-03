@@ -16,6 +16,9 @@ export enum ErrorCode {
   /** A role change or removal would leave a company without an active
    *  company admin (decision 27). Answers 409. */
   LAST_ADMIN = 'LAST_ADMIN',
+  /** The member is the company owner (story 28-2), who can never be removed,
+   *  deactivated or have their role changed through the product (409). */
+  OWNER_PROTECTED = 'OWNER_PROTECTED',
   RATE_LIMIT_EXCEEDED = 'RATE_LIMIT_EXCEEDED',
   INVALID_OTP = 'INVALID_OTP',
   OTP_EXPIRED = 'OTP_EXPIRED',

@@ -273,6 +273,14 @@ interface UserProfileBase {
   /** Fenzit staff flag (website admin tools). */
   platformAdmin: boolean;
   /**
+   * Story 28-2 — true when the caller is their company's owner: the one
+   * admin who can never be removed, deactivated or demoted, and (story 28-4)
+   * the only one who locks salary. False for everyone else, Fenzit staff
+   * included. Display truth only: every owner-only write re-checks the
+   * database.
+   */
+  isOwner: boolean;
+  /**
    * The company's subscription facts. Shared by every role: the app decides
    * who sees the roadblock and the trial surfaces. `access`, `daysLeft` and
    * `renewalDue` are resolved here from `validity_until` and the server clock,
@@ -825,6 +833,7 @@ export class UsersService {
         : null,
       tenant: null,
       platformAdmin: user.platformAdmin,
+      isOwner: user.isOwner === true,
       subscription: {
         validUntil: null,
         planName: 'Enterprise',
