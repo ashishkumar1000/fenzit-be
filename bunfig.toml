@@ -1,0 +1,40 @@
+# Bun lint + formatter configuration. No ESLint, no Prettier.
+
+[lint]
+typeAware = true
+# Bun reports most recommended rules as warnings, and warnings do not fail a
+# run. The deleted recommendedTypeChecked config made them errors, so this
+# keeps the gate blocking on any finding rather than only on the listed rules.
+maxWarnings = 0
+
+[lint.parserOptions]
+sourceType = "commonjs"
+
+[lint.rules]
+"@typescript-eslint/no-explicit-any" = "off"
+"@typescript-eslint/no-floating-promises" = "warn"
+"@typescript-eslint/no-unsafe-argument" = "warn"
+
+# Bun's default severities are warnings. The old recommendedTypeChecked config
+# made these errors, so keep that gate. The repo has a pre-existing backlog
+# (1774 errors / 77 warnings when the config moved); no hook or workflow runs
+# lint here, so that backlog is not a gate yet.
+"@typescript-eslint/no-unsafe-member-access" = "error"
+"@typescript-eslint/no-unsafe-assignment" = "error"
+"@typescript-eslint/no-unsafe-return" = "error"
+"@typescript-eslint/no-unsafe-call" = "error"
+"@typescript-eslint/no-unsafe-enum-comparison" = "error"
+"@typescript-eslint/no-unused-vars" = "error"
+"@typescript-eslint/require-await" = "error"
+"@typescript-eslint/no-base-to-string" = "error"
+"@typescript-eslint/no-unnecessary-type-assertion" = "error"
+"@typescript-eslint/no-redundant-type-constituents" = "error"
+"no-useless-escape" = "error"
+"no-useless-assignment" = "error"
+"no-control-regex" = "error"
+"prefer-const" = "error"
+"preserve-caught-error" = "error"
+
+[fmt]
+singleQuote = true
+trailingComma = "all"

@@ -8,7 +8,7 @@ backend. Read this first.
 - **Type:** Monolith (single NestJS app + co-located Supabase migrations)
 - **Primary Language:** TypeScript 5.7 (NodeNext ESM)
 - **Architecture:** Modular monolith with JWT-scoped per-request data access
-- **Runtime:** Bun ≥ 1.3.13
+- **Runtime:** Bun ≥ 1.4.5
 - **Database:** Supabase Postgres with RLS on every table
 - **Object storage:** Cloudflare R2 (presigned PUT)
 - **Auth:** Phone OTP → custom JWT (`@nestjs/jwt`, 7d expiry, signed with `SUPABASE_JWT_SECRET`)

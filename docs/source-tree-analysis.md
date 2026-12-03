@@ -11,7 +11,7 @@ fenzit-be/
 ├── tsconfig.json                        # NodeNext ESM, strictNullChecks, target ES2023
 ├── tsconfig.build.json                  # Build-mode tsconfig (extends tsconfig.json)
 ├── nest-cli.json                        # NestJS CLI config (sourceRoot: src)
-├── eslint.config.mjs                    # Flat ESLint config + Prettier integration
+├── bunfig.toml                          # Bun lint + format config (no ESLint/Prettier)
 │
 ├── .env.example                         # Required env vars (Supabase, R2, webhook)
 ├── .env                                 # (gitignored) local secrets

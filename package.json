@@ -5,9 +5,9 @@
   "author": "",
   "private": true,
   "license": "UNLICENSED",
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "bun": ">=1.4"
+    "bun": ">=1.4.5"
   },
   "scripts": {
     "preinstall": "node -e \"if (!/bun\\//.test(process.env.npm_config_user_agent||'')) { console.error('\\nThis repo uses bun only. Run: bun install\\n'); process.exit(1); }\"",
@@ -17,12 +17,13 @@
     "contract:employment": "bun scripts/export-employment-schema.ts",
     "super": "bun scripts/super.tsx",
     "prepare": "husky",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format": "bun fmt \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format:check": "bun fmt --check \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "NODE_TLS_REJECT_UNAUTHORIZED=0 nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "bun dist/src/main",
-    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "lint": "bun lint --no-script \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:super": "bun test scripts/super",
     "test:watch": "jest --watch",
@@ -65,8 +66,6 @@
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.2.0",
-    "@eslint/js": "^9.18.0",
     "@inkjs/ui": "^2.0.0",
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
@@ -79,14 +78,9 @@
     "@types/react": "^19.3.0",
     "@types/supertest": "^7.0.0",
     "@types/ws": "^8.18.1",
-    "eslint": "^9.18.0",
-    "eslint-config-prettier": "^10.0.1",
-    "eslint-plugin-prettier": "^5.2.2",
-    "globals": "^17.0.0",
     "husky": "^9.1.7",
     "ink": "^8.0.0",
     "jest": "^30.0.0",
-    "prettier": "^3.4.2",
     "react": "^19.3.1",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
@@ -95,7 +89,6 @@
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",
-    "typescript-eslint": "^8.20.0",
     "ws": "^8.21.3"
   },
   "jest": {

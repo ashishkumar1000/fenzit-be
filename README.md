@@ -17,7 +17,7 @@ attachment uploads, and offline sync for the mobile apps.
 
 | Concern | Choice |
 |---|---|
-| Runtime | Bun ≥ 1.3.13 |
+| Runtime | Bun ≥ 1.4.5 (canary for `bun lint`) |
 | Framework | NestJS v11 on Fastify v5 |
 | Language | TypeScript 5.7 (NodeNext ESM) |
 | Database | Supabase Postgres (RLS on every table) |
@@ -72,8 +72,8 @@ probe at `GET /health`.
 | `bun run start:debug` | Watch + Node inspector |
 | `bun run start:prod` | Run pre-built `dist/src/main` |
 | `bun run build` | Compile TypeScript → `dist/` |
-| `bun run lint` | ESLint with autofix |
-| `bun run format` | Prettier write |
+| `bun run lint` | `bun lint`, type-aware, fix mode; needs a canary Bun |
+| `bun run format` | `bun fmt` |
 | `bun run test` | Unit tests (Jest, `*.spec.ts` under `src/`) |
 | `bun run test:cov` | Coverage report → `coverage/` |
 | `bun run test:e2e` | E2E + integration suite (uses `test/jest-e2e.json`) |

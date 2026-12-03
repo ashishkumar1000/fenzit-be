@@ -33,7 +33,7 @@ The MCP is available as `mcp__supabase__*` tools. Key operations:
 
 Field-service management backend for Indian HVAC/pest-control technician dispatch.
 
-- **Stack**: NestJS v11 + Fastify v5 + Bun v1.3.13
+- **Stack**: NestJS v11 + Fastify v5 + Bun v1.4.5
 - **Database**: Supabase (PostgreSQL) with RLS on every table
 - **Storage**: Cloudflare R2 (direct mobile upload via presigned PUT)
 - **Auth**: Custom JWT issued by NestJS, signed with `SUPABASE_JWT_SECRET`

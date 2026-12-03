@@ -150,7 +150,7 @@ describe('ReportsService — retryReport (story 12-7)', () => {
       opts.update ?? { data: [requeuedRow], error: null },
     );
     const from = jest.fn((table: string) => {
-    if (table === 'effective_app_modules_v') return emptyModuleChain();
+      if (table === 'effective_app_modules_v') return emptyModuleChain();
       if (table !== 'report_requests') {
         throw new Error(`unexpected table ${table}`);
       }
@@ -528,7 +528,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
       const enrolmentsQb = opts.enrolments ? inChain(opts.enrolments) : null;
       const officesQb = opts.offices ? inChain(opts.offices) : null;
       const from = jest.fn((table: string) => {
-    if (table === 'effective_app_modules_v') return emptyModuleChain();
+        if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table === 'memberships') {
           if (!usersQb) throw new Error('unexpected memberships query');
           return { select: usersQb.select };
@@ -949,7 +949,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
     function mockListAdmin(result: { data: unknown; error: unknown }) {
       const qb = listChain(result);
       const from = jest.fn((table: string) => {
-    if (table === 'effective_app_modules_v') return emptyModuleChain();
+        if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table !== 'report_requests') {
           throw new Error(`unexpected table ${table}`);
         }
@@ -1086,7 +1086,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
     function mockStatusAdmin(row: { data: unknown; error: unknown }) {
       const fetchQb = singleChain(row);
       const from = jest.fn((table: string) => {
-    if (table === 'effective_app_modules_v') return emptyModuleChain();
+        if (table === 'effective_app_modules_v') return emptyModuleChain();
         if (table !== 'report_requests') {
           throw new Error(`unexpected table ${table}`);
         }

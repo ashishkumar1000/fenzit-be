@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Bun** ≥ 1.3.13 (required runtime; do not run with npm-installed node)
+- **Bun** ≥ 1.4.5 (required runtime; do not run with npm-installed node). `bun lint` needs a canary build until it ships in stable.
 - **PostgreSQL** via Supabase (local or remote project)
 - **Cloudflare R2** account + bucket (for attachment testing)
 - A `.env` populated from `.env.example`
@@ -39,8 +39,8 @@ bun run start:dev          # nest start --watch (autoreload)
 | `bun run start:debug`| Watch + Node inspector                    |
 | `bun run start:prod` | Run pre-built `dist/src/main`                 |
 | `bun run build`      | Compile TypeScript → `dist/`              |
-| `bun run lint`       | ESLint with autofix                       |
-| `bun run format`     | Prettier write                            |
+| `bun run lint`       | `bun lint`, type-aware, fix mode          |
+| `bun run format`     | `bun fmt`                                 |
 | `bun run test`       | Unit tests (Jest, `*.spec.ts` under `src/`) |
 | `bun run test:cov`   | Coverage report → `coverage/`             |
 | `bun run test:e2e`   | E2E + integration suite (uses `test/jest-e2e.json`) |
