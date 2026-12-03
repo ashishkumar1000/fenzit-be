@@ -17,9 +17,11 @@ interface AuditRow {
  * The payroll audit trail (CAP-11) — the READ surface over the generic
  * `audit_log`. Every payroll mutation has written a `payroll.*` action there
  * through the shared writeAuditRow helper since 23-3 (components, structures,
- * heads, calendar, state rules, PF config/exclusions, run overrides, runs,
- * locks), so no domain table duplicates the trail. Newest first, capped at
- * 100; the (tenant_id, created_at desc) index serves the order. Zero database
+ * heads, divisor, PF config/exclusions, run overrides, runs, locks), so no
+ * domain table duplicates the trail. The older `payroll.calendar_saved` and
+ * `payroll.state_rules_updated` actions are historic: nothing writes them
+ * any more (28-6) and the old rows stay. Newest first, capped at 100; the
+ * (tenant_id, created_at desc) index serves the order. Zero database
  * functions.
  */
 @Injectable()

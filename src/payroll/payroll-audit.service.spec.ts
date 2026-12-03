@@ -119,4 +119,48 @@ describe('PayrollAuditService — the trail read (CAP-11)', () => {
     expect(err.status).toBe(400);
     expect(t.from).not.toHaveBeenCalled();
   });
+
+  it('keeps the historic calendar and state-rules rows alongside current ones (28-6)', async () => {
+    // The tables behind these actions are gone, but the rows are history:
+    // the read must return them as they were stored, unchanged, and must not
+    // start excluding them by name from the payroll.% scope.
+    const t = build({
+      rows: [
+        {
+          id: 'new-1',
+          created_at: '2026-12-04T09:00:00Z',
+          actor_user_id: 'admin-1',
+          action: 'payroll.divisor_saved',
+          target_user_id: null,
+          details: { from: 'fixed-26', to: 'fixed-30' },
+        },
+        {
+          id: 'old-2',
+          created_at: '2026-11-17T09:00:00Z',
+          actor_user_id: 'admin-1',
+          action: 'payroll.calendar_saved',
+          target_user_id: null,
+          details: { cutoffDay: 25, payDate: 1 },
+        },
+        {
+          id: 'old-1',
+          created_at: '2026-11-16T09:00:00Z',
+          actor_user_id: 'admin-1',
+          action: 'payroll.state_rules_updated',
+          target_user_id: null,
+          details: { notified: true },
+        },
+      ],
+    });
+
+    const view = await t.service.list(companyAdmin);
+
+    expect(view.map((entry) => entry.action)).toEqual([
+      'payroll.divisor_saved',
+      'payroll.calendar_saved',
+      'payroll.state_rules_updated',
+    ]);
+    expect(view[1].details).toEqual({ cutoffDay: 25, payDate: 1 });
+    expect(view[2].details).toEqual({ notified: true });
+  });
 });

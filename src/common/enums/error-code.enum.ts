@@ -177,9 +177,6 @@ export enum ErrorCode {
   /** The month has not ended yet in company time (409): "You can run
    *  December from 1 January" (28-3). */
   PAYROLL_MONTH_NOT_ENDED = 'PAYROLL_MONTH_NOT_ENDED',
-  /** A removed payroll setting (410): the salary calendar and the
-   *  state-rules flag (28-3). The routes go in 28-6. */
-  PAYROLL_ENDPOINT_REMOVED = 'PAYROLL_ENDPOINT_REMOVED',
   /** Only the company owner can lock salary (403, story 28-4). Also used
    *  when the company has no owner, or its owner's account is disabled:
    *  nobody can lock until Fenzit support sorts it out. */

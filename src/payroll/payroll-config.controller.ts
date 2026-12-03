@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  GoneException,
   HttpCode,
   HttpStatus,
   Param,
@@ -18,7 +17,6 @@ import {
 } from '@nestjs/swagger';
 import { Can } from '../common/decorators/can.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { ErrorCode } from '../common/enums/error-code.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
   PayrollMonthStatusView,
@@ -30,16 +28,6 @@ import { PayrollAuditService } from './payroll-audit.service';
 import { PayrollLockService } from './payroll-lock.service';
 import { PayrollMonthStatusService } from './payroll-month-status.service';
 import { PayrollSettingsService } from './payroll-settings.service';
-
-/** 28-3: the salary calendar and the state-rules flag are gone. Older
- *  consoles call the four legacy routes until 28-5 ships; 28-6 deletes
- *  them. */
-function removed(message: string): GoneException {
-  return new GoneException({
-    error_code: ErrorCode.PAYROLL_ENDPOINT_REMOVED,
-    message,
-  });
-}
 
 /**
  * The payroll settings surface (28-3: the wage divisor), the month-status
@@ -159,53 +147,5 @@ export class PayrollConfigController {
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   audit(@CurrentUser() user: RequestUser) {
     return this.auditService.list(user);
-  }
-
-  // -- legacy routes (28-3: answered for older consoles; 28-6 deletes) -----
-
-  @Get('calendar')
-  @Can('payroll.config')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary:
-      'Removed (28-3): always an empty list. The divisor now lives in GET /payroll/settings.',
-  })
-  @ApiResponse({ status: 403, description: 'Not a company admin' })
-  listCalendar(): [] {
-    return [];
-  }
-
-  @Put('calendar')
-  @Can('payroll.config')
-  @ApiOperation({
-    summary:
-      'Removed (28-3): always 410. Set the divisor with PUT /payroll/settings.',
-  })
-  @ApiResponse({ status: 410, description: 'The salary calendar is removed' })
-  @ApiResponse({ status: 403, description: 'Not a company admin' })
-  saveCalendar(): never {
-    throw removed(
-      "The salary calendar has been removed. Set how a day's pay is worked out on Salary Structure.",
-    );
-  }
-
-  @Get('state-rules')
-  @Can('payroll.config')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Removed (28-3): always { notified: false }.',
-  })
-  @ApiResponse({ status: 403, description: 'Not a company admin' })
-  readStateRules(): { notified: false; updatedAt: string } {
-    return { notified: false, updatedAt: new Date(0).toISOString() };
-  }
-
-  @Put('state-rules')
-  @Can('payroll.config')
-  @ApiOperation({ summary: 'Removed (28-3): always 410.' })
-  @ApiResponse({ status: 410, description: 'The state-rules flag is removed' })
-  @ApiResponse({ status: 403, description: 'Not a company admin' })
-  saveStateRules(): never {
-    throw removed('State rules are no longer set in Fenzit.');
   }
 }
