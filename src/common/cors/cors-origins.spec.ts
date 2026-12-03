@@ -1,18 +1,24 @@
-import { DEFAULT_CORS_ORIGIN, parseCorsOrigins } from './cors-origins';
+import { DEFAULT_CORS_ORIGINS, parseCorsOrigins } from './cors-origins';
 
 describe('parseCorsOrigins', () => {
   describe('defaults', () => {
-    it('falls back to the production web origin when unset', () => {
-      expect(parseCorsOrigins(undefined)).toEqual([DEFAULT_CORS_ORIGIN]);
+    it('falls back to the production web and console origins when unset', () => {
+      expect(parseCorsOrigins(undefined)).toEqual([
+        'https://fenzit.com',
+        'https://console.fenzit.com',
+      ]);
     });
 
-    it('falls back to the production web origin when empty or blank', () => {
-      expect(parseCorsOrigins('')).toEqual([DEFAULT_CORS_ORIGIN]);
-      expect(parseCorsOrigins('   ')).toEqual([DEFAULT_CORS_ORIGIN]);
+    it('falls back to the production origins when empty or blank', () => {
+      expect(parseCorsOrigins('')).toEqual(DEFAULT_CORS_ORIGINS);
+      expect(parseCorsOrigins('   ')).toEqual(DEFAULT_CORS_ORIGINS);
     });
 
-    it('defaults to https://fenzit.com only, with no localhost', () => {
-      expect(DEFAULT_CORS_ORIGIN).toBe('https://fenzit.com');
+    it('defaults to the marketing site and the console host, with no localhost', () => {
+      expect(DEFAULT_CORS_ORIGINS).toEqual([
+        'https://fenzit.com',
+        'https://console.fenzit.com',
+      ]);
     });
   });
 

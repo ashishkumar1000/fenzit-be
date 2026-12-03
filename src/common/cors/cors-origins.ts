@@ -1,5 +1,13 @@
-/** Used when CORS_ALLOWED_ORIGINS is unset: the production web app only. */
-export const DEFAULT_CORS_ORIGIN = 'https://fenzit.com';
+/**
+ * Used when CORS_ALLOWED_ORIGINS is unset: the production web app, plus the
+ * console's own host. The console is the same frontend served at
+ * console.fenzit.com, so it is a separate origin that must be allowed here —
+ * without it, sign-in and every console call fail CORS.
+ */
+export const DEFAULT_CORS_ORIGINS = [
+  'https://fenzit.com',
+  'https://console.fenzit.com',
+];
 
 /**
  * Reads CORS_ALLOWED_ORIGINS: a comma-separated list of exact origins
@@ -10,7 +18,7 @@ export const DEFAULT_CORS_ORIGIN = 'https://fenzit.com';
  * path, a trailing slash, a query, or `*` all fail the check.
  */
 export function parseCorsOrigins(raw: string | undefined): string[] {
-  const value = raw?.trim() ? raw : DEFAULT_CORS_ORIGIN;
+  const value = raw?.trim() ? raw : DEFAULT_CORS_ORIGINS.join(',');
   const origins = value
     .split(',')
     .map((origin) => origin.trim())
