@@ -108,7 +108,15 @@ export class OffCycleLineView {
   membershipId!: string;
 
   @ApiProperty({
-    description: 'The employee the line pays (or recovers from).',
+    format: 'uuid',
+    nullable: true,
+    description: "The employee's user id (for links and filters).",
+  })
+  employeeUserId!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description: 'The employee the extra payment pays (or recovers from).',
   })
   employeeName!: string | null;
 
@@ -134,6 +142,15 @@ export class OffCycleLineView {
   })
   status!: 'staged' | 'applied';
 
+  @ApiProperty({
+    description:
+      'True for a recovery (a negative amount), which always carries the employer-liability acknowledgment. False for an earning.',
+  })
+  acknowledged!: boolean;
+
   @ApiProperty({ description: 'When the line was staged.' })
   createdAt!: string;
+
+  @ApiProperty({ description: 'When the line was last changed.' })
+  updatedAt!: string;
 }

@@ -31,6 +31,8 @@ const adminUser: RequestUser = {
 const memberRow = {
   id: MEMBER_A,
   user_id: 'user-1',
+  role: 'employee',
+  status: 'active',
   users: { name: 'Asha Kumar' },
 };
 
@@ -44,7 +46,9 @@ const lineRow = (overrides: Record<string, unknown> = {}) => ({
   amount: '5000.00',
   tag: 'bonus',
   status: 'staged',
+  acknowledged: false,
   created_at: '2026-11-18T10:00:00.000Z',
+  updated_at: '2026-11-18T10:00:00.000Z',
   ...overrides,
 });
 
@@ -64,6 +68,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     firstPayrollMonth?: string | null;
     notRunnableReason?: string | null;
     lockRows?: Array<{ month: string }>;
+    factsLockedMonths?: string[];
+    salaryMonth?: string;
+    runRows?: Array<{ id: string }>;
     freshStatus?: string;
     freshMonth?: string;
     freshMembership?: string;
@@ -89,6 +96,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
         }
         if (s.includes('from public.payroll_month_locks')) {
           return Promise.resolve({ rows: opts.lockRows ?? [] });
+        }
+        if (s.includes('from public.payroll_runs')) {
+          return Promise.resolve({ rows: opts.runRows ?? [] });
         }
         if (
           s.startsWith('select') &&
@@ -146,12 +156,17 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       return Promise.resolve({ data: null, error: null });
     });
     const eqCalls: Array<[string, unknown]> = [];
+    const limitCalls: number[] = [];
     const from = jest.fn((table: string) => {
       const single = (result: { data: unknown; error: unknown }) => {
         const b: Record<string, unknown> = {};
-        for (const name of ['order', 'limit', 'lte', 'in']) {
+        for (const name of ['order', 'lte', 'in']) {
           b[name] = jest.fn(() => b);
         }
+        b['limit'] = jest.fn((n: number) => {
+          limitCalls.push(n);
+          return b;
+        });
         b['eq'] = jest.fn((col: string, val: unknown) => {
           eqCalls.push([col, val]);
           return b;
@@ -185,8 +200,16 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
           ? 'The first payroll month is 2026-09 — earlier months have no payroll history'
           : opts.notRunnableReason,
     });
+    const factsFn = jest.fn().mockResolvedValue({
+      today: opts.today ?? '2026-11-18',
+      firstSalaryMonth: '2026-09',
+      lockedMonths: new Set(opts.factsLockedMonths ?? []),
+      salaryMonth: opts.salaryMonth ?? '2026-10',
+      divisorConvention: 'fixed-26',
+    });
     const monthStatus = {
       monthStatus: monthStatusFn,
+      facts: factsFn,
     } as unknown as PayrollMonthStatusService;
 
     const service = new PayrollOffCycleService(
@@ -203,8 +226,10 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       from,
       monthStatus,
       monthStatusFn,
+      factsFn,
       tx,
       eqCalls,
+      limitCalls,
     };
   }
 
@@ -291,23 +316,21 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     expect(t.rpc).not.toHaveBeenCalled();
   });
 
-  it('refuses a future month — only the current open month or an earlier one', async () => {
-    const t = build({ today: '2026-11-18' });
-    const { status, body } = await errorOf(() =>
-      t.service.create(adminUser, createDto({ month: '2026-12' })),
-    );
-    expect(status).toBe(422);
-    expect(String(body['message'])).toContain('has not started yet');
-    expect(t.monthStatusFn).not.toHaveBeenCalled();
-  });
-
-  it('refuses a month before the first payroll month with the bound reason', async () => {
-    const t = build();
-    const { status, body } = await errorOf(() =>
-      t.service.create(adminUser, createDto({ month: '2026-08' })),
-    );
-    expect(status).toBe(422);
-    expect(String(body['message'])).toContain('first payroll month');
+  it('refuses any month except the salary month — before it and after it', async () => {
+    for (const month of ['2026-08', '2026-12']) {
+      const t = build({ salaryMonth: '2026-10' });
+      const { status, body } = await errorOf(() =>
+        t.service.create(adminUser, createDto({ month })),
+      );
+      expect(status).toBe(409);
+      expect(body['error_code']).toBe(ErrorCode.PAYROLL_NOT_SALARY_MONTH);
+      expect(String(body['message'])).toBe(
+        'Extra payments can only be added to October 2026',
+      );
+      expect(t.txQueries.some((c) => String(c[0]).startsWith('insert'))).toBe(
+        false,
+      );
+    }
   });
 
   it('refuses a membership that is not an active employee', async () => {
@@ -327,7 +350,7 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     );
     expect(status).toBe(422);
     expect(String(body['message'])).toContain(
-      'no salary structure is effective',
+      'has no salary set up for October 2026',
     );
     expect(t.rpc).not.toHaveBeenCalled();
   });
@@ -360,10 +383,15 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
   it('answers 409 DUPLICATE_RESOURCE on the (employee, month, label) unique race', async () => {
     const t = build({ insertReject: { code: '23505', message: 'unique' } });
     const { status, body } = await errorOf(() =>
-      t.service.create(adminUser, createDto()),
+      t.service.create(adminUser, createDto({ label: ' diwali bonus ' })),
     );
     expect(status).toBe(409);
     expect(body['error_code']).toBe(ErrorCode.DUPLICATE_RESOURCE);
+    // The copy the console renders verbatim: the name, the trimmed label and
+    // the month in words — never the old "off-cycle line" wording.
+    expect(body['message']).toBe(
+      'Asha Kumar already has an extra payment called "diwali bonus" for October 2026',
+    );
   });
 
   it('lists lines with joined employee names, newest first', async () => {
@@ -518,6 +546,33 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     expect(t.rpc).not.toHaveBeenCalled();
   });
 
+  it('refuses an amount past numeric(18,2) with a 422, not a database 500', async () => {
+    const t = build();
+    const { status, body } = await errorOf(() =>
+      t.service.create(adminUser, createDto({ amount: 1e17 })),
+    );
+    expect(status).toBe(422);
+    expect(String(body['message'])).toContain('too large');
+    expect(t.rpc).not.toHaveBeenCalled();
+  });
+
+  it('the PATCH month rule still refuses a future month (until 28-9)', async () => {
+    const t = build({
+      line: { data: lineRow({ month: '2026-10' }), error: null },
+      today: '2026-11-18',
+    });
+    const { status, body } = await errorOf(() =>
+      t.service.update(adminUser, LINE_ID, { month: '2026-12' }),
+    );
+    expect(status).toBe(422);
+    expect(String(body['message'])).toContain('has not started yet');
+    expect(
+      t.txQueries.some((c) =>
+        String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+      ),
+    ).toBe(false);
+  });
+
   it('the tenant-scope filter is present on every list read (cross-tenant isolation)', async () => {
     const t = build({
       list: { data: [lineRow()], error: null },
@@ -588,5 +643,162 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
         String(c[0]).startsWith('delete from public.payroll_off_cycle_lines'),
       ),
     ).toBe(false);
+  });
+
+  describe('the salary-month and run gates (28-7)', () => {
+    it.each(['queued', 'running'])(
+      'refuses an add while a %s run for the month exists — and writes nothing',
+      async () => {
+        const t = build({ runRows: [{ id: 'run-1' }] });
+        const { status, body } = await errorOf(() =>
+          t.service.create(adminUser, createDto()),
+        );
+        expect(status).toBe(409);
+        expect(body['error_code']).toBe(ErrorCode.PAYROLL_RUN_IN_PROGRESS);
+        expect(String(body['message'])).toContain(
+          'Payroll is running for October 2026',
+        );
+        // The predicate, not just "some run query ran": a completed run must
+        // never block, and a queued one must.
+        const runRead = t.txQueries.find((c) =>
+          String(c[0]).includes('from public.payroll_runs'),
+        );
+        expect(String(runRead?.[0])).toContain(
+          "status in ('queued', 'running')",
+        );
+        expect(runRead?.[1]).toEqual([TENANT, '2026-10']);
+        expect(t.txQueries.some((c) => String(c[0]).startsWith('insert'))).toBe(
+          false,
+        );
+        expect(t.rpc).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a completed run does not block the add', async () => {
+      const t = build({ runRows: [] });
+      await expect(
+        t.service.create(adminUser, createDto()),
+      ).resolves.toMatchObject({ label: 'Festival bonus' });
+    });
+
+    it('takes the month advisory key before reading payroll_runs, then inserts', async () => {
+      const t = build();
+      await t.service.create(adminUser, createDto());
+      const sqls = t.txQueries.map((c) => String(c[0]));
+      const keyAt = sqls.findIndex((s) => s.includes('pg_advisory_xact_lock'));
+      const runsAt = sqls.findIndex((s) =>
+        s.includes('from public.payroll_runs'),
+      );
+      const insertAt = sqls.findIndex((s) => s.startsWith('insert'));
+      expect(keyAt).toBeLessThan(runsAt);
+      expect(runsAt).toBeLessThan(insertAt);
+    });
+
+    it('a locked month answers "locked" before "not the salary month"', async () => {
+      const t = build({
+        salaryMonth: '2026-10',
+        factsLockedMonths: ['2026-09'],
+      });
+      const { status, body } = await errorOf(() =>
+        t.service.create(adminUser, createDto({ month: '2026-09' })),
+      );
+      expect(status).toBe(409);
+      expect(body['error_code']).toBe(ErrorCode.PAYROLL_MONTH_LOCKED);
+      expect(String(body['message'])).toBe('September 2026 is locked.');
+    });
+  });
+
+  describe('the employee gate names the person (28-7)', () => {
+    it.each([
+      ['invited', 'employee'],
+      ['active', 'company_admin'],
+      ['removed', 'employee'],
+    ])('refuses a %s %s membership by name', async (status, role) => {
+      const t = build({
+        member: { data: { ...memberRow, status, role }, error: null },
+      });
+      const { status: httpStatus, body } = await errorOf(() =>
+        t.service.create(adminUser, createDto()),
+      );
+      expect(httpStatus).toBe(422);
+      expect(String(body['message'])).toBe(
+        'Asha Kumar is not an active employee.',
+      );
+      expect(t.txQueries.some((c) => String(c[0]).startsWith('insert'))).toBe(
+        false,
+      );
+    });
+
+    it('an id outside the company gets the generic sentence, never a name or a 404', async () => {
+      const t = build({ member: { data: null, error: null } });
+      const { status, body } = await errorOf(() =>
+        t.service.create(adminUser, createDto({ membershipId: MEMBER_B })),
+      );
+      expect(status).toBe(422);
+      expect(String(body['message'])).toBe(
+        'This person is not an active employee.',
+      );
+    });
+
+    it('an unnamed employee still reads plainly in the refusal', async () => {
+      const t = build({
+        member: {
+          data: { ...memberRow, status: 'invited', users: null },
+          error: null,
+        },
+      });
+      const { body } = await errorOf(() =>
+        t.service.create(adminUser, createDto()),
+      );
+      expect(String(body['message'])).toBe(
+        'This employee is not an active employee.',
+      );
+    });
+  });
+
+  describe('the list read (28-7)', () => {
+    it('filters by one employee and carries the new view fields', async () => {
+      const t = build({
+        list: { data: [lineRow()], error: null },
+        member: { data: [memberRow], error: null },
+      });
+      const rows = await t.service.list(adminUser, '2026-12', MEMBER_A);
+      expect(t.eqCalls).toContainEqual(['membership_id', MEMBER_A]);
+      expect(rows[0]).toMatchObject({
+        employeeUserId: 'user-1',
+        acknowledged: false,
+        updatedAt: '2026-11-18T10:00:00.000Z',
+      });
+    });
+
+    it('a month read is uncapped — only the all-months read keeps the 200 cap', async () => {
+      const monthly = build({ list: { data: [], error: null } });
+      await monthly.service.list(adminUser, '2026-12');
+      expect(monthly.limitCalls).not.toContain(200);
+
+      const all = build({ list: { data: [], error: null } });
+      await all.service.list(adminUser);
+      expect(all.limitCalls).toContain(200);
+    });
+
+    it('another company’s membership id reads as an empty list, never their rows', async () => {
+      const t = build({
+        list: { data: [], error: null },
+        member: { data: [], error: null },
+      });
+      await expect(
+        t.service.list(adminUser, undefined, MEMBER_B),
+      ).resolves.toEqual([]);
+      expect(t.eqCalls).toContainEqual(['tenant_id', TENANT]);
+      expect(t.eqCalls).toContainEqual(['membership_id', MEMBER_B]);
+    });
+
+    it('a malformed month is refused before any read', async () => {
+      const t = build();
+      await expect(t.service.list(adminUser, '2026-13')).rejects.toMatchObject({
+        status: 422,
+      });
+      expect(t.limitCalls).toEqual([]);
+    });
   });
 });

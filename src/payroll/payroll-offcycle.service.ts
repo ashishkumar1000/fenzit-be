@@ -4,12 +4,12 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { PoolClient } from 'pg';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { payrollRunAdvisoryKey } from '../common/pg/advisory-keys';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { monthLabel } from '../common/month-label';
 import {
   CreateOffCycleLineDto,
   OffCycleLineView,
@@ -18,29 +18,35 @@ import {
 import { PayrollMonthStatusService } from './payroll-month-status.service';
 import { PayrollLockService } from './payroll-lock.service';
 import {
+  assertAddableMonth,
+  assertAmount,
+  assertEditableMonth,
+  assertLabel,
+  assertMonthShape,
+  assertMonthUnlocked,
+  assertNoRunInProgress,
+  loadActiveEmployee,
+} from './offcycle-validation';
+import {
+  employeeNames,
+  isUniqueViolation,
+  LINE_COLUMNS,
+  LineRow,
+  toView,
+} from './offcycle-rows';
+import {
   internalError,
   requireTenant,
   validationError,
   writeAuditRow,
 } from './payroll.helpers';
 
-interface LineRow {
-  id: string;
-  membership_id: string;
-  month: string;
-  label: string;
-  amount: string;
-  tag: string;
-  status: string;
-  created_at: string;
-}
-
 /**
  * The off-cycle staging surface (CAP-10, story 23-9): company admins add a
- * one-off line for a specific employee in an unlocked month — a positive
- * earning (bonus, arrear, correction; wage tag joins the PF base) or a
- * negative recovery (server-side employer-liability acknowledgment). A line
- * is staged until a run lands it on the month's payslips; a line the run
+ * one-off line for a specific employee in the current salary month (28-7) —
+ * a positive earning (bonus, arrear, correction; wage tag joins the PF base)
+ * or a negative recovery (server-side employer-liability acknowledgment). A
+ * line is staged until a run lands it on the month's payslips; a line the run
  * skips stays staged — orphaned, listed in the run summary and the lock
  * confirmation, re-targetable to any unlocked month (staged-only edits).
  *
@@ -68,13 +74,18 @@ export class PayrollOffCycleService {
     dto: CreateOffCycleLineDto,
   ): Promise<OffCycleLineView> {
     const tenantId = requireTenant(user);
-    this.assertAmount(dto.amount, dto.acknowledged === true);
-    this.assertLabel(dto.label);
-    const employee = await this.validateTarget(
-      user,
+    // Check order (28-7 D3/D4/D6): shape -> month rule -> employee -> then,
+    // inside the advisory-keyed tx: lock re-check -> run in progress -> insert.
+    assertAmount(dto.amount, dto.acknowledged === true);
+    assertLabel(dto.label);
+    assertMonthShape(dto.month);
+    assertAddableMonth(await this.monthStatus.facts(tenantId), dto.month);
+    const employee = await loadActiveEmployee(
+      this.supabaseFactory.createAdmin(),
+      this.logger,
       tenantId,
-      dto.month,
       dto.membershipId,
+      dto.month,
     );
 
     // The insert runs under the month's advisory key with the lock
@@ -85,12 +96,13 @@ export class PayrollOffCycleService {
           `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
           [payrollRunAdvisoryKey(tenantId, dto.month)],
         );
-        await this.assertMonthUnlocked(tx, tenantId, dto.month);
+        await assertMonthUnlocked(tx, tenantId, dto.month);
+        await assertNoRunInProgress(tx, tenantId, dto.month);
         const res = await tx.query<LineRow>(
           `insert into public.payroll_off_cycle_lines
            (tenant_id, membership_id, month, label, amount, tag, acknowledged, created_by)
          values ($1::uuid, $2::uuid, $3, btrim($4), $5, $6, $7, $8::uuid)
-         returning id, membership_id, month, label, amount, tag, status, created_at`,
+         returning ${LINE_COLUMNS}`,
           [
             tenantId,
             dto.membershipId,
@@ -103,16 +115,15 @@ export class PayrollOffCycleService {
           ],
         );
         if (res.rows.length === 0) {
-          throw internalError('Failed to stage the off-cycle line');
+          throw internalError('Failed to add the extra payment');
         }
         return res.rows[0];
       })
       .catch((e: unknown) => {
-        if (this.isUniqueViolation(e)) {
+        if (isUniqueViolation(e)) {
           throw new ConflictException({
             error_code: ErrorCode.DUPLICATE_RESOURCE,
-            message:
-              'An off-cycle line with this label already exists for this employee and month',
+            message: `${employee.name ?? 'This employee'} already has an extra payment called "${dto.label.trim()}" for ${monthLabel(dto.month)}`,
           });
         }
         throw e;
@@ -130,45 +141,49 @@ export class PayrollOffCycleService {
         targetUser: employee.userId,
         details: {
           month: dto.month,
-          label: dto.label,
+          label: dto.label.trim(),
           amount: dto.amount,
           tag: dto.tag ?? 'bonus',
           acknowledged: dto.amount < 0,
         },
       },
     );
-    return this.toView(created, employee.name);
+    return toView(created, employee);
   }
 
-  async list(user: RequestUser, month?: string): Promise<OffCycleLineView[]> {
+  async list(
+    user: RequestUser,
+    month?: string,
+    membershipId?: string,
+  ): Promise<OffCycleLineView[]> {
     const tenantId = requireTenant(user);
-    let query = this.supabaseFactory
-      .createAdmin()
+    const admin = this.supabaseFactory.createAdmin();
+    let query = admin
       .from('payroll_off_cycle_lines')
-      .select(
-        'id, membership_id, month, label, amount, tag, status, created_at',
-      )
+      .select(LINE_COLUMNS)
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(200);
+      .order('id', { ascending: false });
+    if (membershipId) query = query.eq('membership_id', membershipId);
     if (month) {
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-        throw validationError('month must be a real month written as YYYY-MM');
-      }
-      query = query.eq('month', month);
+      assertMonthShape(month); // one month rule for every read and write
+      query = query.eq('month', month); // a month read is uncapped (XP-1 F-8)
+    } else {
+      query = query.limit(200); // the all-months read keeps its cap
     }
     const { data, error } = await query;
     if (error) {
-      this.logger.error('Failed to read the off-cycle lines:', { error });
-      throw internalError('Failed to load the off-cycle lines');
+      this.logger.error('Failed to read the extra payments:', { error });
+      throw internalError('Failed to load the extra payments');
     }
     const rows = (data ?? []) as unknown as LineRow[];
-    const names = await this.employeeNames(
+    const names = await employeeNames(
+      admin,
+      this.logger,
       tenantId,
       rows.map((r) => r.membership_id),
     );
-    return rows.map((r) => this.toView(r, names.get(r.membership_id) ?? null));
+    return rows.map((r) => toView(r, names.get(r.membership_id) ?? null));
   }
 
   /**
@@ -186,9 +201,7 @@ export class PayrollOffCycleService {
     const admin = this.supabaseFactory.createAdmin();
     const { data: line, error } = await admin
       .from('payroll_off_cycle_lines')
-      .select(
-        'id, membership_id, month, label, amount, tag, status, created_at',
-      )
+      .select(LINE_COLUMNS)
       .eq('id', id)
       .eq('tenant_id', tenantId)
       .maybeSingle<LineRow>();
@@ -219,13 +232,15 @@ export class PayrollOffCycleService {
     const amount = dto.amount ?? Number(line.amount);
     const acknowledged =
       dto.acknowledged === true || (dto.amount === undefined && amount < 0);
-    this.assertAmount(amount, acknowledged);
-    this.assertLabel(dto.label);
-    const employee = await this.validateTarget(
-      user,
+    assertAmount(amount, acknowledged);
+    assertLabel(dto.label);
+    await assertEditableMonth(this.pg, this.monthStatus, user, tenantId, month);
+    const employee = await loadActiveEmployee(
+      admin,
+      this.logger,
       tenantId,
-      month,
       membershipId,
+      month,
     );
 
     // Both months the edit touches, keyed in sorted order (no deadlock),
@@ -273,13 +288,13 @@ export class PayrollOffCycleService {
               'This line was re-targeted while you were editing it — reload it and try again',
           });
         }
-        await this.assertMonthUnlocked(tx, tenantId, month);
+        await assertMonthUnlocked(tx, tenantId, month);
         const res = await tx.query<LineRow>(
           `update public.payroll_off_cycle_lines
             set membership_id = $2::uuid, month = $3, label = btrim($4),
                 amount = $5, tag = $6, acknowledged = $7, updated_at = now()
           where id = $1::uuid and tenant_id = $8::uuid
-          returning id, membership_id, month, label, amount, tag, status, created_at`,
+          returning ${LINE_COLUMNS}`,
           [
             id,
             membershipId,
@@ -300,7 +315,7 @@ export class PayrollOffCycleService {
         return res.rows[0];
       })
       .catch((e: unknown) => {
-        if (this.isUniqueViolation(e)) {
+        if (isUniqueViolation(e)) {
           throw new ConflictException({
             error_code: ErrorCode.DUPLICATE_RESOURCE,
             message:
@@ -339,7 +354,7 @@ export class PayrollOffCycleService {
         },
       },
     );
-    return this.toView(updated, employee.name);
+    return toView(updated, employee);
   }
 
   /**
@@ -377,7 +392,7 @@ export class PayrollOffCycleService {
         `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
         [payrollRunAdvisoryKey(tenantId, line.month)],
       );
-      await this.assertMonthUnlocked(tx, tenantId, line.month);
+      await assertMonthUnlocked(tx, tenantId, line.month);
       const res = await tx.query<{ id: string }>(
         `delete from public.payroll_off_cycle_lines
           where id = $1::uuid and tenant_id = $2::uuid and status = 'staged'
@@ -410,190 +425,5 @@ export class PayrollOffCycleService {
         },
       },
     );
-  }
-
-  /** Zero rejected; a negative line is a recovery and needs the
-   *  employer-liability acknowledgment — enforced server-side. A label that
-   *  trims to nothing would die on the DDL's btrim check as an unmapped
-   *  23514 — refuse it here in plain English. */
-  private assertAmount(amount: number, acknowledged: boolean): void {
-    // IsNumber accepts NaN and JSON's 1e999 (Infinity) — neither is money.
-    if (!Number.isFinite(amount)) {
-      throw validationError('amount must be a real number');
-    }
-    if (amount === 0) {
-      throw validationError(
-        'an off-cycle amount cannot be zero — use a positive earning or a negative recovery',
-      );
-    }
-    if (amount < 0 && !acknowledged) {
-      throw validationError(
-        'a negative (recovery) line needs the employer-liability acknowledgment — confirm you accept the liability before saving it',
-      );
-    }
-  }
-
-  private assertLabel(label: string | undefined): void {
-    if (label !== undefined && label.trim().length === 0) {
-      throw validationError('label is required');
-    }
-  }
-
-  /** The shared month + employee validation: the current open month or an
-   *  earlier unlocked month within the runnable bound; the employee an
-   *  ACTIVE employee-role membership with an effective structure for the
-   *  month (month-start resolution, the same read the run engine uses). */
-  private async validateTarget(
-    user: RequestUser,
-    tenantId: string,
-    month: string,
-    membershipId: string,
-  ): Promise<{ userId: string; name: string | null }> {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-      throw validationError('month must be a real month written as YYYY-MM');
-    }
-    const today = await this.tenantToday(tenantId);
-    if (month > today.slice(0, 7)) {
-      throw validationError(
-        `${month} has not started yet — off-cycle lines target the current open month or an earlier one`,
-      );
-    }
-    const status = await this.monthStatus.monthStatus(user, month);
-    if (status.firstPayrollMonth !== null && month < status.firstPayrollMonth) {
-      throw validationError(status.notRunnableReason ?? '');
-    }
-
-    const admin = this.supabaseFactory.createAdmin();
-    const { data: membership, error: memberError } = await admin
-      .from('memberships')
-      .select('id, user_id, users!memberships_user_id_fkey(name)')
-      .eq('id', membershipId)
-      .eq('tenant_id', tenantId)
-      .eq('role', 'employee')
-      .eq('status', 'active')
-      .maybeSingle<{
-        id: string;
-        user_id: string;
-        users: { name: string | null } | null;
-      }>();
-    if (memberError) {
-      this.logger.error('Failed to read the membership:', {
-        error: memberError,
-      });
-      throw internalError('Failed to stage the off-cycle line');
-    }
-    if (!membership) {
-      throw validationError(
-        'the employee must be an active employee of your company',
-      );
-    }
-    const { data: structure, error: structureError } = await admin
-      .from('salary_structures')
-      .select('effective_from')
-      .eq('membership_id', membershipId)
-      .eq('tenant_id', tenantId)
-      .lte('effective_from', `${month}-01`)
-      .order('effective_from', { ascending: false })
-      .limit(1);
-    if (structureError) {
-      this.logger.error('Failed to read the salary structures:', {
-        error: structureError,
-      });
-      throw internalError('Failed to stage the off-cycle line');
-    }
-    if (
-      !structure ||
-      (structure as Array<{ effective_from: string }>).length === 0
-    ) {
-      throw validationError(
-        `no salary structure is effective for ${month} — set one up first`,
-      );
-    }
-    const nameRow = membership as unknown as {
-      user_id: string;
-      users: { name: string | null } | null;
-    };
-    return { userId: nameRow.user_id, name: nameRow.users?.name ?? null };
-  }
-
-  /** The lock re-check, under the advisory key (the lock service takes the
-   *  same key for its decide+insert, so this cannot read stale). */
-  private async assertMonthUnlocked(
-    tx: PoolClient,
-    tenantId: string,
-    month: string,
-  ): Promise<void> {
-    const res = await tx.query<{ month: string }>(
-      `select month from public.payroll_month_locks
-        where tenant_id = $1::uuid and month = $2`,
-      [tenantId, month],
-    );
-    if (res.rows.length > 0) {
-      throw new ConflictException({
-        error_code: ErrorCode.PAYROLL_MONTH_LOCKED,
-        message: `${month} is locked for payroll — off-cycle lines cannot target it`,
-      });
-    }
-  }
-
-  private async employeeNames(
-    tenantId: string,
-    membershipIds: string[],
-  ): Promise<Map<string, string | null>> {
-    if (membershipIds.length === 0) return new Map();
-    const { data, error } = await this.supabaseFactory
-      .createAdmin()
-      .from('memberships')
-      .select('id, users!memberships_user_id_fkey(name)')
-      .eq('tenant_id', tenantId)
-      .in('id', membershipIds);
-    if (error) {
-      this.logger.error('Failed to read the membership names:', { error });
-      return new Map();
-    }
-    const names = new Map<string, string | null>();
-    for (const row of (data ?? []) as unknown as Array<{
-      id: string;
-      users: { name: string | null } | null;
-    }>) {
-      names.set(row.id, row.users?.name ?? null);
-    }
-    return names;
-  }
-
-  private async tenantToday(tenantId: string): Promise<string> {
-    return this.pg.withTransaction(async (tx) => {
-      const res = await tx.query<{ today: string }>(
-        `select coalesce(
-           (select (now() at time zone (select timezone from public.tenants
-                     where id = $1::uuid))::date::text),
-           (select (now() at time zone 'UTC')::date::text)
-         ) as today`,
-        [tenantId],
-      );
-      return res.rows[0]?.today ?? '';
-    });
-  }
-
-  private isUniqueViolation(e: unknown): boolean {
-    return (
-      typeof e === 'object' &&
-      e !== null &&
-      (e as { code?: string }).code === '23505'
-    );
-  }
-
-  private toView(row: LineRow, employeeName: string | null): OffCycleLineView {
-    return {
-      id: row.id,
-      membershipId: row.membership_id,
-      employeeName,
-      month: row.month,
-      label: row.label,
-      amount: Number(row.amount),
-      tag: row.tag as 'wage' | 'bonus',
-      status: row.status as 'staged' | 'applied',
-      createdAt: row.created_at,
-    };
   }
 }

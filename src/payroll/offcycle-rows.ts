@@ -1,0 +1,90 @@
+import type { Logger } from '@nestjs/common';
+import type { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
+import type { OffCycleLineView } from './dto/payroll-offcycle.dto';
+
+/** One row of payroll_off_cycle_lines as the API reads it. */
+export interface LineRow {
+  id: string;
+  membership_id: string;
+  month: string;
+  label: string;
+  amount: string;
+  tag: string;
+  status: string;
+  acknowledged: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmployeeRef {
+  userId: string;
+  name: string | null;
+}
+
+/** The one column list for add, list and update (select and RETURNING). */
+export const LINE_COLUMNS =
+  'id, membership_id, month, label, amount, tag, status, acknowledged, created_at, updated_at';
+
+export function isUniqueViolation(e: unknown): boolean {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { code?: string }).code === '23505'
+  );
+}
+
+export function toView(
+  row: LineRow,
+  employee: EmployeeRef | null,
+): OffCycleLineView {
+  return {
+    id: row.id,
+    membershipId: row.membership_id,
+    employeeName: employee?.name ?? null,
+    employeeUserId: employee?.userId ?? null,
+    month: row.month,
+    label: row.label,
+    amount: Number(row.amount),
+    tag: row.tag as 'wage' | 'bonus',
+    status: row.status as 'staged' | 'applied',
+    acknowledged: row.acknowledged,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** Names and user ids for the lines' employees, in one tenant-scoped read. */
+export async function employeeNames(
+  admin: ReturnType<SupabaseClientFactory['createAdmin']>,
+  logger: Logger,
+  tenantId: string,
+  membershipIds: string[],
+): Promise<Map<string, EmployeeRef>> {
+  if (membershipIds.length === 0) return new Map();
+  const names = new Map<string, EmployeeRef>();
+  // A month read is uncapped, so the id list can be long: de-duplicate, and
+  // read in chunks so one request never builds a URL past proxy limits.
+  const unique = [...new Set(membershipIds)];
+  for (let i = 0; i < unique.length; i += 100) {
+    const { data, error } = await admin
+      .from('memberships')
+      .select('id, user_id, users!memberships_user_id_fkey(name)')
+      .eq('tenant_id', tenantId)
+      .in('id', unique.slice(i, i + 100));
+    if (error) {
+      logger.error('Failed to read the membership names:', { error });
+      return new Map();
+    }
+    for (const row of (data ?? []) as unknown as Array<{
+      id: string;
+      user_id: string;
+      users: { name: string | null } | null;
+    }>) {
+      names.set(row.id, {
+        userId: row.user_id,
+        name: row.users?.name ?? null,
+      });
+    }
+  }
+  return names;
+}

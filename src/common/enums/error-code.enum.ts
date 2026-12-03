@@ -165,14 +165,17 @@ export enum ErrorCode {
    *  run (no run at all, or only failed ones, so zero payslips exist). Run
    *  payroll first. */
   PAYROLL_MONTH_NOT_RUN = 'PAYROLL_MONTH_NOT_RUN',
-  /** The payroll month cannot be locked while a run for it is queued or
-   *  running (409) — the lock would freeze payslips the run is about to
-   *  replace. Wait for the run to finish, then lock. */
+  /** A run for this payroll month is queued or running (409). Locking the
+   *  month is refused (it would freeze payslips the run is about to replace),
+   *  and so is adding an extra payment to it (story 28-7; edit and cancel
+   *  follow in 28-9). Wait for the run to finish, then try again. */
   PAYROLL_RUN_IN_PROGRESS = 'PAYROLL_RUN_IN_PROGRESS',
   /** The month is not the company's salary month (409). Either an earlier
    *  month is still open ("Lock October first"), or the month was paid
    *  outside Fenzit, before the first salary month. One month at a time
-   *  (28-3). */
+   *  (28-3). Since 28-7 the add route also refuses extra payments for any
+   *  other month ("Extra payments can only be added to {Month}"); the edit
+   *  and cancel gates follow in 28-9. */
   PAYROLL_NOT_SALARY_MONTH = 'PAYROLL_NOT_SALARY_MONTH',
   /** The month has not ended yet in company time (409): "You can run
    *  December from 1 January" (28-3). */
