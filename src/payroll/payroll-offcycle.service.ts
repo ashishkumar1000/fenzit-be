@@ -25,7 +25,9 @@ import {
   assertMonthShape,
   assertMonthUnlocked,
   assertNoRunInProgress,
+  assertRecoveryFits,
   loadActiveEmployee,
+  storedTag,
 } from './offcycle-validation';
 import {
   employeeNames,
@@ -98,6 +100,13 @@ export class PayrollOffCycleService {
         );
         await assertMonthUnlocked(tx, tenantId, dto.month);
         await assertNoRunInProgress(tx, tenantId, dto.month);
+        // Only a recovery can break the limit; a positive add never worsens
+        // an existing breach (28-8 D2).
+        if (dto.amount < 0) {
+          await assertRecoveryFits(tx, tenantId, dto.membershipId, dto.month, {
+            add: [{ amount: dto.amount }],
+          });
+        }
         const res = await tx.query<LineRow>(
           `insert into public.payroll_off_cycle_lines
            (tenant_id, membership_id, month, label, amount, tag, acknowledged, created_by)
@@ -109,7 +118,7 @@ export class PayrollOffCycleService {
             dto.month,
             dto.label,
             dto.amount.toFixed(2),
-            dto.tag ?? 'bonus',
+            storedTag(dto.amount, dto.tag),
             dto.amount < 0,
             user.userId,
           ],
@@ -143,7 +152,7 @@ export class PayrollOffCycleService {
           month: dto.month,
           label: dto.label.trim(),
           amount: dto.amount,
-          tag: dto.tag ?? 'bonus',
+          tag: storedTag(dto.amount, dto.tag),
           acknowledged: dto.amount < 0,
         },
       },
@@ -261,8 +270,12 @@ export class PayrollOffCycleService {
           status: string;
           month: string;
           membership_id: string;
+          amount: string;
+          tag: string;
+          label: string;
         }>(
-          `select status, month, membership_id from public.payroll_off_cycle_lines
+          `select status, month, membership_id, amount::text as amount, tag, label
+          from public.payroll_off_cycle_lines
           where id = $1::uuid and tenant_id = $2::uuid for update`,
           [id, tenantId],
         );
@@ -273,6 +286,8 @@ export class PayrollOffCycleService {
           });
         }
         const freshRow = fresh.rows[0];
+        const freshAmount = Number(freshRow.amount);
+        const freshTag = freshRow.tag as 'wage' | 'bonus';
         if (freshRow.status !== 'staged') {
           throw validationError(
             'This line already sits on its month payslips — stage a new line for any further change',
@@ -289,6 +304,50 @@ export class PayrollOffCycleService {
           });
         }
         await assertMonthUnlocked(tx, tenantId, month);
+        // Recovery rules (28-8): validate the RESULT from the fresh, locked
+        // row, never the stale pre-tx copy.
+        const resultAmount = dto.amount ?? freshAmount;
+        const sameSlot =
+          membershipId === freshRow.membership_id && month === freshRow.month;
+        if (!(sameSlot && resultAmount === freshAmount)) {
+          if (
+            resultAmount < 0 ||
+            (sameSlot && freshAmount > 0 && resultAmount < freshAmount)
+          ) {
+            await assertRecoveryFits(tx, tenantId, membershipId, month, {
+              excludeLineId: id,
+              add: [{ amount: resultAmount }],
+            });
+          }
+          if (!sameSlot && freshAmount > 0) {
+            // A positive line leaves its source: the source's recoveries may
+            // no longer fit its lower gross. A locked or now-inactive source
+            // is never blocked (the orphan and wrong-employee remedies).
+            const sourceLock = await tx.query<{ month: string }>(
+              `select month from public.payroll_month_locks
+                where tenant_id = $1::uuid and month = $2`,
+              [tenantId, freshRow.month],
+            );
+            const sourceEmployee = await tx.query<{ id: string }>(
+              `select id from public.memberships
+                where id = $1::uuid and tenant_id = $2::uuid
+                  and role = 'employee' and status = 'active'`,
+              [freshRow.membership_id, tenantId],
+            );
+            if (
+              sourceLock.rows.length === 0 &&
+              sourceEmployee.rows.length > 0
+            ) {
+              await assertRecoveryFits(
+                tx,
+                tenantId,
+                freshRow.membership_id,
+                freshRow.month,
+                { excludeLineId: id },
+              );
+            }
+          }
+        }
         const res = await tx.query<LineRow>(
           `update public.payroll_off_cycle_lines
             set membership_id = $2::uuid, month = $3, label = btrim($4),
@@ -299,10 +358,10 @@ export class PayrollOffCycleService {
             id,
             membershipId,
             month,
-            dto.label ?? line.label,
-            amount.toFixed(2),
-            dto.tag ?? line.tag,
-            amount < 0,
+            dto.label ?? freshRow.label,
+            resultAmount.toFixed(2),
+            storedTag(resultAmount, dto.tag ?? freshTag),
+            resultAmount < 0,
             tenantId,
           ],
         );

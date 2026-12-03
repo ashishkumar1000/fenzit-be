@@ -36,7 +36,7 @@ export class CreateOffCycleLineDto {
   @ApiProperty({
     example: 5000,
     description:
-      'Positive = earning (bonus, arrear, correction); negative = recovery (needs the employer-liability acknowledgment); never zero.',
+      'Positive = earning (bonus, arrear, correction); negative = recovery (needs the employer-liability acknowledgment); never zero. A recovery cannot be more than the employee’s pay for the month (structure total plus the month’s earnings, staged and applied lines both counted); the refusal says the most that can be recovered.',
   })
   @IsNumber(
     { maxDecimalPlaces: 2 },
@@ -44,7 +44,12 @@ export class CreateOffCycleLineDto {
   )
   amount!: number;
 
-  @ApiProperty({ enum: ['wage', 'bonus'], default: 'bonus' })
+  @ApiProperty({
+    enum: ['wage', 'bonus'],
+    default: 'bonus',
+    description:
+      'Treatment of an earning: wage = salary owed from an earlier month (PF applies), bonus = no PF. Ignored on a negative amount: a recovery is always stored as bonus.',
+  })
   @IsOptional()
   @IsIn(['wage', 'bonus'])
   tag?: 'wage' | 'bonus';
@@ -81,7 +86,12 @@ export class UpdateOffCycleLineDto {
   })
   label?: string;
 
-  @ApiProperty({ required: false, example: 5000 })
+  @ApiProperty({
+    required: false,
+    example: 5000,
+    description:
+      'A recovery cannot be more than the employee’s pay for the month (structure total plus the month’s earnings, staged and applied lines both counted); the refusal says the most that can be recovered.',
+  })
   @IsOptional()
   @IsNumber(
     { maxDecimalPlaces: 2 },
@@ -89,12 +99,22 @@ export class UpdateOffCycleLineDto {
   )
   amount?: number;
 
-  @ApiProperty({ required: false, enum: ['wage', 'bonus'] })
+  @ApiProperty({
+    required: false,
+    enum: ['wage', 'bonus'],
+    description:
+      'Treatment of an earning: wage = salary owed from an earlier month (PF applies), bonus = no PF. Ignored on a negative amount: a recovery is always stored as bonus.',
+  })
   @IsOptional()
   @IsIn(['wage', 'bonus'])
   tag?: 'wage' | 'bonus';
 
-  @ApiProperty({ required: false, default: false })
+  @ApiProperty({
+    required: false,
+    default: false,
+    description:
+      'Required for a NEW negative amount; an edit that leaves a recovery’s amount unchanged keeps its stored acknowledgment and does not re-ask.',
+  })
   @IsOptional()
   @IsBoolean()
   acknowledged?: boolean;
@@ -132,7 +152,11 @@ export class OffCycleLineView {
   })
   amount!: number;
 
-  @ApiProperty({ enum: ['wage', 'bonus'] })
+  @ApiProperty({
+    enum: ['wage', 'bonus'],
+    description:
+      'A recovery is always stored as bonus; an earning keeps the requested tag.',
+  })
   tag!: 'wage' | 'bonus';
 
   @ApiProperty({

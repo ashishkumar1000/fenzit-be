@@ -187,6 +187,12 @@ export enum ErrorCode {
   /** The wage divisor was changed after the month's last run (409): run
    *  the month again, then lock (story 28-4). */
   PAYROLL_DIVISOR_CHANGED = 'PAYROLL_DIVISOR_CHANGED',
+  /** A recovery (negative extra payment) is bigger than the employee's pay
+   *  for the month (422, story 28-8): the structure's monthly total plus
+   *  the month's earnings. The message carries the most that can be
+   *  recovered. Unlike the rest of this block it is a valid-shape business
+   *  refusal, not a 409 state conflict. */
+  RECOVERY_MORE_THAN_PAY = 'RECOVERY_MORE_THAN_PAY',
   // Leave accrual (23-13)
   /** The request needs more days of this type than the derived balance
    *  holds (422); the message carries both numbers. */

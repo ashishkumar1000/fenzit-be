@@ -57,7 +57,7 @@ export class PayrollOffCycleController {
   @ApiResponse({
     status: 422,
     description:
-      'Zero amount, unacknowledged negative, malformed month, no salary set up for the month, or not an active employee',
+      'Zero amount, unacknowledged negative, malformed month, no salary set up for the month, not an active employee, RECOVERY_MORE_THAN_PAY (a recovery bigger than the month’s pay), or the salary could not be worked out',
   })
   @ApiResponse({
     status: 409,
@@ -107,7 +107,7 @@ export class PayrollOffCycleController {
   @ApiResponse({
     status: 422,
     description:
-      'The line is applied, or the edited amount is an unacknowledged negative',
+      'The line is applied, the edited amount is an unacknowledged negative, RECOVERY_MORE_THAN_PAY (the change would leave recoveries bigger than the month’s pay), or the salary could not be worked out',
   })
   @ApiResponse({
     status: 409,

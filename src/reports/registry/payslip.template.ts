@@ -1,6 +1,7 @@
 import type { Content } from 'pdfmake/interfaces';
 import { BadRequestException } from '@nestjs/common';
 import { ErrorCode } from '../../common/enums/error-code.enum';
+import { formatInr } from '../../common/format-inr';
 import {
   brand,
   gray,
@@ -63,14 +64,6 @@ function margins(
   d: number,
 ): [number, number, number, number] {
   return [a, b, c, d];
-}
-
-/** ₹ with Indian digit grouping — the slip's every money cell. */
-function inr(amount: number): string {
-  return amount.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
 }
 
 /** A day count as the leave table's every cell — plain, no ₹ grouping
@@ -187,20 +180,20 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
   );
 
   const deductionRows = [
-    ['Employee PF contribution', inr(Number(slip.pf_employee))],
-    ['ESI', inr(esiAmount)],
-    ['TDS (income tax)', inr(Number(slip.tds))],
+    ['Employee PF contribution', formatInr(Number(slip.pf_employee))],
+    ['ESI', formatInr(esiAmount)],
+    ['TDS (income tax)', formatInr(Number(slip.tds))],
     ...otherLines.map((line) => [
       deductionLabel(line.source),
-      inr(Number(line.amount)),
+      formatInr(Number(line.amount)),
     ]),
-    ['Total deductions', inr(Number(slip.total_deductions))],
+    ['Total deductions', formatInr(Number(slip.total_deductions))],
   ];
 
   // -- wage-rate break-up ----------------------------------------------
   const earningRows = slip.earning_lines.map((line) => [
     line.name,
-    inr(Number(line.amount)),
+    formatInr(Number(line.amount)),
   ]);
 
   // -- leave balances (23-13) -------------------------------------------
@@ -310,7 +303,7 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
         [
           { text: 'Gross wages payable', bold: true, fontSize: 9.5 },
           {
-            text: inr(Number(slip.gross_earnings)),
+            text: formatInr(Number(slip.gross_earnings)),
             bold: true,
             fontSize: 9.5,
             alignment: 'right',
@@ -384,7 +377,7 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
               fillColor: brand.primary,
             },
             {
-              text: `₹${inr(Number(slip.net_wages))}`,
+              text: `₹${formatInr(Number(slip.net_wages))}`,
               bold: true,
               fontSize: 11,
               color: gray[0],

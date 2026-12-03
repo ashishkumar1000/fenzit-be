@@ -26,17 +26,18 @@ export function assertAmount(amount: number, acknowledged: boolean): void {
   }
   if (amount === 0) {
     throw validationError(
-      'an off-cycle amount cannot be zero — use a positive earning or a negative recovery',
+      'An extra payment cannot be ₹0. Use a positive amount to pay, or a negative amount to recover.',
     );
   }
-  // numeric(18,2) tops out at 99,999,999,999,999.99; beyond it Postgres
-  // raises 22003, which would surface as a 500 instead of a plain refusal.
-  if (Math.abs(amount) > 99_999_999_999_999.99) {
+  // numeric(18,2) tops out at 99,999,999,999,999.99, but a rupee amount past
+  // ₹10,00,000,00,000 (one lakh crore) times 100 leaves the safe-integer
+  // range the recovery maths relies on. Refuse it here, never in the DB.
+  if (Math.abs(amount) > 1_000_000_000_000) {
     throw validationError('amount is too large');
   }
   if (amount < 0 && !acknowledged) {
     throw validationError(
-      'a negative (recovery) line needs the employer-liability acknowledgment — confirm you accept the liability before saving it',
+      'To recover money, confirm that the company takes responsibility for this deduction.',
     );
   }
 }
@@ -218,3 +219,11 @@ export async function assertNoRunInProgress(
     });
   }
 }
+
+// The recovery rules live in their own module to keep this file small;
+// re-exported here so every consumer imports the same names from one place.
+export {
+  assertRecoveryFits,
+  storedTag,
+  type RecoveryFit,
+} from './offcycle-recovery';

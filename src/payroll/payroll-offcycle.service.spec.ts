@@ -71,6 +71,14 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     factsLockedMonths?: string[];
     salaryMonth?: string;
     runRows?: Array<{ id: string }>;
+    positivePaise?: number;
+    recoveryPaise?: number;
+    recoveryCount?: number;
+    structureRows?: Array<{ effective_from: string; lines: unknown[] }>;
+    freshAmount?: string;
+    freshTag?: string;
+    freshLabel?: string;
+    sourceEmployeeActive?: boolean;
     freshStatus?: string;
     freshMonth?: string;
     freshMembership?: string;
@@ -95,10 +103,41 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
           });
         }
         if (s.includes('from public.payroll_month_locks')) {
-          return Promise.resolve({ rows: opts.lockRows ?? [] });
+          return Promise.resolve({
+            rows: (opts.lockRows ?? []).filter((r) => r.month === params?.[1]),
+          });
         }
         if (s.includes('from public.payroll_runs')) {
           return Promise.resolve({ rows: opts.runRows ?? [] });
+        }
+        if (s.startsWith('select') && s.includes('positive_paise')) {
+          return Promise.resolve({
+            rows: [
+              {
+                positive_paise: String(opts.positivePaise ?? 0),
+                recovery_paise: String(opts.recoveryPaise ?? 0),
+                recovery_count: opts.recoveryCount ?? 0,
+              },
+            ],
+          });
+        }
+        if (
+          s.startsWith('select') &&
+          s.includes('from public.salary_structures')
+        ) {
+          return Promise.resolve({
+            rows: opts.structureRows ?? [
+              {
+                effective_from: '2026-09-01',
+                lines: [{ componentId: 'basic', amount: '35000.00' }],
+              },
+            ],
+          });
+        }
+        if (s.startsWith('select') && s.includes('from public.memberships')) {
+          return Promise.resolve({
+            rows: [{ id: MEMBER_A, name: 'Asha Kumar' }],
+          });
         }
         if (
           s.startsWith('select') &&
@@ -112,6 +151,16 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
                       status: opts.freshStatus,
                       month: opts.freshMonth ?? '2026-10',
                       membership_id: opts.freshMembership ?? MEMBER_A,
+                      amount:
+                        opts.freshAmount ??
+                        (opts.line?.data as { amount?: string } | null)
+                          ?.amount ??
+                        '5000.00',
+                      tag: opts.freshTag ?? 'bonus',
+                      label:
+                        opts.freshLabel ??
+                        (opts.line?.data as { label?: string } | null)?.label ??
+                        'Festival bonus',
                     },
                   ]
                 : [],
@@ -270,7 +319,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       t.service.create(adminUser, createDto({ amount: 0 })),
     );
     expect(status).toBe(422);
-    expect(String(body['message'])).toContain('cannot be zero');
+    expect(String(body['message'])).toBe(
+      'An extra payment cannot be ₹0. Use a positive amount to pay, or a negative amount to recover.',
+    );
     expect(t.txQueries.some((c) => String(c[0]).startsWith('insert'))).toBe(
       false,
     );
@@ -283,7 +334,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       t.service.create(adminUser, createDto({ amount: -1200 })),
     );
     expect(status).toBe(422);
-    expect(String(body['message'])).toContain('employer-liability');
+    expect(String(body['message'])).toBe(
+      'To recover money, confirm that the company takes responsibility for this deduction.',
+    );
     expect(t.rpc).not.toHaveBeenCalled();
   });
 
@@ -475,7 +528,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       t.service.update(adminUser, LINE_ID, { amount: -100 }),
     );
     expect(status).toBe(422);
-    expect(String(body['message'])).toContain('employer-liability');
+    expect(String(body['message'])).toBe(
+      'To recover money, confirm that the company takes responsibility for this deduction.',
+    );
     expect(t.rpc).not.toHaveBeenCalled();
   });
 
@@ -531,7 +586,9 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       t.service.update(adminUser, LINE_ID, { amount: -100 }),
     );
     expect(status).toBe(422);
-    expect(String(body['message'])).toContain('employer-liability');
+    expect(String(body['message'])).toBe(
+      'To recover money, confirm that the company takes responsibility for this deduction.',
+    );
   });
 
   it('refuses NaN and Infinity — IsNumber alone lets them through', async () => {
@@ -753,6 +810,214 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       expect(String(body['message'])).toBe(
         'This employee is not an active employee.',
       );
+    });
+  });
+
+  describe('recovery rules (28-8)', () => {
+    const tinySalary = {
+      structureRows: [
+        {
+          effective_from: '2026-09-01',
+          lines: [{ componentId: 'basic', amount: '100.00' }],
+        },
+      ],
+    };
+
+    it('refuses a recovery bigger than the month’s pay and writes nothing', async () => {
+      const t = build(tinySalary);
+      const { status, body } = await errorOf(() =>
+        t.service.create(
+          adminUser,
+          createDto({ amount: -101, acknowledged: true }),
+        ),
+      );
+      expect(status).toBe(422);
+      expect(body['error_code']).toBe(ErrorCode.RECOVERY_MORE_THAN_PAY);
+      expect(t.txQueries.some((c) => String(c[0]).startsWith('insert'))).toBe(
+        false,
+      );
+      expect(t.rpc).not.toHaveBeenCalled();
+    });
+
+    it('accepts a recovery exactly at the month’s pay', async () => {
+      const t = build({
+        ...tinySalary,
+        insertRows: [lineRow({ amount: '-100.00' })],
+      });
+      await expect(
+        t.service.create(
+          adminUser,
+          createDto({ amount: -100, acknowledged: true }),
+        ),
+      ).resolves.toMatchObject({ amount: -100 });
+    });
+
+    it('a forged wage tag on a recovery is stored and audited as bonus', async () => {
+      const t = build({
+        insertRows: [lineRow({ amount: '-1200.00', tag: 'bonus' })],
+      });
+      await t.service.create(
+        adminUser,
+        createDto({ amount: -1200, acknowledged: true, tag: 'wage' }),
+      );
+      const insert = t.txQueries.find((c) =>
+        String(c[0]).startsWith('insert into public.payroll_off_cycle_lines'),
+      );
+      expect(insert?.[1]?.[5]).toBe('bonus');
+      const details = t.rpcCalls[0][1]['p_details'] as Record<string, unknown>;
+      expect(details['tag']).toBe('bonus');
+    });
+
+    it('refuses lowering an earning that would push recoveries over pay', async () => {
+      const t = build({
+        ...tinySalary,
+        line: { data: lineRow({ amount: '50.00' }), error: null },
+        freshStatus: 'staged',
+        freshAmount: '50.00',
+        recoveryPaise: 12000, // ₹120 already recovered, over the lowered pay
+        recoveryCount: 1,
+      });
+      const { status, body } = await errorOf(() =>
+        t.service.update(adminUser, LINE_ID, { amount: 10 }),
+      );
+      expect(status).toBe(422);
+      expect(body['error_code']).toBe(ErrorCode.RECOVERY_MORE_THAN_PAY);
+      expect(
+        t.txQueries.some((c) =>
+          String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+        ),
+      ).toBe(false);
+    });
+
+    it('a reason-only edit of a recovery does not re-read the salary or re-ask', async () => {
+      const t = build({
+        line: { data: lineRow({ amount: '-1200.00' }), error: null },
+        freshStatus: 'staged',
+        freshAmount: '-1200.00',
+        insertRows: [
+          lineRow({ amount: '-1200.00', label: 'Renamed recovery' }),
+        ],
+      });
+      const view = await t.service.update(adminUser, LINE_ID, {
+        label: 'Renamed recovery',
+      });
+      expect(view.amount).toBe(-1200);
+      expect(
+        t.txQueries.some((c) => String(c[0]).includes('positive_paise')),
+      ).toBe(false);
+    });
+
+    it('a forged wage tag on an edit to a recovery is stored as bonus', async () => {
+      const t = build({
+        line: {
+          data: lineRow({ amount: '-1200.00', tag: 'wage' }),
+          error: null,
+        },
+        freshStatus: 'staged',
+        freshAmount: '-1200.00',
+        freshTag: 'wage',
+        insertRows: [lineRow({ amount: '-1200.00', tag: 'bonus' })],
+      });
+      await t.service.update(adminUser, LINE_ID, {
+        amount: -1200,
+        acknowledged: true,
+      });
+      const update = t.txQueries.find((c) =>
+        String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+      );
+      expect(update?.[1]?.[5]).toBe('bonus');
+    });
+    it('a positive add is never refused by recoveries that already exceed pay', async () => {
+      const t = build({
+        ...tinySalary,
+        recoveryPaise: 2_000_000,
+        recoveryCount: 1,
+      });
+      await expect(
+        t.service.create(adminUser, createDto({ amount: 50 })),
+      ).resolves.toMatchObject({ amount: 5000 });
+      expect(
+        t.txQueries.some((c) => String(c[0]).includes('positive_paise')),
+      ).toBe(false);
+    });
+
+    it('refuses moving a positive earning away when the source recoveries no longer fit', async () => {
+      const t = build({
+        ...tinySalary,
+        line: { data: lineRow({ amount: '5000.00' }), error: null },
+        freshStatus: 'staged',
+        freshAmount: '5000.00',
+        recoveryPaise: 20_000, // ₹200 recovered against ₹100 of source pay
+        recoveryCount: 1,
+      });
+      const { status, body } = await errorOf(() =>
+        t.service.update(adminUser, LINE_ID, {
+          membershipId: MEMBER_B,
+          month: '2026-11',
+        }),
+      );
+      expect(status).toBe(422);
+      expect(body['error_code']).toBe(ErrorCode.RECOVERY_MORE_THAN_PAY);
+      expect(
+        t.txQueries.some((c) =>
+          String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+        ),
+      ).toBe(false);
+    });
+
+    it('a locked source month is never re-checked (the orphan remedy)', async () => {
+      const t = build({
+        ...tinySalary,
+        line: {
+          data: lineRow({ amount: '5000.00', month: '2026-10' }),
+          error: null,
+        },
+        freshStatus: 'staged',
+        freshAmount: '5000.00',
+        recoveryPaise: 20_000,
+        recoveryCount: 1,
+        lockRows: [{ month: '2026-10' }],
+      });
+      await expect(
+        t.service.update(adminUser, LINE_ID, { month: '2026-11' }),
+      ).resolves.toMatchObject({ month: '2026-11' });
+      expect(
+        t.txQueries.some((c) => String(c[0]).includes('positive_paise')),
+      ).toBe(false);
+    });
+
+    it('a label-only edit under a concurrent amount change stores the fresh amount', async () => {
+      const t = build({
+        line: { data: lineRow({ amount: '50.00' }), error: null },
+        freshStatus: 'staged',
+        freshAmount: '-1200.00',
+        freshTag: 'wage',
+        insertRows: [lineRow({ amount: '-1200.00', label: 'Renamed' })],
+      });
+      await t.service.update(adminUser, LINE_ID, { label: 'Renamed' });
+      const update = t.txQueries.find((c) =>
+        String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+      );
+      expect(update?.[1]?.[3]).toBe('Renamed');
+      expect(update?.[1]?.[4]).toBe('-1200.00');
+      expect(update?.[1]?.[5]).toBe('bonus'); // a recovery is never wage
+      expect(update?.[1]?.[6]).toBe(true);
+    });
+
+    it('a recovery edited up to an earning keeps the bonus tag', async () => {
+      const t = build({
+        line: { data: lineRow({ amount: '-1200.00' }), error: null },
+        freshStatus: 'staged',
+        freshAmount: '-1200.00',
+        freshTag: 'bonus',
+        insertRows: [lineRow({ amount: '5000.00', label: 'Now an earning' })],
+      });
+      await t.service.update(adminUser, LINE_ID, { amount: 5000 });
+      const update = t.txQueries.find((c) =>
+        String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+      );
+      expect(update?.[1]?.[5]).toBe('bonus');
+      expect(update?.[1]?.[6]).toBe(false);
     });
   });
 
