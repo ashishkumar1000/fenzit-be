@@ -390,6 +390,33 @@ describe('PayrollOffCycleUpdateService — edit (28-9)', () => {
     expect(String(body['message'])).toContain('cannot be ₹0');
   });
 
+  it('an edit keeps the line’s repeat group and refreshes its summary', async () => {
+    const group = '44444444-4444-4444-8444-444444444444';
+    const t = build({
+      line: { data: lineRow({ repeat_group_id: group }), error: null },
+      freshStatus: 'staged',
+      freshRepeatGroupId: group,
+      insertRows: [lineRow({ repeat_group_id: group, label: 'Renamed' })],
+      summaryRows: [
+        {
+          group_id: group,
+          last_month: '2027-05',
+          staged_left: 5,
+          next_staged_month: '2026-11',
+        },
+      ],
+    });
+    const view = await t.service.update(adminUser, LINE_ID, {
+      label: 'Renamed',
+    });
+    expect(view.repeatGroupId).toBe(group);
+    expect(view.repeatSummary).toEqual({
+      lastMonth: '2027-05',
+      stagedLeft: 5,
+      nextStagedMonth: '2026-11',
+    });
+  });
+
   it('a twin reason in another letter case answers 409 with the plain copy', async () => {
     const t = build({
       line: { data: lineRow(), error: null },

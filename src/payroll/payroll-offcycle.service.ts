@@ -28,6 +28,7 @@ import {
   LineRow,
   toView,
 } from './offcycle-rows';
+import { repeatSummaries } from './offcycle-repeat';
 import { internalError, requireTenant, writeAuditRow } from './payroll.helpers';
 
 /**
@@ -144,7 +145,7 @@ export class PayrollOffCycleService {
         },
       },
     );
-    return toView(created, employee);
+    return toView(created, employee, new Map());
   }
 
   async list(
@@ -179,6 +180,16 @@ export class PayrollOffCycleService {
       tenantId,
       rows.map((r) => r.membership_id),
     );
-    return rows.map((r) => toView(r, names.get(r.membership_id) ?? null));
+    const groupIds = [
+      ...new Set(
+        rows
+          .map((r) => r.repeat_group_id)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const summaries = await repeatSummaries(this.pg, tenantId, groupIds);
+    return rows.map((r) =>
+      toView(r, names.get(r.membership_id) ?? null, summaries),
+    );
   }
 }

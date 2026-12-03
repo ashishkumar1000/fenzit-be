@@ -14,10 +14,12 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiExtraModels,
   ApiOperation,
   ApiQuery,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { Can } from '../common/decorators/can.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -26,10 +28,13 @@ import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
   CreateOffCycleLineDto,
   OffCycleLineView,
+  RepeatedOffCycleLinesView,
   UpdateOffCycleLineDto,
 } from './dto/payroll-offcycle.dto';
 import { PayrollOffCycleService } from './payroll-offcycle.service';
 import { PayrollOffCycleCancelService } from './offcycle-cancel.service';
+import { PayrollOffCycleRepeatCancelService } from './offcycle-repeat-cancel.service';
+import { PayrollOffCycleRepeatService } from './offcycle-repeat.service';
 import { PayrollOffCycleUpdateService } from './offcycle-update.service';
 
 /**
@@ -40,7 +45,9 @@ import { PayrollOffCycleUpdateService } from './offcycle-update.service';
  * employee gates refuse); PATCH re-targets a staged line (month, amount,
  * label, tag, employee — the wrong-employee and orphan remedies) and may
  * move only to the current salary month. A locked month refuses with 409
- * PAYROLL_MONTH_LOCKED; a run in progress refuses edit and cancel.
+ * PAYROLL_MONTH_LOCKED; a run in progress refuses edit and cancel. POST can
+ * repeat over 2 to 12 months (one staged line per month, one group id); the
+ * group route cancels the remaining staged months.
  */
 @ApiTags('Payroll')
 @ApiBearerAuth()
@@ -50,6 +57,8 @@ export class PayrollOffCycleController {
     private readonly offCycleService: PayrollOffCycleService,
     private readonly updateService: PayrollOffCycleUpdateService,
     private readonly cancelService: PayrollOffCycleCancelService,
+    private readonly repeatService: PayrollOffCycleRepeatService,
+    private readonly repeatCancelService: PayrollOffCycleRepeatCancelService,
   ) {}
 
   @Post('off-cycle-lines')
@@ -58,25 +67,75 @@ export class PayrollOffCycleController {
   @UseInterceptors(IdempotencyInterceptor)
   @ApiOperation({
     summary:
-      'Stage one extra payment for one employee in the current salary month — a positive earning (bonus/arrear/correction) or a negative recovery (needs the employer-liability acknowledgment)',
+      'Stage one extra payment for one employee in the current salary month — a positive earning (bonus/arrear/correction) or a negative recovery (needs the employer-liability acknowledgment). With `repeatMonths`, stage it for 2 to 12 consecutive months (one independent line per month); only the first month must be the salary month.',
   })
-  @ApiResponse({ status: 201, description: 'The staged line' })
+  @ApiExtraModels(OffCycleLineView, RepeatedOffCycleLinesView)
+  @ApiResponse({
+    status: 201,
+    description:
+      'The staged line, or { lines } when `repeatMonths` is sent (one line per month)',
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(OffCycleLineView) },
+        { $ref: getSchemaPath(RepeatedOffCycleLinesView) },
+      ],
+    },
+  })
   @ApiResponse({
     status: 422,
     description:
-      'Zero amount, unacknowledged negative, malformed month, no salary set up for the month, not an active employee, RECOVERY_MORE_THAN_PAY (a recovery bigger than the month’s pay), or the salary could not be worked out',
+      'Zero amount, unacknowledged negative, malformed month, no salary set up for the month, not an active employee, RECOVERY_MORE_THAN_PAY (a recovery bigger than that month’s pay — a repeat names the month), or the salary could not be worked out',
   })
   @ApiResponse({
     status: 409,
     description:
-      'PAYROLL_MONTH_LOCKED, PAYROLL_NOT_SALARY_MONTH (only the current salary month takes extra payments), PAYROLL_RUN_IN_PROGRESS (a run for the month is queued or running), or DUPLICATE_RESOURCE (same reason for the same employee and month, in any letter case)',
+      'PAYROLL_MONTH_LOCKED (a repeat names a later locked month), PAYROLL_NOT_SALARY_MONTH (only the current salary month takes a single add), PAYROLL_RUN_IN_PROGRESS (a run for the month is queued or running), or DUPLICATE_RESOURCE (same reason for the same employee and month in any letter case; a repeat names the first offending month, or says “in one of these months” if the unique index wins a race)',
   })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   create(
     @CurrentUser() user: RequestUser,
     @Body() dto: CreateOffCycleLineDto,
-  ): Promise<OffCycleLineView> {
-    return this.offCycleService.create(user, dto);
+  ): Promise<OffCycleLineView | RepeatedOffCycleLinesView> {
+    if (dto.repeatMonths === undefined || dto.repeatMonths === null) {
+      return this.offCycleService.create(user, dto);
+    }
+    return this.repeatService.create(user, dto);
+  }
+
+  @Delete('off-cycle-lines/repeat-groups/:groupId')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Cancel the remaining months of a repeating extra payment — every month still Staged; months already paid stay',
+  })
+  @ApiResponse({ status: 204, description: 'Cancelled' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Nothing is left to cancel (every month is already on a payslip), or cancelling would leave recoveries above pay (RECOVERY_MORE_THAN_PAY)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'PAYROLL_MONTH_LOCKED — a staged month is locked; PAYROLL_RUN_IN_PROGRESS — a run is queued or running; OFFCYCLE_LINE_CHANGED — the repeat changed while cancelling',
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'No repeating extra payment with that id in your company (also answers 404 when a repeat DELETE is retried after it succeeded — treat it as already cancelled)',
+  })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  @ApiResponse({
+    status: 500,
+    description:
+      'The change could not be saved. The audit row is written in the same transaction, so a failed audit rolls the cancel back.',
+  })
+  cancelRepeatGroup(
+    @CurrentUser() user: RequestUser,
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+  ): Promise<void> {
+    return this.repeatCancelService.cancelGroup(user, groupId);
   }
 
   @Get('off-cycle-lines')

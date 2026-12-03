@@ -2,14 +2,20 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
+
+export const REPEAT_COUNT_MESSAGE =
+  'Repeat for 2 to 12 months. To add it for one month only, leave Repeat off.';
 
 export const OFF_CYCLE_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -62,6 +68,19 @@ export class CreateOffCycleLineDto {
   @IsOptional()
   @IsBoolean()
   acknowledged?: boolean;
+
+  @ApiProperty({
+    required: false,
+    minimum: 2,
+    maximum: 12,
+    description:
+      'Repeat every month: how many months, 2 to 12, counting the first. The first month must be the current salary month. Creates one separate line per month; the response is { lines }.',
+  })
+  @IsOptional()
+  @IsInt({ message: REPEAT_COUNT_MESSAGE })
+  @Min(2, { message: REPEAT_COUNT_MESSAGE })
+  @Max(12, { message: REPEAT_COUNT_MESSAGE })
+  repeatMonths?: number;
 }
 
 export class UpdateOffCycleLineDto {
@@ -118,6 +137,18 @@ export class UpdateOffCycleLineDto {
   @IsOptional()
   @IsBoolean()
   acknowledged?: boolean;
+}
+
+/** The rolling facts of a repeat, shown on every one of its lines. */
+export class RepeatSummaryView {
+  @ApiProperty({ example: '2027-04' })
+  lastMonth!: string;
+
+  @ApiProperty({ example: 6 })
+  stagedLeft!: number;
+
+  @ApiProperty({ example: '2027-01', nullable: true })
+  nextStagedMonth!: string | null;
 }
 
 export class OffCycleLineView {
@@ -177,4 +208,33 @@ export class OffCycleLineView {
 
   @ApiProperty({ description: 'When the line was last changed.' })
   updatedAt!: string;
+
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description:
+      'Shared by every month of one repeating extra payment. Null for a one-month payment.',
+  })
+  repeatGroupId!: string | null;
+
+  @ApiProperty({
+    type: RepeatSummaryView,
+    nullable: true,
+    description:
+      'For a repeating extra payment: its last month, how many months are still staged, and the next staged month.',
+  })
+  repeatSummary!: RepeatSummaryView | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      'Set when the employee left before this month starts: the run skips this payment until it is cancelled or included in a run.',
+  })
+  employeeLeftOn!: string | null;
+}
+
+/** The batch response when `repeatMonths` is sent. */
+export class RepeatedOffCycleLinesView {
+  @ApiProperty({ type: [OffCycleLineView] })
+  lines!: OffCycleLineView[];
 }

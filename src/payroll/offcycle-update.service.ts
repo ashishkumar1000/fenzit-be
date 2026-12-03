@@ -32,6 +32,7 @@ import {
   LineRow,
   toView,
 } from './offcycle-rows';
+import { repeatSummaries } from './offcycle-repeat';
 import { internalError, requireTenant, writeAuditRow } from './payroll.helpers';
 
 /**
@@ -275,6 +276,11 @@ export class PayrollOffCycleUpdateService {
         },
       },
     );
-    return toView(updated, employee);
+    const summaries = await repeatSummaries(
+      this.pg,
+      tenantId,
+      updated.repeat_group_id === null ? [] : [updated.repeat_group_id],
+    );
+    return toView(updated, employee, summaries);
   }
 }

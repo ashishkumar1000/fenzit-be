@@ -84,10 +84,12 @@ export async function loadActiveEmployee(
   tenantId: string,
   membershipId: string,
   month: string,
-): Promise<{ userId: string; name: string | null }> {
+): Promise<{ userId: string; name: string | null; exitDate: string | null }> {
   const { data, error } = await admin
     .from('memberships')
-    .select('id, user_id, role, status, users!memberships_user_id_fkey(name)')
+    .select(
+      'id, user_id, role, status, exit_date, users!memberships_user_id_fkey(name)',
+    )
     .eq('id', membershipId)
     .eq('tenant_id', tenantId)
     .maybeSingle<{
@@ -95,6 +97,7 @@ export async function loadActiveEmployee(
       user_id: string;
       role: string;
       status: string;
+      exit_date: string | null;
       users: { name: string | null } | null;
     }>();
   if (error) {
@@ -130,7 +133,11 @@ export async function loadActiveEmployee(
       `${who} has no salary set up for ${monthLabel(month)}. Set up their salary first.`,
     );
   }
-  return { userId: data.user_id, name };
+  return {
+    userId: data.user_id,
+    name,
+    exitDate: data.exit_date ?? null,
+  };
 }
 
 /** The lock re-check, under the advisory key (the lock service takes the

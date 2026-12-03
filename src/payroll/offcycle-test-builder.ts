@@ -29,6 +29,7 @@ export const memberRow = {
   user_id: 'user-1',
   role: 'employee',
   status: 'active',
+  exit_date: null,
   users: { name: 'Asha Kumar' },
 };
 
@@ -43,6 +44,7 @@ export const lineRow = (overrides: Record<string, unknown> = {}) => ({
   tag: 'bonus',
   status: 'staged',
   acknowledged: false,
+  repeat_group_id: null,
   created_at: '2026-11-18T10:00:00.000Z',
   updated_at: '2026-11-18T10:00:00.000Z',
   ...overrides,
@@ -80,6 +82,13 @@ export type WorldOpts = {
   freshMembership?: string;
   freshUserId?: string;
   freshName?: string;
+  freshRepeatGroupId?: string | null;
+  summaryRows?: Array<{
+    group_id: string;
+    last_month: string;
+    staged_left: number;
+    next_staged_month: string | null;
+  }>;
   insertReject?: { code: string; message: string };
   insertRows?: Array<Record<string, unknown>>;
   deleteRows?: Array<Record<string, unknown>>;
@@ -149,6 +158,13 @@ export function buildWorld(opts: WorldOpts = {}) {
       }
       if (
         s.startsWith('select') &&
+        s.includes('from public.payroll_off_cycle_lines') &&
+        s.includes('repeat_group_id = any')
+      ) {
+        return Promise.resolve({ rows: opts.summaryRows ?? [] });
+      }
+      if (
+        s.startsWith('select') &&
         s.includes('from public.payroll_off_cycle_lines')
       ) {
         return Promise.resolve({
@@ -171,6 +187,7 @@ export function buildWorld(opts: WorldOpts = {}) {
                       'Festival bonus',
                     user_id: opts.freshUserId ?? 'user-1',
                     name: opts.freshName ?? 'Asha Kumar',
+                    repeat_group_id: opts.freshRepeatGroupId ?? null,
                   },
                 ]
               : [],
@@ -187,6 +204,7 @@ export function buildWorld(opts: WorldOpts = {}) {
               amount: '5000.00',
               tag: 'bonus',
               status: 'staged',
+              repeat_group_id: null,
             },
           ],
         });

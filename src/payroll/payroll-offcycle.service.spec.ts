@@ -459,6 +459,47 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       expect(t.eqCalls).toContainEqual(['membership_id', MEMBER_B]);
     });
 
+    it('carries the repeat group and its summary on a grouped line', async () => {
+      const group = '44444444-4444-4444-8444-444444444444';
+      const t = build({
+        list: {
+          data: [lineRow({ repeat_group_id: group })],
+          error: null,
+        },
+        member: { data: [memberRow], error: null },
+        summaryRows: [
+          {
+            group_id: group,
+            last_month: '2027-05',
+            staged_left: 6,
+            next_staged_month: '2026-12',
+          },
+        ],
+      });
+      const rows = await t.service.list(adminUser, '2026-12');
+      expect(rows[0].repeatGroupId).toBe(group);
+      expect(rows[0].repeatSummary).toEqual({
+        lastMonth: '2027-05',
+        stagedLeft: 6,
+        nextStagedMonth: '2026-12',
+      });
+      expect(
+        t.txQueries.some((c) => String(c[0]).includes('repeat_group_id = any')),
+      ).toBe(true);
+    });
+
+    it('flags a staged month that starts after the employee exit date', async () => {
+      const t = build({
+        list: { data: [lineRow({ month: '2027-01' })], error: null },
+        member: {
+          data: [{ ...memberRow, exit_date: '2026-12-15' }],
+          error: null,
+        },
+      });
+      const rows = await t.service.list(adminUser, '2027-01');
+      expect(rows[0].employeeLeftOn).toBe('2026-12-15');
+    });
+
     it('a malformed month is refused before any read', async () => {
       const t = build();
       await expect(t.service.list(adminUser, '2026-13')).rejects.toMatchObject({

@@ -25,6 +25,8 @@ import { PayrollPayslipsService } from './payroll-payslips.service';
 import { PayrollOffCycleController } from './payroll-offcycle.controller';
 import { PayrollOffCycleService } from './payroll-offcycle.service';
 import { PayrollOffCycleCancelService } from './offcycle-cancel.service';
+import { PayrollOffCycleRepeatCancelService } from './offcycle-repeat-cancel.service';
+import { PayrollOffCycleRepeatService } from './offcycle-repeat.service';
 import { PayrollOffCycleUpdateService } from './offcycle-update.service';
 import { SalaryStructuresController } from './salary-structures.controller';
 import { SalaryStructuresService } from './salary-structures.service';
@@ -73,6 +75,8 @@ import { SalaryStructuresService } from './salary-structures.service';
     PayrollOffCycleService,
     PayrollOffCycleUpdateService,
     PayrollOffCycleCancelService,
+    PayrollOffCycleRepeatService,
+    PayrollOffCycleRepeatCancelService,
   ],
 })
 export class PayrollModule {}
