@@ -3,7 +3,7 @@
  * emitted figure is rounded ONCE (half-up, formula.ts); intermediates stay
  * unrounded floats.
  */
-import { moneyText, roundMoney } from './formula';
+import { moneyText } from './formula';
 import { annualTax, tdsPerMonth } from './statutory';
 
 /**
@@ -39,60 +39,12 @@ export interface DeductionLine {
   recoveryId?: string;
 }
 
-export interface CapResult {
-  lines: DeductionLine[];
-  totalDeductions: string;
-  netWages: string;
-  /** The unabsorbed excess to raise as a recovery line ('0.00' when none). */
-  excess: string;
-}
-
-/**
- * The flat 50% cap: total deductions may not exceed 50% of the post-LOP
- * pre-deduction gross. A breach clamps the lines PROPORTIONALLY (half-up per
- * line, the residual pinned on the largest line so the total lands exactly)
- * and raises the excess as a recovery line for the next run.
- */
-export function capClamp(
-  lines: DeductionLine[],
-  postLopGross: number,
-): CapResult {
-  const cap = roundMoney(0.5 * postLopGross);
-  const total = roundMoney(lines.reduce((sum, l) => sum + l.amount, 0));
-  if (total <= cap) {
-    return {
-      lines,
-      totalDeductions: moneyText(total),
-      netWages: moneyText(roundMoney(postLopGross - total)),
-      excess: '0.00',
-    };
-  }
-  const scale = cap / total;
-  const scaled = lines
-    .map((l) => ({
-      source: l.source,
-      amount: roundMoney(l.amount * scale),
-      ...(l.recoveryId ? { recoveryId: l.recoveryId } : {}),
-    }))
-    .sort((a, b) => b.amount - a.amount);
-  const drift = roundMoney(cap - scaled.reduce((sum, l) => sum + l.amount, 0));
-  if (drift !== 0 && scaled.length > 0) {
-    scaled[0].amount = roundMoney(scaled[0].amount + drift);
-  }
-  const clampedTotal = roundMoney(scaled.reduce((sum, l) => sum + l.amount, 0));
-  return {
-    lines: scaled,
-    totalDeductions: moneyText(clampedTotal),
-    netWages: moneyText(roundMoney(postLopGross - clampedTotal)),
-    excess: moneyText(roundMoney(total - cap)),
-  };
-}
-
 /**
  * The TDS projection: the CURRENT monthly structure × the months of
- * employment in the FY (never the post-LOP period gross), plus the run
- * month's signed off-cycle amounts (23-9 — they join the projection's
- * annual), less the standard deduction, less the TDS already deducted in
+ * employment in the FY (never the post-LOP period gross), plus the signed
+ * extra-payment amounts of the run month AND the Applied lines of earlier
+ * months of the same FY (28-12 — they join the projection's annual), less
+ * the standard deduction, less the TDS already deducted in
  * the FY's prior periods, spread over the remaining FY months INCLUDING the
  * run month. A leaver's FINAL run passes remainingFyMonths = 1 (the engine
  * resolves the owner rule): the full remaining estimate deducts on that run
@@ -104,7 +56,7 @@ export function tdsProjection(inputs: {
   monthsEmployedInFy: number;
   remainingFyMonths: number;
   priorFyTds: number;
-  /** The run month's signed off-cycle amounts (CAP-10), defaulting to none. */
+  /** The FY's signed extra-payment amounts (this month + earlier Applied), defaulting to none. */
   offCycleAnnual?: number;
 }): string {
   const annual =

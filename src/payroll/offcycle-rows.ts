@@ -88,6 +88,7 @@ export function toView(
       row.month,
       row.status,
     ),
+    recoveredAmount: null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -19,25 +19,30 @@ import {
 import { capPayable, payableWindow } from './run-window';
 import { assembleLop } from './run-lop';
 import {
-  capClamp,
   earnedLine,
   monthsEmployedInFy,
   tdsProjection,
-  type CapResult,
   type DeductionLine,
 } from './run-math';
 import {
   OFFCYCLE_DEDUCTION_PREFIX,
-  finalRunCap,
   isFinalRun,
   offCycleDeductionEntries,
   offCycleEarningEntries,
   offCycleFor,
   pfBaseWithOffCycle,
   tdsAnnualWithOffCycle,
-  type FinalRunCapResult,
   type OffCycleLine,
 } from './offcycle-math';
+import { netFloor } from './net-floor';
+import {
+  carriedAuditEntries,
+  changedWhileCalculatingMessage,
+  extrasNote,
+  lineFingerprint,
+  orphanAuditEntries,
+  priorAppliedAnnualByMembership,
+} from './offcycle-run';
 import { writeAuditRow } from './payroll.helpers';
 
 interface PopulationRow {
@@ -87,6 +92,8 @@ interface RecoveryRow {
 interface OffCycleComputation {
   consumedStagedIds: string[];
   orphaned: Array<{ employee: string; label: string; amount: string }>;
+  orphanedLines: OffCycleLine[];
+  lineFingerprint: string[];
   stagedCount: number;
   recoveryOutstandingBefore: string;
   recoveryOutstandingAfter: string;
@@ -121,6 +128,7 @@ interface PayslipInsert {
    *  (enabled accrual-bearing types), frozen with the rest of the row. */
   leave_balances: unknown;
   warnings: string[];
+  extras_note: Record<string, string>;
 }
 
 interface MemberFacts {
@@ -144,9 +152,11 @@ interface MonthComputation {
   membershipFacts: Map<string, MemberFacts>;
   summary: Record<string, unknown>;
   recoveryUpdates: Array<{ id: string; outstanding: string }>;
-  /** One excess per employee whose deductions breached the cap. */
+  /** One carry per employee whose heads/extras the floor could not take. */
   excessLines: Array<{ membershipId: string; excess: string }>;
   offCycle: OffCycleComputation;
+  carriedAudit: Array<{ membershipId: string; amount: string }>;
+  orphanReasons: Map<string, string>;
   establishmentName: string | null;
   establishmentAddress: string | null;
   wagePeriodStart: string;
@@ -248,6 +258,40 @@ export class PayrollRunEngineService {
           );
         }
 
+        // 28-12: the lines the run priced must be exactly the lines on file
+        // at write time. Every line writer takes the same month advisory key,
+        // so after this check nothing can change before commit.
+        const lineRows = await tx.query<{
+          id: string;
+          membership_id: string;
+          label: string;
+          amount: string;
+          tag: string;
+          status: string;
+        }>(
+          `select id, membership_id, label, amount, tag, status
+             from public.payroll_off_cycle_lines
+            where tenant_id = $1::uuid and month = $2`,
+          [tenantId, month],
+        );
+        const currentFingerprint = lineFingerprint(
+          lineRows.rows.map((r) => ({
+            id: r.id,
+            membershipId: r.membership_id,
+            label: r.label,
+            amount: Number(r.amount),
+            tag: r.tag,
+            status: r.status,
+          })),
+        );
+        const expected = computed.offCycle.lineFingerprint;
+        if (
+          currentFingerprint.length !== expected.length ||
+          currentFingerprint.some((line, i) => line !== expected[i])
+        ) {
+          throw new Error(changedWhileCalculatingMessage(month));
+        }
+
         await tx.query(
           `delete from public.payroll_payslips where tenant_id = $1::uuid and salary_period = $2`,
           [tenantId, month],
@@ -273,11 +317,11 @@ export class PayrollRunEngineService {
                wage_period_start, wage_period_end, divisor_convention, cutoff_day, pay_date,
                payable_days, lop_days, paid_days, days_worked, gross_earnings,
                pf_employee, pf_employer, tds, other_deductions, total_deductions, net_wages,
-               earning_lines, deduction_lines, leave_balances, warnings, updated_at)
+               earning_lines, deduction_lines, leave_balances, warnings, extras_note, updated_at)
              values ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
                      $15,$16,$17,$18,$19::date,$20,$21,$22::date,$23::date,$24,$25,$26,
                      $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,
-                     $38::jsonb,$39::jsonb,$40::jsonb,$41::jsonb, now())`,
+                     $38::jsonb,$39::jsonb,$40::jsonb,$41::jsonb,$42::jsonb, now())`,
             [
               tenantId,
               payslip.membership_id,
@@ -322,6 +366,7 @@ export class PayrollRunEngineService {
               JSON.stringify(payslip.deduction_lines),
               JSON.stringify(payslip.leave_balances),
               JSON.stringify(payslip.warnings),
+              JSON.stringify(payslip.extras_note),
             ],
           );
         }
@@ -378,10 +423,13 @@ export class PayrollRunEngineService {
                (tenant_id, membership_id, month_raised, original_amount, outstanding_amount)
              values ($1::uuid, $2::uuid, $3, $4, $4)
              on conflict (tenant_id, membership_id, month_raised) do update
-               set original_amount =
-                     public.payroll_recovery_lines.original_amount + excluded.original_amount,
-                   outstanding_amount =
-                     public.payroll_recovery_lines.outstanding_amount + excluded.outstanding_amount,
+               set original_amount = excluded.original_amount,
+                   outstanding_amount = greatest(
+                     0,
+                     excluded.outstanding_amount -
+                       (public.payroll_recovery_lines.original_amount -
+                        public.payroll_recovery_lines.outstanding_amount)
+                   ),
                    updated_at = now()`,
             [tenantId, excess.membershipId, month, excess.excess],
           );
@@ -407,6 +455,28 @@ export class PayrollRunEngineService {
         targetUser: null,
         details: { month, payslips: computed.payslips.length },
       });
+      for (const details of orphanAuditEntries(
+        computed.offCycle.orphanedLines,
+        month,
+        computed.orphanReasons,
+      )) {
+        await writeAuditRow(admin, this.logger, 'run', {
+          actorId: runActor,
+          tenantId,
+          action: 'payroll.offcycle_skipped',
+          targetUser: null,
+          details,
+        });
+      }
+      for (const entry of carriedAuditEntries(computed.carriedAudit)) {
+        await writeAuditRow(admin, this.logger, 'run', {
+          actorId: runActor,
+          tenantId,
+          action: 'payroll.recovery_carried',
+          targetUser: null,
+          details: { month, ...entry },
+        });
+      }
     } catch (e: unknown) {
       const message =
         e instanceof Error ? e.message : 'the run failed for an unknown reason';
@@ -714,6 +784,7 @@ export class PayrollRunEngineService {
       status: r.status as 'staged' | 'applied',
     }));
     const stagedOffCycle = offCycleLines.filter((l) => l.status === 'staged');
+    const fingerprint = lineFingerprint(offCycleLines);
 
     // Prior-FY TDS per user, for the re-spread (the payslips this run is
     // about to destroy-and-replace are THIS month's only; earlier months'
@@ -736,6 +807,13 @@ export class PayrollRunEngineService {
         (priorTdsByUser.get(row.user_id) ?? 0) + Number(row.tds),
       );
     }
+
+    const priorExtrasByMembership = await priorAppliedAnnualByMembership(
+      this.pg,
+      tenantId,
+      month,
+      FY_START,
+    );
 
     if (population.length === 0) {
       // Zero employees: every staged line for the month is orphaned —
@@ -776,11 +854,15 @@ export class PayrollRunEngineService {
         offCycle: {
           consumedStagedIds: [],
           orphaned,
+          orphanedLines: stagedOffCycle,
+          lineFingerprint: fingerprint,
           stagedCount: stagedOffCycle.length,
           recoveryOutstandingBefore: outstanding,
           recoveryOutstandingAfter: outstanding,
           recoveryRaisedThisRun: '0.00',
         },
+        carriedAudit: [],
+        orphanReasons: new Map(),
         establishmentName,
         establishmentAddress,
         wagePeriodStart: firstDay,
@@ -849,14 +931,20 @@ export class PayrollRunEngineService {
           hasUnackMockedAttempt: row.hasUnackMockedAttempt,
           today: row.today,
         });
-        const bucket = statusesByUser.get(row.employeeId) ?? new Map();
+        const bucket =
+          statusesByUser.get(row.employeeId) ?? new Map<string, StatusFact>();
         bucket.set(row.workDate, {
           status: outcome.status,
           tracked: row.ctx.tracked,
         });
         statusesByUser.set(row.employeeId, bucket);
         if (row.override?.status) {
-          const ob = overridesByUser.get(row.employeeId) ?? new Map();
+          const ob =
+            overridesByUser.get(row.employeeId) ??
+            new Map<
+              string,
+              { date: string; status: 'present' | 'half_day' | 'absent' }
+            >();
           ob.set(row.workDate, {
             date: row.workDate,
             status: row.override.status as 'present' | 'half_day' | 'absent',
@@ -918,15 +1006,24 @@ export class PayrollRunEngineService {
     const warnings: string[] = [];
     const recoveryUpdates: Array<{ id: string; outstanding: string }> = [];
     const excessLines: Array<{ membershipId: string; excess: string }> = [];
+    const carriedAudit: Array<{ membershipId: string; amount: string }> = [];
     let recoveryAbsorbed = 0;
     const recoveryByMember = new Map<string, RecoveryRow[]>();
-    const recoveryRowById = new Map<string, RecoveryRow>();
     for (const r of absorbableRecoveries) {
       const bucket = recoveryByMember.get(r.membership_id) ?? [];
       bucket.push(r);
       recoveryByMember.set(r.membership_id, bucket);
-      recoveryRowById.set(r.id, r);
     }
+
+    const skipReasonByMembership = new Map<string, string>();
+    const skip = (
+      member: PopulationRow,
+      reason: string,
+      detail: string,
+    ): void => {
+      skipReasonByMembership.set(member.id, reason);
+      skips.push({ employee: member.employee_name, reason, detail });
+    };
 
     for (const member of population) {
       membershipFacts.set(member.id, {
@@ -946,30 +1043,29 @@ export class PayrollRunEngineService {
       });
 
       if (!member.join_date) {
-        skips.push({
-          employee: member.employee_name,
-          reason: 'missing_join_date',
-          detail:
-            'no joining date on the employment record — set it in the employee profile and run again',
-        });
+        skip(
+          member,
+          'missing_join_date',
+          'no joining date on the employment record — set it in the employee profile and run again',
+        );
         continue;
       }
       const lines = structureFor(member.id);
       if (!lines) {
-        skips.push({
-          employee: member.employee_name,
-          reason: 'not_configured',
-          detail: 'no salary structure is effective for this month',
-        });
+        skip(
+          member,
+          'not_configured',
+          'no salary structure is effective for this month',
+        );
         continue;
       }
       const payable = payableByUser.get(member.user_id) ?? [];
       if (payable.length === 0) {
-        skips.push({
-          employee: member.employee_name,
-          reason: 'empty_window',
-          detail: 'the employment window has no days inside this run',
-        });
+        skip(
+          member,
+          'empty_window',
+          'the employment window has no days inside this run',
+        );
         continue;
       }
       const memberStatuses: Map<string, StatusFact> =
@@ -977,12 +1073,11 @@ export class PayrollRunEngineService {
       const lopDates = lopByUser.get(member.user_id) ?? [];
       const trackedAny = lopDates.some((d) => memberStatuses.get(d)?.tracked);
       if (!trackedAny) {
-        skips.push({
-          employee: member.employee_name,
-          reason: 'never_enrolled',
-          detail:
-            'no attendance enrolment covers this month — enroll the employee to run payroll for them',
-        });
+        skip(
+          member,
+          'never_enrolled',
+          'no attendance enrolment covers this month — enroll the employee to run payroll for them',
+        );
         continue;
       }
 
@@ -1029,8 +1124,8 @@ export class PayrollRunEngineService {
 
       // 23-9 (CAP-10): the member's off-cycle lines. Positive lines are
       // FLAT earning entries (never prorated by the divisor) appended to
-      // the break-up, so gross — and with it the 50%-cap basis — includes
-      // them by construction.
+      // the break-up, so gross — and with it every deduction's basis —
+      // includes them by construction.
       const memberOffCycle = offCycleFor(offCycleLines, member.id);
       const earningLines = [
         ...lineInputs.map((l) => ({
@@ -1097,7 +1192,9 @@ export class PayrollRunEngineService {
         ),
         remainingFyMonths: finalRun ? 1 : this.fyRemaining(month),
         priorFyTds: priorTdsByUser.get(member.user_id) ?? 0,
-        offCycleAnnual: tdsAnnualWithOffCycle(0, memberOffCycle),
+        offCycleAnnual:
+          (priorExtrasByMembership.get(member.id) ?? 0) +
+          tdsAnnualWithOffCycle(0, memberOffCycle),
       });
       const tdsOverride = overrides.get(`${member.id}:tds`);
       if (tdsOverride !== undefined) tds = moneyText(tdsOverride);
@@ -1123,46 +1220,34 @@ export class PayrollRunEngineService {
           recoveryId: recovery.id,
         });
       }
-      // 23-9 (CAP-10): negative off-cycle lines are recovery-style
-      // deductions inside the cap — with the deliberate `offcycle-recovery:`
+      // 23-9 (CAP-10): negative off-cycle lines are recovery-style deductions
+      // taken by the net floor — with the deliberate `offcycle-recovery:`
       // prefix, never mistaken for a payroll_recovery_lines row.
       deductionLines.push(...offCycleDeductionEntries(memberOffCycle));
 
-      // The leaver's final run assigns deductions by its own rules (23-9):
-      // TDS and the recovery-shaped lines deduct in full past the 50% cap,
-      // the governed set caps as usual, net floors at zero, and the governed
-      // clamp excess is reported, never raised.
-      let capped: CapResult;
-      let finalRunOutcome: FinalRunCapResult | null = null;
-      if (finalRun) {
-        const isGoverned = (l: DeductionLine) =>
-          l.source === 'pf_employee' || l.source.startsWith('head:');
-        finalRunOutcome = finalRunCap({
-          gross,
-          governed: deductionLines.filter(isGoverned),
-          exempt: deductionLines.filter((l) => !isGoverned(l)),
-        });
-        capped = {
-          lines: finalRunOutcome.lines,
-          totalDeductions: finalRunOutcome.totalDeductions,
-          netWages: finalRunOutcome.netWages,
-          excess: finalRunOutcome.unabsorbableExcess,
-        };
-      } else {
-        capped = capClamp(deductionLines, gross);
-      }
+      // 28-12: the net-floor rule replaces the old proportional clamp. PF,
+      // TDS, the heads,
+      // the ledger (oldest month first) and this month's extra recoveries are
+      // taken in full until net pay reaches zero; heads/extras left over are
+      // carried once to the next run.
+      const ledgerLines = deductionLines
+        .filter((l) => l.source.startsWith('recovery:'))
+        .sort((a, b) => a.source.localeCompare(b.source));
+      const floored = netFloor({
+        gross,
+        pf: Number(pfEmployee),
+        tds: Number(tds),
+        heads: deductionLines.filter((l) => l.source.startsWith('head:')),
+        ledger: ledgerLines,
+        extras: deductionLines.filter((l) =>
+          l.source.startsWith(OFFCYCLE_DEDUCTION_PREFIX),
+        ),
+      });
 
-      // Recovery reconciliation is BY ROW ID (23-9): the shipped positional
-      // walk mis-paired whenever the outstanding order disagreed with the
-      // push order, and any recovery-shaped prefix would have corrupted the
-      // rows. Each line decrements exactly its own row.
-      for (const line of capped.lines) {
-        if (!line.recoveryId) continue;
-        const recovery = recoveryRowById.get(line.recoveryId);
-        if (!recovery) continue;
-        const absorbed = finalRunOutcome
-          ? (finalRunOutcome.absorbedByRow.get(line.recoveryId) ?? 0)
-          : line.amount;
+      // Recovery reconciliation is BY ROW ID: each ledger row decrements by
+      // exactly what the floor let it absorb (zero included).
+      for (const recovery of recoveryByMember.get(member.id) ?? []) {
+        const absorbed = floored.absorbedByRow.get(recovery.id) ?? 0;
         recoveryAbsorbed += absorbed;
         recoveryUpdates.push({
           id: recovery.id,
@@ -1174,29 +1259,63 @@ export class PayrollRunEngineService {
           ),
         });
       }
-      if (capped.excess !== '0.00') {
+
+      const carried = floored.carried;
+      if (carried !== '0.00') {
         if (finalRun) {
           warnings.push(
-            `${member.employee_name}: deductions exceeded the 50% cap by ₹${capped.excess} — uncollectable on this final run, reported for final settlement`,
+            `${member.employee_name}: ₹${carried} could not be collected on this final run — reported for final settlement`,
           );
         } else {
-          excessLines.push({ membershipId: member.id, excess: capped.excess });
+          excessLines.push({ membershipId: member.id, excess: carried });
+          carriedAudit.push({ membershipId: member.id, amount: carried });
           warnings.push(
-            `${member.employee_name}: deductions exceeded the 50% cap by ₹${capped.excess} — raised as a recovery on the next run`,
+            `${member.employee_name}: ₹${carried} could not be deducted this month — it will be recovered from the next salary`,
+          );
+        }
+      }
+      if (floored.tdsShort !== '0.00') {
+        if (finalRun) {
+          warnings.push(
+            `${member.employee_name}: ₹${floored.tdsShort} of TDS could not be deducted on this final run`,
+          );
+        } else if (month >= FY_END) {
+          warnings.push(
+            `${member.employee_name}: ₹${floored.tdsShort} of TDS could not be deducted and the financial year ends`,
+          );
+        }
+      }
+      if (finalRun) {
+        const ledgerLeft = (recoveryByMember.get(member.id) ?? []).reduce(
+          (sum, recovery) =>
+            roundMoney(
+              sum +
+                Math.max(
+                  0,
+                  roundMoney(Number(recovery.outstanding_amount)) -
+                    (floored.absorbedByRow.get(recovery.id) ?? 0),
+                ),
+            ),
+          0,
+        );
+        if (ledgerLeft > 0) {
+          warnings.push(
+            `${member.employee_name}: ₹${moneyText(ledgerLeft)} of earlier recovery remains outstanding — reported for final settlement`,
           );
         }
       }
 
-      // The snapshot's statutory columns read the CLAMPED lines so the
-      // row, its deduction lines and its totals can never disagree.
-      const clampedPf = moneyText(
-        capped.lines.find((l) => l.source === 'pf_employee')?.amount ?? 0,
+      // The snapshot's statutory columns read the floored lines so the row,
+      // its deduction lines and its totals can never disagree. Employer PF is
+      // statutory and keeps the pre-floor figure.
+      const flooredPf = moneyText(
+        floored.lines.find((l) => l.source === 'pf_employee')?.amount ?? 0,
       );
-      const clampedTds = moneyText(
-        capped.lines.find((l) => l.source === 'tds')?.amount ?? 0,
+      const flooredTds = moneyText(
+        floored.lines.find((l) => l.source === 'tds')?.amount ?? 0,
       );
       const otherDeductions = roundMoney(
-        capped.lines
+        floored.lines
           .filter(
             (l) =>
               l.source.startsWith('head:') ||
@@ -1213,19 +1332,24 @@ export class PayrollRunEngineService {
         paid_days: paid,
         days_worked: daysWorked,
         gross_earnings: moneyText(gross),
-        pf_employee: clampedPf,
-        pf_employer: clampedPf,
-        tds: clampedTds,
+        pf_employee: flooredPf,
+        pf_employer: pfEmployee,
+        tds: flooredTds,
         other_deductions: moneyText(otherDeductions),
-        total_deductions: capped.totalDeductions,
-        net_wages: capped.netWages,
+        total_deductions: floored.totalDeductions,
+        net_wages: floored.netWages,
         earning_lines: earningLines,
-        deduction_lines: capped.lines.map((l) => ({
+        deduction_lines: floored.lines.map((l) => ({
           source: l.source,
           amount: moneyText(l.amount),
         })),
         leave_balances: leaveBalancesByUser.get(member.user_id) ?? [],
         warnings: payslipWarnings,
+        extras_note: extrasNote({
+          hasExtraRecovery: memberOffCycle.some((l) => l.amount < 0),
+          recovered: floored.extrasRecovered,
+          carried: finalRun ? '0.00' : carried,
+        }),
       });
       if (lop.noAttendanceDates.length > 0) {
         warnings.push(
@@ -1278,6 +1402,21 @@ export class PayrollRunEngineService {
           Number(r.outstanding_amount) === Number(r.original_amount),
       )
       .reduce((sum, r) => sum + Number(r.outstanding_amount), 0);
+    // A surviving PARTIALLY-ABSORBED own-month row is not deleted: the write
+    // tx replaces it with the recomputed carry minus what a later month
+    // already took. The after-balance must subtract that already-absorbed
+    // part too, or a re-run reports both the absorbed and the re-raised sum.
+    const survivingOwnRaisedAbsorbed = recoveries
+      .filter(
+        (r) =>
+          r.month_raised === month &&
+          Number(r.outstanding_amount) !== Number(r.original_amount),
+      )
+      .reduce(
+        (sum, r) =>
+          sum + (Number(r.original_amount) - Number(r.outstanding_amount)),
+        0,
+      );
     const recoveryRaisedThisRun = moneyText(
       excessLines.reduce((sum, e) => sum + Number(e.excess), 0),
     );
@@ -1287,7 +1426,8 @@ export class PayrollRunEngineService {
         roundMoney(
           Number(recoveryOutstandingBefore) -
             recoveryAbsorbed -
-            deletedUntouchedOwnRaised +
+            deletedUntouchedOwnRaised -
+            survivingOwnRaisedAbsorbed +
             Number(recoveryRaisedThisRun),
         ),
       ),
@@ -1316,9 +1456,13 @@ export class PayrollRunEngineService {
       },
       recoveryUpdates,
       excessLines,
+      carriedAudit,
+      orphanReasons: skipReasonByMembership,
       offCycle: {
         consumedStagedIds,
         orphaned,
+        orphanedLines: orphanedStaged,
+        lineFingerprint: fingerprint,
         stagedCount: stagedOffCycle.length,
         recoveryOutstandingBefore,
         recoveryOutstandingAfter,

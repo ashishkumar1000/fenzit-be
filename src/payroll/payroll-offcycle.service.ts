@@ -29,6 +29,7 @@ import {
   toView,
 } from './offcycle-rows';
 import { repeatSummaries } from './offcycle-repeat';
+import { recoveredAmounts } from './offcycle-run';
 import { internalError, requireTenant, writeAuditRow } from './payroll.helpers';
 
 /**
@@ -188,8 +189,26 @@ export class PayrollOffCycleService {
       ),
     ];
     const summaries = await repeatSummaries(this.pg, tenantId, groupIds);
-    return rows.map((r) =>
+    const views = rows.map((r) =>
       toView(r, names.get(r.membership_id) ?? null, summaries),
     );
+    const recovered = await recoveredAmounts(
+      admin,
+      this.logger,
+      tenantId,
+      rows.map((r) => ({
+        id: r.id,
+        membershipId: r.membership_id,
+        month: r.month,
+        amount: Number(r.amount),
+        status: r.status,
+      })),
+    );
+    for (const view of views) {
+      if (recovered.has(view.id)) {
+        view.recoveredAmount = recovered.get(view.id) ?? null;
+      }
+    }
+    return views;
   }
 }

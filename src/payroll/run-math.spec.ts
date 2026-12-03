@@ -1,5 +1,4 @@
 import {
-  capClamp,
   earnings,
   earnedLine,
   monthsEmployedInFy,
@@ -206,31 +205,6 @@ describe('run-math — the fixture money rows', () => {
 
   it('earned basic line: 20,000 ÷ 26 × 22.5 = 17,307.69', () => {
     expect(earnedLine(20000, 26, 22.5)).toBe('17307.69');
-  });
-
-  it('variant D cap clamp: 14,761.54 → 12,115.39, net 12,115.38, excess 2,646.15', () => {
-    const result = capClamp(
-      [
-        { source: 'pf_employee', amount: 2076.92 },
-        { source: 'tds', amount: 12000 },
-        { source: 'head:Insurance', amount: 484.62 },
-        { source: 'head:Professional Tax', amount: 200 },
-      ],
-      24230.77,
-    );
-    expect(result.totalDeductions).toBe('12115.39');
-    expect(result.netWages).toBe('12115.38');
-    expect(result.excess).toBe('2646.15');
-    const sum = result.lines.reduce((s, l) => s + l.amount, 0);
-    expect(Math.round(sum * 100) / 100).toBe(12115.39);
-  });
-
-  it('an unbinding cap leaves the lines untouched', () => {
-    const lines = [{ source: 'head:PT', amount: 200 }];
-    const result = capClamp(lines, 24230.77);
-    expect(result.excess).toBe('0.00');
-    expect(result.totalDeductions).toBe('200.00');
-    expect(result.netWages).toBe('24030.77');
   });
 
   it('TDS projection: fixture A (28,000 × 7 − 75,000) → 0.00; H → 20,973.33', () => {

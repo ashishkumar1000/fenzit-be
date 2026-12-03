@@ -2,6 +2,7 @@ import type { Content } from 'pdfmake/interfaces';
 import { BadRequestException } from '@nestjs/common';
 import { ErrorCode } from '../../common/enums/error-code.enum';
 import { formatInr } from '../../common/format-inr';
+import { extrasNoteSentence } from './payslip-extras-note';
 import {
   brand,
   gray,
@@ -85,8 +86,8 @@ export function issuedOnLabel(issuedOn: string | null | undefined): string {
 
 /** A head/recovery source as a human label: "head:Insurance" → "Insurance",
  *  "recovery:2026-09" → "Recovery (2026-09)",
- *  "offcycle-recovery:Advance clawback" → "Off-cycle: Advance clawback"
- *  (the earning-side "Off-cycle:" convention, on the deductions side). */
+ *  "offcycle-recovery:<lineId>:Advance clawback" → "Advance clawback", and
+ *  an older "offcycle-recovery:Advance clawback" also strips the prefix. */
 // Mirrors OFFCYCLE_DEDUCTION_PREFIX in src/payroll/offcycle-math.ts — kept
 // literal here so the template stays a dependency-free pure module.
 const OFFCYCLE_RECOVERY_SOURCE_PREFIX = 'offcycle-recovery:';
@@ -96,7 +97,9 @@ export function deductionLabel(source: string): string {
     return `Recovery (${source.slice('recovery:'.length)})`;
   }
   if (source.startsWith(OFFCYCLE_RECOVERY_SOURCE_PREFIX)) {
-    return `Off-cycle: ${source.slice(OFFCYCLE_RECOVERY_SOURCE_PREFIX.length)}`;
+    const rest = source.slice(OFFCYCLE_RECOVERY_SOURCE_PREFIX.length);
+    const withId = /^[0-9a-f-]{36}:(.*)$/.exec(rest);
+    return withId ? withId[1] : rest;
   }
   return source.startsWith('head:') ? source.slice('head:'.length) : source;
 }
@@ -364,6 +367,18 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
         },
       ]),
     ),
+    ...(slip.extras_note &&
+    (Number(slip.extras_note.recoveredThisMonth ?? 0) > 0 ||
+      Number(slip.extras_note.carriedToNextRun ?? 0) > 0)
+      ? [
+          {
+            text: extrasNoteSentence(slip.extras_note),
+            fontSize: 8.5,
+            color: brand.textMuted,
+            margin: margins(0, 6, 0, 0),
+          },
+        ]
+      : []),
     {
       table: {
         widths: ['*', 150],

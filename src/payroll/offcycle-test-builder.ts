@@ -83,6 +83,7 @@ export type WorldOpts = {
   freshUserId?: string;
   freshName?: string;
   freshRepeatGroupId?: string | null;
+  payslips?: { data: unknown; error?: unknown };
   summaryRows?: Array<{
     group_id: string;
     last_month: string;
@@ -282,6 +283,9 @@ export function buildWorld(opts: WorldOpts = {}) {
     }
     if (table === 'payroll_off_cycle_lines') {
       return single(opts.line ?? opts.list ?? { data: null, error: null });
+    }
+    if (table === 'payroll_payslips') {
+      return single(opts.payslips ?? { data: [], error: null });
     }
     throw new Error(`unexpected table ${table}`);
   });

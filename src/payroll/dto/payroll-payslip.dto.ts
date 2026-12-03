@@ -48,12 +48,18 @@ export interface PayslipRow {
   net_wages: number;
   /** [{ name, amount }] — the printed break-up sums to gross_earnings. */
   earning_lines: Array<{ name: string; amount: number }>;
-  /** [{ source, amount }] — source: pf_employee | tds | head:<name> | recovery:<month>. */
+  /** [{ source, amount }] — source: pf_employee | tds | head:<name> |
+   *  recovery:<month> | offcycle-recovery:<lineId>:<label>. */
   deduction_lines: Array<{ source: string; amount: number }>;
   /** [{ code, name, accrued, availed, carryForward, remaining }] — captured
    *  as of the pay-period's last day (23-13), enabled accrual types only. */
   leave_balances: PayslipLeaveBalance[];
   warnings: string[];
+  /** 28-12: { recoveredThisMonth, carriedToNextRun } money text, or {}. */
+  extras_note: {
+    recoveredThisMonth?: string;
+    carriedToNextRun?: string;
+  } | null;
   created_at: string;
 }
 
@@ -109,6 +115,11 @@ export interface PayslipView {
   deductionLines: Array<{ source: string; amount: number }>;
   leaveBalances: PayslipLeaveBalance[];
   warnings: string[];
+  /** What extra payments recovered this month and what is carried. */
+  extrasNote: {
+    recoveredThisMonth: string | null;
+    carriedToNextRun: string | null;
+  };
   createdAt: string;
   pdf: PayslipPdf;
 }

@@ -2,7 +2,6 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
-  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -94,6 +93,7 @@ const PAYSLIP_COLUMNS = [
   'deduction_lines',
   'leave_balances',
   'warnings',
+  'extras_note',
   'created_at',
 ].join(', ');
 
@@ -152,7 +152,9 @@ export class PayrollPayslipsService {
       });
       throw internalError('Failed to load your payslips');
     }
-    const months = (locks ?? []).map((row) => row.month);
+    const months = ((locks ?? []) as Array<{ month: string }>).map(
+      (row) => row.month,
+    );
     if (months.length === 0) {
       return [];
     }
@@ -512,6 +514,10 @@ export class PayrollPayslipsService {
         remaining: Number(entry.remaining),
       })),
       warnings: row.warnings ?? [],
+      extrasNote: {
+        recoveredThisMonth: row.extras_note?.recoveredThisMonth ?? null,
+        carriedToNextRun: row.extras_note?.carriedToNextRun ?? null,
+      },
       createdAt: row.created_at,
       pdf: await this.pdfOf(request),
     };
@@ -546,7 +552,7 @@ export class PayrollPayslipsService {
         status: 'ready',
         url: await this.storageService.presignReadUrl(request.r2_key, ttl),
       };
-    } catch (err) {
+    } catch (err: unknown) {
       this.logger.error('Failed to presign a payslip PDF:', { err });
       return { status: 'ready' };
     }

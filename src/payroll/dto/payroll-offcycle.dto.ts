@@ -231,6 +231,14 @@ export class OffCycleLineView {
       'Set when the employee left before this month starts: the run skips this payment until it is cancelled or included in a run.',
   })
   employeeLeftOn!: string | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'For an Applied recovery: what its payslip actually deducted (the floor can take less). Null for a staged line, an earning, or a payslip written before this field existed.',
+  })
+  recoveredAmount!: number | null;
 }
 
 /** The batch response when `repeatMonths` is sent. */

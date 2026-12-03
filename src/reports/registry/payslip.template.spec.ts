@@ -286,9 +286,40 @@ describe('buildPayslipDocument (23-8)', () => {
     }
   });
 
-  it('labels an off-cycle recovery source in plain English, not the raw prefix (23-9 review)', () => {
+  it('prints no extra-payment note when the snapshot is empty (28-12)', () => {
+    expect(JSON.stringify(buildPayslipDocument(fixture()))).not.toContain(
+      'Recovered',
+    );
+    expect(
+      JSON.stringify(buildPayslipDocument(fixture({ extras_note: {} }))),
+    ).not.toContain('Recovered');
+  });
+
+  it('prints the recovered and carried sentence under Deductions', () => {
+    const doc = JSON.stringify(
+      buildPayslipDocument(
+        fixture({
+          extras_note: {
+            recoveredThisMonth: '2000.00',
+            carriedToNextRun: '100.00',
+          },
+        }),
+      ),
+    );
+    expect(doc).toContain(
+      'Recovered ₹2,000.00 this month from extra payments. ₹100.00 will be recovered from the next salary.',
+    );
+  });
+
+  it('labels an extra-payment recovery source as the admin’s own words (28-12)', () => {
+    expect(
+      deductionLabel(
+        'offcycle-recovery:33333333-3333-4333-8333-333333333331:Advance clawback',
+      ),
+    ).toBe('Advance clawback');
+    // An older payslip's source has no line id; it still loses the prefix.
     expect(deductionLabel('offcycle-recovery:Advance clawback')).toBe(
-      'Off-cycle: Advance clawback',
+      'Advance clawback',
     );
     expect(deductionLabel('recovery:2026-09')).toBe('Recovery (2026-09)');
     expect(deductionLabel('head:Insurance')).toBe('Insurance');

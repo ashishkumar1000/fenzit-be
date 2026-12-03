@@ -500,6 +500,37 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       expect(rows[0].employeeLeftOn).toBe('2026-12-15');
     });
 
+    it('an Applied recovery carries what its payslip deducted', async () => {
+      const t = build({
+        list: {
+          data: [lineRow({ status: 'applied', amount: '-5000.00' })],
+          error: null,
+        },
+        member: { data: [memberRow], error: null },
+        payslips: {
+          data: [
+            {
+              membership_id: MEMBER_A,
+              salary_period: '2026-10',
+              deduction_lines: [
+                {
+                  source: `offcycle-recovery:${LINE_ID}:Canteen`,
+                  amount: '4200.00',
+                },
+              ],
+              extras_note: {
+                recoveredThisMonth: '4200.00',
+                carriedToNextRun: '0.00',
+              },
+            },
+          ],
+          error: null,
+        },
+      });
+      const rows = await t.service.list(adminUser, '2026-10');
+      expect(rows[0].recoveredAmount).toBe(4200);
+    });
+
     it('a malformed month is refused before any read', async () => {
       const t = build();
       await expect(t.service.list(adminUser, '2026-13')).rejects.toMatchObject({

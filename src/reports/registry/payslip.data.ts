@@ -55,6 +55,11 @@ export interface PayslipSnapshot {
   net_wages: number;
   earning_lines: Array<{ name: string; amount: number }>;
   deduction_lines: Array<{ source: string; amount: number }>;
+  /** 28-12: what the run recovered from extra payments and carried. */
+  extras_note: {
+    recoveredThisMonth?: string;
+    carriedToNextRun?: string;
+  } | null;
   /** 23-13: captured as of the pay-period's last day, enabled accrual
    *  types only — the PDF renders the section only when it is non-empty. */
   leave_balances: PayslipLeaveBalance[];
@@ -101,6 +106,7 @@ const SNAPSHOT_COLUMNS = [
   'earning_lines',
   'deduction_lines',
   'leave_balances',
+  'extras_note',
 ].join(', ');
 
 /** The pipeline maps this code straight onto the request row — a clean
