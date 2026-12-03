@@ -93,19 +93,8 @@ export function tdsAnnualWithOffCycle(
 }
 
 /**
- * The leaver's final run: the LAST run whose owned dates reach the
- * employment window — the run month OWNS the exit date (its month when the
- * day is on or before that month's cut-off, else the successor's). Exit
- * exactly on the cut-off → the own month's final run.
- */
-/**
  * The final-run owner rule (CAP-6/10): the leaver's LAST slip — the run of
- * the month the exit date falls in — is the final run. The day-based
- * cut-off ownership (exit ≤ cut-off → own month, else successor) governs
- * only LEAVE dates (lopWindow/ownedByRun): a successor-month run SKIPS a
- * leaver whose employment ended the month before (empty payable window),
- * so handing finality to it would leave the leaver's TDS spread over
- * months they never work and their recoveries unsettled forever.
+ * the month the exit date falls in — is the final run.
  */
 export function isFinalRun(exitDate: string | null, month: string): boolean {
   return exitDate !== null && exitDate.slice(0, 7) === month;

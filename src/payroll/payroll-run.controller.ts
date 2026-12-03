@@ -48,7 +48,7 @@ export class PayrollRunController {
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary:
-      "Enqueue the monthly run for one month — accepted only on/after the company's first payroll month, not in the future, and on/after the month's cut-off day (tenant time). Async: poll GET /payroll/runs/:id.",
+      "Enqueue the run for the company's salary month — accepted only for that month and only once it has ended (tenant time). The company's first run saves its first salary month. Async: poll GET /payroll/runs/:id.",
   })
   @ApiCreatedResponse({
     type: PayrollRunView,
@@ -56,10 +56,11 @@ export class PayrollRunController {
       'The run was queued (an already-queued or running run for the month is returned as-is)',
   })
   @ApiResponse({
-    status: 422,
+    status: 409,
     description:
-      'The plain-English refusal: before the bound, a future month, or before the cut-off day',
+      'The plain-English refusal: the month is locked, was paid outside Fenzit, has not ended yet, or an earlier month is not locked yet',
   })
+  @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   enqueue(@CurrentUser() user: RequestUser, @Body() dto: PostPayrollRunDto) {
     return this.runService.enqueue(user, dto);

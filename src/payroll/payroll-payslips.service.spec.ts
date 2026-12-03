@@ -479,6 +479,66 @@ describe('PayrollPayslipsService — the leave_balances mapping (23-13)', () => 
     ]);
   });
 
+  it('28-4: a PDF request made BEFORE the month was locked is never served', async () => {
+    const from = jest.fn((table: string) => {
+      if (table === 'payroll_payslips')
+        return chainQb({ data: [row], error: null });
+      if (table === 'report_requests')
+        return chainQb({
+          data: [
+            {
+              id: 'req-old',
+              params: { payslipId: PAYSLIP_ID },
+              status: 'ready',
+              r2_key: null,
+              created_at: '2026-11-01T00:00:00Z',
+            },
+          ],
+          error: null,
+        });
+      if (table === 'payroll_month_locks')
+        return chainQb({
+          data: [{ month: MONTH, locked_at: '2026-11-05T00:00:00Z' }],
+          error: null,
+        });
+      throw new Error(`unexpected table ${table}`);
+    });
+    supabaseClientFactory.createAdmin.mockReturnValue({ from } as never);
+
+    const [view] = await service.adminList(ownerUser, MONTH);
+    expect(view.pdf).toEqual({ status: 'none' });
+  });
+
+  it('28-4: a PDF request made AFTER the lock is served', async () => {
+    const from = jest.fn((table: string) => {
+      if (table === 'payroll_payslips')
+        return chainQb({ data: [row], error: null });
+      if (table === 'report_requests')
+        return chainQb({
+          data: [
+            {
+              id: 'req-new',
+              params: { payslipId: PAYSLIP_ID },
+              status: 'ready',
+              r2_key: null,
+              created_at: '2026-11-06T00:00:00Z',
+            },
+          ],
+          error: null,
+        });
+      if (table === 'payroll_month_locks')
+        return chainQb({
+          data: [{ month: MONTH, locked_at: '2026-11-05T00:00:00Z' }],
+          error: null,
+        });
+      throw new Error(`unexpected table ${table}`);
+    });
+    supabaseClientFactory.createAdmin.mockReturnValue({ from } as never);
+
+    const [view] = await service.adminList(ownerUser, MONTH);
+    expect(view.pdf.status).toBe('ready');
+  });
+
   it('a null column answers an empty array, never a crash', async () => {
     mockFrom();
     // A pre-capture row (default '[]' is guaranteed, but null-safety is the

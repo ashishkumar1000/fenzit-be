@@ -20,10 +20,9 @@ import type { PayslipSnapshot } from './payslip.data';
  * Form V wage-slip template (23-8, CoW rule 52). Renders ONLY from the
  * snapshot row the fetcher read — every amount is a stored column or line,
  * never recomputed here. Field map:
- *  - Date of issue = the resolved pay date (house reading, recorded): the
- *    month AFTER salary_period, day = the stored pay_date int (1-7) — the
- *    slip is deemed issued with the wage payment (electronic issuance);
- *    December→January rollover. The payment date renders the same value.
+ *  - Date of issue = the date the owner locked the month (28-4), saved on
+ *    the row as issued_on; "Not issued yet" before the lock. There is no
+ *    payment date and no attendance cut-off row any more.
  *  - Establishment name + address from the snapshot columns.
  *  - Employee identity: name, father's/mother's/spouse name, designation,
  *    UAN, bank account number (+ code, PAN, join date as product extras).
@@ -82,18 +81,13 @@ function days(amount: number): string {
   return Number.isFinite(value) ? value.toString() : '—';
 }
 
-/** "01 November 2026" — the resolved pay date off the snapshot (salary
- *  period + stored pay day), with the December→January rollover. */
-export function resolvedPayDate(
-  salaryPeriod: string,
-  payDate: number | null,
-): string {
-  const [year, month] = salaryPeriod.split('-').map(Number);
-  const day = payDate ?? 1;
-  // month is 1-based here: Date.UTC's month index takes it as-is, so 12
-  // (December) rolls into January of the next year.
-  const resolved = new Date(Date.UTC(year, month, day));
-  return `${String(resolved.getUTCDate()).padStart(2, '0')} ${MONTHS[resolved.getUTCMonth()]} ${resolved.getUTCFullYear()}`;
+/** "03 December 2026" for "2026-12-03" — the lock date off the snapshot;
+ *  "Not issued yet" before the month is locked (or for a malformed value). */
+export function issuedOnLabel(issuedOn: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(issuedOn ?? '');
+  if (!match) return 'Not issued yet';
+  const monthName = MONTHS[Number(match[2]) - 1];
+  return monthName ? `${match[3]} ${monthName} ${match[1]}` : 'Not issued yet';
 }
 
 /** A head/recovery source as a human label: "head:Insurance" → "Insurance",
@@ -172,7 +166,7 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
     });
   }
 
-  const payDate = resolvedPayDate(slip.salary_period, slip.pay_date);
+  const issuedOn = issuedOnLabel(slip.issued_on);
   const periodLabel =
     slip.wage_period_start && slip.wage_period_end
       ? `${slip.wage_period_start} to ${slip.wage_period_end}`
@@ -253,7 +247,7 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
               alignment: 'right',
             },
             {
-              text: `Date of issue: ${payDate}`,
+              text: `Date of issue: ${issuedOn}`,
               fontSize: 9,
               color: brand.textBody,
               alignment: 'right',
@@ -300,12 +294,7 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
       ['Wage period', periodLabel],
       ['Wage month', slip.salary_period],
       ['Slip number', slip.slip_number],
-      ['Payment date', payDate],
       ['Wage divisor', dash(slip.divisor_convention)],
-      [
-        'Attendance cut-off day',
-        slip.cutoff_day == null ? '—' : String(slip.cutoff_day),
-      ],
     ]),
     sectionTitle('Wage-rate break-up'),
     dataTable(

@@ -6,11 +6,10 @@ import {
   tdsProjection,
 } from './run-math';
 import { assembleLop } from './run-lop';
-import { capPayable, lopWindow, payableWindow } from './run-window';
+import { capPayable, payableWindow } from './run-window';
 
 /** The canonical fixture's window/LOP/money arithmetic, verbatim. */
 describe('run-window — the fixture day-counts', () => {
-  const cutoff = () => 25; // the fixture default
   const fullEmployment = { joinDate: '2026-09-01', exitDate: null };
 
   it('October for employee A: the month (31 days) capped to 26, keeping the earliest', () => {
@@ -26,14 +25,6 @@ describe('run-window — the fixture day-counts', () => {
     const window = payableWindow(fullEmployment, '2026-09');
     expect(window[0]).toBe('2026-09-01');
     expect(window).toHaveLength(30);
-  });
-
-  it('the LOP window reaches into the prior month post-cut-off (November owns Oct 26–31)', () => {
-    const lop = lopWindow(fullEmployment, '2026-11', cutoff);
-    expect(lop[0]).toBe('2026-10-26');
-    // November's own post-cut-off days (26–30) are December's run's.
-    expect(lop.at(-1)).toBe('2026-11-25');
-    expect(lop).toHaveLength(31);
   });
 
   it('variant C: joined Oct 20 → 12 payable days (Oct 20–31)', () => {
@@ -54,15 +45,6 @@ describe('run-window — the fixture day-counts', () => {
     expect(window).toHaveLength(10);
     expect(window[0]).toBe('2026-10-01');
     expect(window[9]).toBe('2026-10-10');
-  });
-
-  it('cut-off 20 re-scopes the ownership boundary (the Oct-22 leave lands in November)', () => {
-    const cutoff20 = () => 20;
-    const owned = lopWindow(fullEmployment, '2026-10', cutoff20);
-    expect(owned).not.toContain('2026-10-22');
-    expect(owned).toContain('2026-10-20');
-    // The payable month is untouched by the cut-off: still 31 → capped 26.
-    expect(payableWindow(fullEmployment, '2026-10')).toHaveLength(31);
   });
 
   it('the divisor cap discards the tail: pay and LOP alike', () => {
@@ -106,6 +88,33 @@ describe('run-lop — the fixture LOP counts', () => {
     const result = assembleLop(kept, leaveStatuses, leaves, new Map());
     expect(result.lopDays).toBe(3.5);
     expect(result.flags).toHaveLength(0);
+  });
+
+  it('variant G (28-3): the Oct-27 unpaid leave LOPs in October, not November — no cut-off', () => {
+    const withLeave = new Map(leaveStatuses);
+    withLeave.set('2026-10-27', { status: 'leave' as never, tracked: true });
+    const leaveFacts = new Map(leaves);
+    leaveFacts.set('2026-10-27', {
+      date: '2026-10-27',
+      unpaid: true,
+      half: false,
+    });
+
+    // October's LOP set is the whole month, uncapped: 3.5 + 1.0 = 4.5.
+    const fullEmployment = { joinDate: '2026-09-01', exitDate: null };
+    const october = payableWindow(fullEmployment, '2026-10');
+    expect(october).toHaveLength(31);
+    expect(assembleLop(october, withLeave, leaveFacts, new Map()).lopDays).toBe(
+      4.5,
+    );
+    // The divisor cap still discards the 27th from PAY, never from LOP.
+    expect(capPayable(october, 26)).not.toContain('2026-10-27');
+
+    // November's own month set never sees the date.
+    const november = payableWindow(fullEmployment, '2026-11');
+    expect(
+      assembleLop(november, withLeave, leaveFacts, new Map()).lopDays,
+    ).toBe(0);
   });
 
   it('variant I: the absent day (no leave) is the only LOP; the paid half is not', () => {

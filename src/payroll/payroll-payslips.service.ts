@@ -18,6 +18,7 @@ import {
 } from '../reports/reports.service';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { isMonthKey } from './effective-dating';
+import { monthLabel } from '../common/month-label';
 import { PayrollMonthStatusService } from './payroll-month-status.service';
 import {
   internalError,
@@ -281,12 +282,12 @@ export class PayrollPayslipsService {
       // Out of the runnable bound (before the first payroll month, or no
       // join dates yet): the month cannot have been run at all.
       throw this.notFound(
-        `Payroll for ${month} hasn't been run for your company yet`,
+        `Payroll for ${monthLabel(month)} hasn't been run for your company yet`,
       );
     }
     if (!status.locked) {
       throw this.notFound(
-        `Your ${month} ${noun} isn't available yet — it will appear once payroll locks the month`,
+        `Your ${monthLabel(month)} ${noun} isn't available yet — it will appear once payroll locks the month`,
       );
     }
     const { data, error } = await admin
@@ -419,11 +420,33 @@ export class PayrollPayslipsService {
         this.logger.error('Failed to read the payslip PDF states:', { error });
         throw internalError('Failed to load the payslips');
       }
+      // 28-4 D16: a PDF requested before its month was locked printed "Not
+      // issued yet". Once the month is locked it is never the answer.
+      const locksRead = await admin
+        .from('payroll_month_locks')
+        .select('month, locked_at')
+        .eq('tenant_id', tenantId)
+        .in('month', [...new Set(rows.map((row) => row.salary_period))]);
+      if (locksRead.error) {
+        this.logger.error('Failed to read the month locks:', {
+          error: locksRead.error,
+        });
+        throw internalError('Failed to load the payslips');
+      }
+      const lockedAt = new Map(
+        (
+          (locksRead.data ?? []) as Array<{ month: string; locked_at: string }>
+        ).map((l) => [l.month, Date.parse(l.locked_at)] as const),
+      );
+      const monthOf = new Map(rows.map((row) => [row.id, row.salary_period]));
       for (const row of (data ?? []) as unknown as PayslipRequestRow[]) {
         const payslipId = row.params?.payslipId;
-        if (payslipId && !byPayslip.has(payslipId)) {
-          byPayslip.set(payslipId, row);
+        if (!payslipId || byPayslip.has(payslipId)) continue;
+        const lockTime = lockedAt.get(monthOf.get(payslipId) ?? '');
+        if (lockTime !== undefined && Date.parse(row.created_at) < lockTime) {
+          continue;
         }
+        byPayslip.set(payslipId, row);
       }
     }
     return Promise.all(

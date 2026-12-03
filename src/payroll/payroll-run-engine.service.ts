@@ -4,7 +4,7 @@ import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { payrollRunAdvisoryKey } from '../common/pg/advisory-keys';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { StorageService } from '../storage/storage.service';
-import { CALENDAR_DEFAULTS } from './payroll-month-status.service';
+import { PayrollSettingsService } from './payroll-settings.service';
 import { employeePfCovered, resolvePfCovered } from './pf-config.service';
 import { resolveHeadsForMonth } from './deduction-heads.service';
 import { pfDeduction, pfWageCeiling } from './statutory';
@@ -16,8 +16,7 @@ import {
   captureForRun,
   type EmploymentFacts,
 } from '../attendance/leave-balance.service';
-import { isMonthKey } from './effective-dating';
-import { capPayable, lopWindow, payableWindow } from './run-window';
+import { capPayable, payableWindow } from './run-window';
 import { assembleLop } from './run-lop';
 import {
   capClamp,
@@ -71,13 +70,6 @@ interface LibraryRow {
   id: string;
   name: string;
   is_basic: boolean;
-}
-
-interface CalendarRow {
-  effective_from: string;
-  divisor_convention: string;
-  cutoff_day: number;
-  pay_date: number;
 }
 
 interface RecoveryRow {
@@ -160,8 +152,6 @@ interface MonthComputation {
   wagePeriodStart: string;
   wagePeriodEnd: string;
   divisorConvention: string;
-  cutoffDay: number;
-  payDate: number;
 }
 
 const FY_START = '2026-04';
@@ -185,6 +175,7 @@ export class PayrollRunEngineService {
     private readonly supabaseFactory: SupabaseClientFactory,
     private readonly pg: PgPoolFactory,
     private readonly storageService: StorageService,
+    private readonly settings: PayrollSettingsService,
   ) {}
 
   async executeRun(
@@ -312,8 +303,10 @@ export class PayrollRunEngineService {
               computed.wagePeriodStart,
               computed.wagePeriodEnd,
               computed.divisorConvention,
-              computed.cutoffDay,
-              computed.payDate,
+              // 28-3: no cut-off or pay date any more; the nullable columns
+              // stay for older app builds (SNR3).
+              null,
+              null,
               payslip.payable_days,
               payslip.lop_days,
               payslip.paid_days,
@@ -529,35 +522,10 @@ export class PayrollRunEngineService {
     const admin = this.supabaseFactory.createAdmin();
     const firstDay = `${month}-01`;
 
-    // -- the config snapshot (month-start resolution, read once) -----------
-    const calendarRes = await admin
-      .from('payroll_calendar')
-      .select('effective_from, divisor_convention, cutoff_day, pay_date')
-      .eq('tenant_id', tenantId)
-      .order('effective_from', { ascending: true });
-    if (calendarRes.error) throw new Error('the calendar could not be loaded');
-    const calendarRows = (
-      (calendarRes.data ?? []) as unknown as CalendarRow[]
-    ).map((r) => ({
-      effectiveFrom: r.effective_from,
-      divisorConvention: r.divisor_convention,
-      cutoffDay: r.cutoff_day,
-      payDate: r.pay_date,
-    }));
-    const resolvedFor = (m: string) =>
-      calendarRows
-        .filter((r) => r.effectiveFrom <= `${m}-01`)
-        .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1))
-        .at(-1);
-    const cutoffOf = (m: string): number =>
-      isMonthKey(m)
-        ? (resolvedFor(m)?.cutoffDay ?? CALENDAR_DEFAULTS.cutoffDay)
-        : CALENDAR_DEFAULTS.cutoffDay;
-    const resolved = resolvedFor(month);
-    const divisorConvention =
-      resolved?.divisorConvention ?? CALENDAR_DEFAULTS.divisorConvention;
-    const cutoffDay = resolved?.cutoffDay ?? CALENDAR_DEFAULTS.cutoffDay;
-    const payDate = resolved?.payDate ?? CALENDAR_DEFAULTS.payDate;
+    // -- the config snapshot (read once) -----------------------------------
+    // 28-3: the divisor is one company setting with no history; a re-run of
+    // the unlocked salary month uses the current value.
+    const { divisorConvention } = await this.settings.read(tenantId);
     const divisor =
       divisorConvention === 'calendar'
         ? new Date(
@@ -787,6 +755,7 @@ export class PayrollRunEngineService {
         summary: {
           month,
           status: 'no_employees',
+          divisor: divisorConvention,
           employees: 0,
           payslips: 0,
           skips: [],
@@ -817,16 +786,12 @@ export class PayrollRunEngineService {
         wagePeriodStart: firstDay,
         wagePeriodEnd: monthEndOf(month),
         divisorConvention,
-        cutoffDay,
-        payDate,
       };
     }
 
     // -- the shared day-status grid (ONE batched read) ----------------------
-    // payable = month-only employment days; the LOP window is the OWNED
-    // date set (month dates ≤ cut-off + prior month's post-cut-off dates)
-    // and can reach outside the payable month (the November row's Oct-27
-    // prior-period leave).
+    // payable = month-only employment days. 28-3: there is no cut-off, so
+    // the LOP window is the same month-only set, uncapped.
     const payableByUser = new Map<string, string[]>();
     const lopByUser = new Map<string, string[]>();
     for (const member of population) {
@@ -836,7 +801,7 @@ export class PayrollRunEngineService {
         exitDate: member.exit_date,
       };
       payableByUser.set(member.user_id, payableWindow(employment, month));
-      lopByUser.set(member.user_id, lopWindow(employment, month, cutoffOf));
+      lopByUser.set(member.user_id, payableWindow(employment, month));
     }
     // Empty windows (mid-month joiners in this month) must not poison the
     // range: undefined sorts LAST in a default sort, so at(-1) would hand
@@ -1034,9 +999,7 @@ export class PayrollRunEngineService {
           return sum;
         }, 0),
       );
-      // LOP attribution is by OWNERSHIP over the uncapped owned-date set —
-      // the November row's Oct-27 prior-period leave LOPs even though the
-      // date is not payable in November.
+      // LOP reads the month's own employment dates, uncapped (28-3).
       const lop = assembleLop(
         lopDates,
         memberStatuses,
@@ -1350,8 +1313,6 @@ export class PayrollRunEngineService {
           raisedThisRun: recoveryRaisedThisRun,
         },
         divisor: divisorConvention,
-        cutoff_day: cutoffDay,
-        pay_date: payDate,
       },
       recoveryUpdates,
       excessLines,
@@ -1368,8 +1329,6 @@ export class PayrollRunEngineService {
       wagePeriodStart: firstDay,
       wagePeriodEnd: monthEndOf(month),
       divisorConvention,
-      cutoffDay,
-      payDate,
     };
   }
 

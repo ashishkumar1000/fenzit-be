@@ -150,7 +150,7 @@ function happyRouter(
     // The 23-7 payroll-lock gate probe (auto-cancel skip on a frozen date).
     if (sql.includes('pg_advisory_xact_lock_shared'))
       return { rows: [], rowCount: 0 };
-    if (sql.includes('payroll_calendar')) return { rows: [], rowCount: 0 };
+
     if (sql.includes('payroll_month_locks')) {
       // The locks read carries the candidate owners as an array — a lock row
       // answers only when the gate actually asked for ITS month, so a
@@ -777,17 +777,15 @@ describe('CheckInOutService — check-in × leave (17-4, FR-9)', () => {
   });
 
   it('23-7 follow-up: a check-in on a date a locked month owns SKIPS the auto-cancel but the check-in still lands', async () => {
-    // The frozen-today backstop, successor-owned variant: day 28 sits past
-    // the day-25 cut-off, so OCTOBER owns 2026-09-28 and its lock freezes
-    // it. (The end-to-end-realistic shape is the own month locked on its
-    // cutoff day; the probe is owner-agnostic either way — this pins the
-    // skip wiring, not the ownership arithmetic, which the gate spec owns.)
+    // The frozen-today backstop: 2026-09-28 belongs to its own month,
+    // September, and September's lock freezes it. This pins the skip
+    // wiring, not the month arithmetic.
     const tx = fakeTx(
       happyRouter({
         leave: FULL_DAY_LEAVE,
         preRecord: null,
         record: RECORD,
-        lockRows: [{ month: '2026-10' }],
+        lockRows: [{ month: '2026-09' }],
       }),
     );
     const service = serviceWith(tx);

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  GoneException,
   HttpCode,
   HttpStatus,
   Param,
@@ -17,78 +18,75 @@ import {
 } from '@nestjs/swagger';
 import { Can } from '../common/decorators/can.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { ErrorCode } from '../common/enums/error-code.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
-  PayrollCalendarView,
   PayrollMonthStatusView,
-  PayrollStateRulesView,
-  PutPayrollCalendarDto,
-  PutPayrollStateRulesDto,
-} from './dto/payroll-calendar.dto';
+  PayrollSettingsView,
+  PutPayrollSettingsDto,
+} from './dto/payroll-settings.dto';
 import { AuditEntryView, LockView } from './dto/payroll-lock.dto';
 import { PayrollAuditService } from './payroll-audit.service';
-import { PayrollCalendarService } from './payroll-calendar.service';
 import { PayrollLockService } from './payroll-lock.service';
 import { PayrollMonthStatusService } from './payroll-month-status.service';
-import { PayrollStateRulesService } from './payroll-state-rules.service';
+import { PayrollSettingsService } from './payroll-settings.service';
+
+/** 28-3: the salary calendar and the state-rules flag are gone. Older
+ *  consoles call the four legacy routes until 28-5 ships; 28-6 deletes
+ *  them. */
+function removed(message: string): GoneException {
+  return new GoneException({
+    error_code: ErrorCode.PAYROLL_ENDPOINT_REMOVED,
+    message,
+  });
+}
 
 /**
- * The payroll calendar and policy-config surface (CAP-4, CAP-8), the
- * month-status read the web UI and the run engine consume, the permanent
- * month lock (CAP-9) and the audit-trail read (CAP-11). Company-admin only
- * (`payroll.config`, outside ADMIN_PERMISSIONS). Plain table writes, no
- * database functions; one audit entry per mutation.
+ * The payroll settings surface (28-3: the wage divisor), the month-status
+ * read the console and the run gate consume, the permanent month lock
+ * (CAP-9) and the audit-trail read (CAP-11). Company-admin only
+ * (`payroll.config`, outside ADMIN_PERMISSIONS). One audit entry per real
+ * change.
  */
 @ApiTags('Payroll')
 @ApiBearerAuth()
 @Controller('payroll')
 export class PayrollConfigController {
   constructor(
-    private readonly calendarService: PayrollCalendarService,
+    private readonly settingsService: PayrollSettingsService,
     private readonly monthStatusService: PayrollMonthStatusService,
-    private readonly stateRulesService: PayrollStateRulesService,
     private readonly lockService: PayrollLockService,
     private readonly auditService: PayrollAuditService,
   ) {}
 
-  @Get('calendar')
+  @Get('settings')
   @Can('payroll.config')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "The company's dated calendar revisions, oldest first — an empty list means the defaults govern (fixed-26 divisor, cut-off the 25th, pay date the 1st)",
+      "The company's payroll settings: how a day's pay is worked out (the divisor, fixed-26 by default) and the first salary month (null until the first run)",
   })
-  @ApiOkResponse({
-    type: [PayrollCalendarView],
-    description: 'Every dated revision (possibly empty)',
-  })
+  @ApiOkResponse({ type: PayrollSettingsView })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
-  list(@CurrentUser() user: RequestUser) {
-    return this.calendarService.list(user);
+  getSettings(@CurrentUser() user: RequestUser) {
+    return this.settingsService.get(user);
   }
 
-  @Put('calendar')
+  @Put('settings')
   @Can('payroll.config')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "Save one dated calendar revision (create, or replace the same-date revision). Cut-off day must be 1-28 (February has fewer days than 29); pay date must be 1-7 (CoW s.17: wages payable before expiry of the 7th day). A mid-month-dated revision is first used by the NEXT month's run.",
+      "Set how a day's pay is worked out (fixed-26, fixed-30 or calendar). Used by the next run of the salary month; locked payslips keep their snapshot. Each change is audited with its old and new values; saving the current value changes nothing.",
   })
-  @ApiOkResponse({
-    type: PayrollCalendarView,
-    description: 'The saved revision',
-  })
-  @ApiResponse({
-    status: 422,
-    description:
-      'A validation failure — the February or CoW reason, a bad divisor, or an invented date',
-  })
+  @ApiOkResponse({ type: PayrollSettingsView })
+  @ApiResponse({ status: 422, description: 'Not one of the three divisors' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
-  saveCalendar(
+  saveSettings(
     @CurrentUser() user: RequestUser,
-    @Body() dto: PutPayrollCalendarDto,
+    @Body() dto: PutPayrollSettingsDto,
   ) {
-    return this.calendarService.save(user, dto);
+    return this.settingsService.saveDivisor(user, dto.divisorConvention);
   }
 
   @Get('months/:month')
@@ -96,13 +94,13 @@ export class PayrollConfigController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'What one run month looks like for payroll: the month-start-resolved divisor/cut-off/pay date (defaults when no dated row governs), the lock flag (true once the month is permanently locked), and the first-payroll-month bound with a plain-English reason when the month is not runnable',
+      'One month for payroll: the salary month (runnableMonth), whether this month can be run today and why not, the reminder phase, the salary month loose ends, the divisor and the last run divisor, the lock flag. Pass `current` for the salary month.',
   })
   @ApiOkResponse({
     type: PayrollMonthStatusView,
     description: 'The month status',
   })
-  @ApiResponse({ status: 400, description: 'month must be YYYY-MM' })
+  @ApiResponse({ status: 400, description: 'month must be YYYY-MM or current' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   monthStatus(@CurrentUser() user: RequestUser, @Param('month') month: string) {
     return this.monthStatusService.monthStatus(user, month);
@@ -113,7 +111,7 @@ export class PayrollConfigController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Permanently lock a completed month — its payslips, deductions and pre-cut-off attendance become final. Refused while a run is still in progress, or before the month has any completed run. There is no unlock: missed pay goes through an off-cycle payout instead.',
+      "Permanently lock the salary month — its payslips, deductions and every attendance and leave date of the month become final. Only the company owner can lock, only once the month has ended, with a completed run on the current divisor, and not while a run is in progress. The lock date is each payslip's date of issue. There is no unlock: missed pay goes through an off-cycle payout instead.",
   })
   @ApiOkResponse({
     type: LockView,
@@ -123,10 +121,14 @@ export class PayrollConfigController {
   @ApiResponse({
     status: 409,
     description:
-      'Already locked, a run still in progress, or no completed run yet ("run payroll first")',
+      'Already locked, not the salary month, not ended yet, a run still in progress, no completed run yet ("run payroll first"), or the divisor changed after the last run ("run again")',
   })
   @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
-  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Not a company admin, or not the company owner ("Only {owner name} can lock salary"), or the company has no active owner',
+  })
   lock(@CurrentUser() user: RequestUser, @Param('month') month: string) {
     return this.lockService.lock(user, month);
   }
@@ -151,7 +153,7 @@ export class PayrollConfigController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'The payroll audit trail: one entry per real payroll change (components, structures, heads, calendar, state rules, PF config, run overrides, runs, locks), newest first, up to 100.',
+      'The payroll audit trail: one entry per real payroll change (components, structures, heads, divisor, PF config, run overrides, runs, locks; older calendar and state-rules entries stay), newest first, up to 100.',
   })
   @ApiOkResponse({ type: [AuditEntryView] })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
@@ -159,32 +161,51 @@ export class PayrollConfigController {
     return this.auditService.list(user);
   }
 
+  // -- legacy routes (28-3: answered for older consoles; 28-6 deletes) -----
+
+  @Get('calendar')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Removed (28-3): always an empty list. The divisor now lives in GET /payroll/settings.',
+  })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  listCalendar(): [] {
+    return [];
+  }
+
+  @Put('calendar')
+  @Can('payroll.config')
+  @ApiOperation({
+    summary:
+      'Removed (28-3): always 410. Set the divisor with PUT /payroll/settings.',
+  })
+  @ApiResponse({ status: 410, description: 'The salary calendar is removed' })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  saveCalendar(): never {
+    throw removed(
+      "The salary calendar has been removed. Set how a day's pay is worked out on Salary Structure.",
+    );
+  }
+
   @Get('state-rules')
   @Can('payroll.config')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary:
-      "Whether the company's state has notified its CoW state rules (false until saved)",
+    summary: 'Removed (28-3): always { notified: false }.',
   })
-  @ApiOkResponse({ type: PayrollStateRulesView })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
-  readStateRules(@CurrentUser() user: RequestUser) {
-    return this.stateRulesService.read(user);
+  readStateRules(): { notified: false; updatedAt: string } {
+    return { notified: false, updatedAt: new Date(0).toISOString() };
   }
 
   @Put('state-rules')
   @Can('payroll.config')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary:
-      "Set whether the company's state has notified its CoW state rules — the central Form V template ships either way",
-  })
-  @ApiOkResponse({ type: PayrollStateRulesView })
+  @ApiOperation({ summary: 'Removed (28-3): always 410.' })
+  @ApiResponse({ status: 410, description: 'The state-rules flag is removed' })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
-  saveStateRules(
-    @CurrentUser() user: RequestUser,
-    @Body() dto: PutPayrollStateRulesDto,
-  ) {
-    return this.stateRulesService.save(user, dto.notified);
+  saveStateRules(): never {
+    throw removed('State rules are no longer set in Fenzit.');
   }
 }

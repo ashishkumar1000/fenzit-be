@@ -2,11 +2,9 @@
  * The LOP-equivalent assembler (SPEC §Run arithmetic) — pure, no I/O.
  *
  * One LOP source per date, precedence: owner override > approved UNPAID
- * leave > day-status `absent`. Paid-typed leaves contribute zero. Days
- * The run feeds the OWNED date set (month dates ≤ cut-off + the prior
- * month's post-cut-off dates — uncapped, intersected with employment): the
- * November row's Oct-27 prior-period leave LOPs on a date that is not
- * payable in November. checkout_missing and attendance-data gaps inside a
+ * leave > day-status `absent`. Paid-typed leaves contribute zero. The run
+ * feeds the month's own employment dates, uncapped (28-3 removed the
+ * cut-off). checkout_missing and attendance-data gaps inside a
  * partially-tracked window are paid and flagged — never LOP.
  */
 import { DayStatusKey } from '../common/day-status/keys';

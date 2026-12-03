@@ -158,8 +158,8 @@ export enum ErrorCode {
   /** The production rollout moved on since the staff page loaded (409). */
   ROLLOUT_STALE = 'ROLLOUT_STALE',
   /** The payroll month is permanently locked (409): re-running it, editing
-   *  its payslips, staging off-cycle lines against it, or correcting its
-   *  pre-cut-off attendance dates is refused. A lock has no unlock in v1. */
+   *  its payslips, staging off-cycle lines against it, or changing any of
+   *  its attendance or leave dates is refused. A lock has no unlock in v1. */
   PAYROLL_MONTH_LOCKED = 'PAYROLL_MONTH_LOCKED',
   /** The payroll month cannot be locked yet (409) — it has never completed a
    *  run (no run at all, or only failed ones, so zero payslips exist). Run
@@ -169,6 +169,24 @@ export enum ErrorCode {
    *  running (409) — the lock would freeze payslips the run is about to
    *  replace. Wait for the run to finish, then lock. */
   PAYROLL_RUN_IN_PROGRESS = 'PAYROLL_RUN_IN_PROGRESS',
+  /** The month is not the company's salary month (409). Either an earlier
+   *  month is still open ("Lock October first"), or the month was paid
+   *  outside Fenzit, before the first salary month. One month at a time
+   *  (28-3). */
+  PAYROLL_NOT_SALARY_MONTH = 'PAYROLL_NOT_SALARY_MONTH',
+  /** The month has not ended yet in company time (409): "You can run
+   *  December from 1 January" (28-3). */
+  PAYROLL_MONTH_NOT_ENDED = 'PAYROLL_MONTH_NOT_ENDED',
+  /** A removed payroll setting (410): the salary calendar and the
+   *  state-rules flag (28-3). The routes go in 28-6. */
+  PAYROLL_ENDPOINT_REMOVED = 'PAYROLL_ENDPOINT_REMOVED',
+  /** Only the company owner can lock salary (403, story 28-4). Also used
+   *  when the company has no owner, or its owner's account is disabled:
+   *  nobody can lock until Fenzit support sorts it out. */
+  PAYROLL_OWNER_ONLY = 'PAYROLL_OWNER_ONLY',
+  /** The wage divisor was changed after the month's last run (409): run
+   *  the month again, then lock (story 28-4). */
+  PAYROLL_DIVISOR_CHANGED = 'PAYROLL_DIVISOR_CHANGED',
   // Leave accrual (23-13)
   /** The request needs more days of this type than the derived balance
    *  holds (422); the message carries both numbers. */

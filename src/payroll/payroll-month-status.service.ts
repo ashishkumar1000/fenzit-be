@@ -1,140 +1,267 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
+import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { monthLabel } from '../common/month-label';
 import { internalError, requireTenant } from './payroll.helpers';
-import { isMonthKey, resolveEffective } from './effective-dating';
-import { PayrollMonthStatusView } from './dto/payroll-calendar.dto';
+import { isMonthKey } from './effective-dating';
+import {
+  DIVISOR_CONVENTIONS,
+  DivisorConvention,
+  PayrollMonthStatusView,
+} from './dto/payroll-settings.dto';
+import { PayrollClock } from './payroll-clock.service';
+import { PayrollSettingsService } from './payroll-settings.service';
+import { lockRefusal } from './lock-gate';
+import { readOwner } from './payroll-owner';
+import { monthEnd } from './run-window';
+import {
+  lockedRunMessage,
+  reminderPhase,
+  runRefusal,
+  salaryMonthOf,
+} from './salary-month';
 
-/** The house default policy when no dated row governs the month. */
-export const CALENDAR_DEFAULTS = {
-  divisorConvention: 'fixed-26',
-  cutoffDay: 25,
-  payDate: 1,
-} as const;
-
-interface CalendarRow {
-  effective_from: string;
-  divisor_convention: string;
-  cutoff_day: number;
-  pay_date: number;
+/** Everything a salary-month decision reads, read once (28-3). */
+export interface SalaryMonthFacts {
+  /** Company-local today, YYYY-MM-DD (PayrollClock). */
+  today: string;
+  firstSalaryMonth: string | null;
+  lockedMonths: Set<string>;
+  salaryMonth: string;
+  divisorConvention: DivisorConvention;
 }
 
-interface JoinDateRow {
-  join_date: string | null;
+interface CompletedRunRow {
+  month: string;
+  status: string;
+  summary: Record<string, unknown> | null;
 }
 
 /**
- * What one run month looks like for payroll (CAP-3's acceptance surface and
- * the run engine's config read): the month-start-resolved calendar row (or
- * the defaults), the lock flag (true once the permanent month lock exists —
- * 23-7), and the first-payroll-month bound derived live from the
- * active employees' earliest join date. A month before the bound — or a
- * company with no join dates yet — is answered with a plain-English reason,
- * never a silent rejection. Zero database functions; explicit tenant filters.
+ * What one month looks like for payroll (28-3, SPEC CAP-8): the salary month
+ * the company is on (`runnableMonth`), whether the asked month can be run
+ * today and why not, the reminder phase, the salary month's loose ends, the
+ * divisor setting and the divisor of the month's last completed run.
+ * `cutoffDay`, `payDate` and `effectiveFrom` stay on the wire as null for
+ * older consoles (SNR3). `firstPayrollMonth` carries the first salary month
+ * and `notRunnableReason` says why a month has no Fenzit payroll history —
+ * the payslip and off-cycle reads keep using both. Zero database functions;
+ * explicit tenant filters.
  */
 @Injectable()
 export class PayrollMonthStatusService {
   private readonly logger = new Logger(PayrollMonthStatusService.name);
 
-  constructor(private readonly supabaseFactory: SupabaseClientFactory) {}
+  constructor(
+    private readonly supabaseFactory: SupabaseClientFactory,
+    private readonly pg: PgPoolFactory,
+    private readonly clock: PayrollClock,
+    private readonly settings: PayrollSettingsService,
+  ) {}
 
-  async monthStatus(
-    user: RequestUser,
-    month: string,
-  ): Promise<PayrollMonthStatusView> {
-    const tenantId = requireTenant(user);
-    if (!isMonthKey(month)) {
-      throw new BadRequestException({
-        error_code: ErrorCode.VALIDATION_ERROR,
-        message: 'month must be a real month written as YYYY-MM',
-      });
-    }
-    const admin = this.supabaseFactory.createAdmin();
-
-    // The three reads are independent — issue them together: this endpoint is
-    // the web UI's per-page-load and the run engine's per-run config read,
-    // so the parallel batch halves its wall-clock round-trips.
-    const [calendarRead, joinsRead, lockRead] = await Promise.all([
-      admin
-        .from('payroll_calendar')
-        .select('effective_from, divisor_convention, cutoff_day, pay_date')
-        .eq('tenant_id', tenantId)
-        .order('effective_from', { ascending: true }),
-      // The bound is the DB's minimum join date, not a tenant-wide fetch:
-      // one row crosses the wire no matter the headcount.
-      admin
-        .from('memberships')
-        .select('join_date')
-        .eq('tenant_id', tenantId)
-        .eq('role', 'employee')
-        .eq('status', 'active')
-        .not('join_date', 'is', null)
-        .order('join_date', { ascending: true })
-        .limit(1),
-      // The lock flag (23-7): the (tenant_id, month) PK makes this a
-      // one-row-or-none read.
-      admin
+  /** The salary-month facts the run gate and month status share. */
+  async facts(tenantId: string): Promise<SalaryMonthFacts> {
+    const [today, settings, locksRead] = await Promise.all([
+      this.clock.today(tenantId),
+      this.settings.read(tenantId),
+      this.supabaseFactory
+        .createAdmin()
         .from('payroll_month_locks')
         .select('month')
-        .eq('tenant_id', tenantId)
-        .eq('month', month)
-        .maybeSingle<{ month: string }>(),
+        .eq('tenant_id', tenantId),
     ]);
-    if (calendarRead.error) {
-      this.logger.error('Failed to read the payroll calendar:', {
-        error: calendarRead.error,
+    if (locksRead.error) {
+      this.logger.error('Failed to read the month locks:', {
+        error: locksRead.error,
       });
       throw internalError('Failed to load the payroll month status');
     }
-    if (joinsRead.error) {
-      this.logger.error('Failed to read the join dates:', {
-        error: joinsRead.error,
-      });
-      throw internalError('Failed to load the payroll month status');
-    }
-    if (lockRead.error) {
-      this.logger.error('Failed to read the month lock:', {
-        error: lockRead.error,
-      });
-      throw internalError('Failed to load the payroll month status');
-    }
-    // resolveEffective speaks camelCase effectiveFrom — map before resolving.
-    const resolved = resolveEffective(
-      ((calendarRead.data ?? []) as unknown as CalendarRow[]).map((row) => ({
-        effectiveFrom: row.effective_from,
-        divisorConvention: row.divisor_convention,
-        cutoffDay: row.cutoff_day,
-        payDate: row.pay_date,
-      })),
-      month,
+    const lockedMonths = new Set(
+      ((locksRead.data ?? []) as Array<{ month: string }>).map((r) => r.month),
     );
-    const earliestJoin = (
-      (joinsRead.data ?? []) as unknown as JoinDateRow[]
-    )[0];
-    const firstPayrollMonth =
-      typeof earliestJoin?.join_date === 'string'
-        ? earliestJoin.join_date.slice(0, 7)
-        : null;
+    return {
+      today,
+      firstSalaryMonth: settings.firstSalaryMonth,
+      lockedMonths,
+      salaryMonth: salaryMonthOf(
+        settings.firstSalaryMonth,
+        lockedMonths,
+        today,
+      ),
+      divisorConvention: settings.divisorConvention,
+    };
+  }
 
-    let notRunnableReason: string | null = null;
-    if (firstPayrollMonth === null) {
-      notRunnableReason =
-        'Nobody has a joining date yet — set join dates in the employee records to start running payroll';
-    } else if (month < firstPayrollMonth) {
-      notRunnableReason = `The first payroll month is ${firstPayrollMonth} — earlier months have no payroll history`;
+  /** `monthParam` is YYYY-MM, or `current` for the salary month. */
+  async monthStatus(
+    user: RequestUser,
+    monthParam: string,
+  ): Promise<PayrollMonthStatusView> {
+    const tenantId = requireTenant(user);
+    if (monthParam !== 'current' && !isMonthKey(monthParam)) {
+      throw new BadRequestException({
+        error_code: ErrorCode.VALIDATION_ERROR,
+        message: 'month must be a real month written as YYYY-MM, or current',
+      });
     }
+    const facts = await this.facts(tenantId);
+    const month = monthParam === 'current' ? facts.salaryMonth : monthParam;
+
+    // One pooled client carries the owner read and both counts, sequentially:
+    // month status sits on the employee payslip path, and opening two
+    // transactions per call would starve the pool with its 5 slots.
+    const [runsRead, monthContext] = await Promise.all([
+      this.supabaseFactory
+        .createAdmin()
+        .from('payroll_runs')
+        .select('month, status, summary')
+        .eq('tenant_id', tenantId)
+        .in('month', [...new Set([month, facts.salaryMonth])])
+        .in('status', ['completed', 'queued', 'running'])
+        .order('finished_at', { ascending: false }),
+      this.pg.withTransaction(async (tx) => {
+        const owner = await readOwner(tx, tenantId);
+        const looseEnds = await this.looseEnds(
+          tx,
+          tenantId,
+          facts.salaryMonth,
+          facts.today,
+        );
+        return { owner, looseEnds };
+      }),
+    ]);
+    const { owner, looseEnds } = monthContext;
+    if (runsRead.error) {
+      this.logger.error('Failed to read the completed runs:', {
+        error: runsRead.error,
+      });
+      throw internalError('Failed to load the payroll month status');
+    }
+    const runRows = (runsRead.data ?? []) as unknown as CompletedRunRow[];
+    const completed = runRows.filter((r) => r.status === 'completed');
+    const runInFlight = runRows.some(
+      (r) => r.month === month && r.status !== 'completed',
+    );
+    const lastDivisor = completed.find((r) => r.month === month)?.summary?.[
+      'divisor'
+    ];
+    const locked = facts.lockedMonths.has(month);
+    const runBlockedReason = locked
+      ? lockedRunMessage(month)
+      : (runRefusal(
+          month,
+          facts.firstSalaryMonth,
+          facts.salaryMonth,
+          facts.today,
+        )?.message ?? null);
+    const first = facts.firstSalaryMonth;
+    const lastRunDivisor = DIVISOR_CONVENTIONS.includes(
+      lastDivisor as DivisorConvention,
+    )
+      ? (lastDivisor as DivisorConvention)
+      : null;
+    // The same rule book the lock itself uses (28-4): the button state and
+    // the real refusal cannot disagree.
+    const refusal = lockRefusal({
+      month,
+      today: facts.today,
+      firstSalaryMonth: first,
+      salaryMonth: facts.salaryMonth,
+      callerId: user.userId,
+      owner,
+      locked,
+      runInFlight,
+      hasCompletedRun: completed.some((r) => r.month === month),
+      lastRunDivisor,
+      divisor: facts.divisorConvention,
+    });
 
     return {
       month,
-      divisorConvention: (resolved?.divisorConvention ??
-        CALENDAR_DEFAULTS.divisorConvention) as PayrollMonthStatusView['divisorConvention'],
-      cutoffDay: resolved?.cutoffDay ?? CALENDAR_DEFAULTS.cutoffDay,
-      payDate: resolved?.payDate ?? CALENDAR_DEFAULTS.payDate,
-      effectiveFrom: resolved?.effectiveFrom ?? null,
-      locked: lockRead.data !== null,
-      firstPayrollMonth,
-      notRunnableReason,
+      runnableMonth: facts.salaryMonth,
+      canRun: runBlockedReason === null,
+      runBlockedReason,
+      reminderPhase: reminderPhase(
+        facts.salaryMonth,
+        facts.today,
+        completed.some((r) => r.month === facts.salaryMonth),
+      ),
+      pendingLeaveRequests: looseEnds.pendingLeaveRequests,
+      missingCheckouts: looseEnds.missingCheckouts,
+      divisorConvention: facts.divisorConvention,
+      lastRunDivisor,
+      canLock: refusal === null,
+      lockBlockedReason: refusal?.message ?? null,
+      ownerName: owner ? owner.name?.trim() || null : null,
+      cutoffDay: null,
+      payDate: null,
+      effectiveFrom: null,
+      locked,
+      firstPayrollMonth: first,
+      notRunnableReason:
+        first === null
+          ? 'No salary has been run in Fenzit yet'
+          : month < first
+            ? `${monthLabel(month)} was paid outside Fenzit — the first salary month is ${monthLabel(first)}`
+            : null,
     };
+  }
+
+  /**
+   * The salary month's loose ends (SR8): leave requests with a pending day
+   * in the month, and past days with a check-in but no check-out. Effective
+   * instants follow the day-status engine: a live day override's manual
+   * time wins over the GPS record, and a status correction settles the day.
+   */
+  private async looseEnds(
+    tx: PoolClient,
+    tenantId: string,
+    salaryMonth: string,
+    today: string,
+  ): Promise<{ pendingLeaveRequests: number; missingCheckouts: number }> {
+    const from = `${salaryMonth}-01`;
+    const to = monthEnd(salaryMonth);
+    try {
+      const pending = await tx.query<{ n: number }>(
+        `select count(distinct d.leave_request_id)::int as n
+           from public.leave_request_days d
+          where d.tenant_id = $1::uuid
+            and d.state = 'pending'
+            and d.leave_date between $2::date and $3::date`,
+        [tenantId, from, to],
+      );
+      const missing = await tx.query<{ n: number }>(
+        `select count(*)::int as n
+           from public.attendance_records r
+           join public.memberships m
+             on m.user_id = r.employee_id
+            and m.tenant_id = r.tenant_id
+            and m.role = 'employee'
+            and m.status = 'active'
+           left join public.attendance_day_overrides o
+             on o.tenant_id = r.tenant_id
+            and o.employee_id = r.employee_id
+            and o.work_date = r.work_date
+            and o.deleted_at is null
+          where r.tenant_id = $1::uuid
+            and r.work_date between $2::date and $3::date
+            and r.work_date < $4::date
+            and o.status is null
+            and coalesce(o.manual_checkout_at, r.checkout_at) is null`,
+        [tenantId, from, to, today],
+      );
+      return {
+        pendingLeaveRequests: pending.rows[0]?.n ?? 0,
+        missingCheckouts: missing.rows[0]?.n ?? 0,
+      };
+    } catch (error) {
+      this.logger.error('Failed to count the salary month loose ends:', {
+        error,
+      });
+      throw internalError('Failed to load the payroll month status');
+    }
   }
 }

@@ -40,6 +40,8 @@ export interface PayslipSnapshot {
   divisor_convention: string | null;
   cutoff_day: number | null;
   pay_date: number | null;
+  /** The date the month was locked, company-local (28-4); null before. */
+  issued_on: string | null;
   payable_days: number;
   lop_days: number;
   paid_days: number;
@@ -84,6 +86,7 @@ const SNAPSHOT_COLUMNS = [
   'divisor_convention',
   'cutoff_day',
   'pay_date',
+  'issued_on',
   'payable_days',
   'lop_days',
   'paid_days',

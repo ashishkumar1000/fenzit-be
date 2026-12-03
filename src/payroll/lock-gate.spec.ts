@@ -1,0 +1,199 @@
+import { ErrorCode } from '../common/enums/error-code.enum';
+import { lockRefusal, type LockGateInput } from './lock-gate';
+
+/**
+ * Story 28-4 — the one rule book for locking. Every sentence a user sees is
+ * pinned here, and so is the gate ORDER (a non-owner always gets the 403; the
+ * month rules outrank run state).
+ */
+const base: LockGateInput = {
+  month: '2026-11',
+  today: '2026-12-03',
+  firstSalaryMonth: '2026-09',
+  salaryMonth: '2026-11',
+  callerId: 'owner-1',
+  owner: { userId: 'owner-1', name: 'Asha', disabled: false },
+  locked: false,
+  runInFlight: false,
+  hasCompletedRun: true,
+  lastRunDivisor: 'fixed-26',
+  divisor: 'fixed-26',
+};
+
+const withInput = (patch: Partial<LockGateInput>) => ({ ...base, ...patch });
+
+describe('lockRefusal (story 28-4)', () => {
+  it('lets the owner lock the ended salary month with a matching divisor', () => {
+    expect(lockRefusal(base)).toBeNull();
+  });
+
+  describe('who may lock — 403', () => {
+    it('a non-owner is refused, whatever the month state', () => {
+      for (const patch of [
+        {},
+        { locked: true },
+        { month: '2026-08' },
+        { runInFlight: true },
+        { hasCompletedRun: false },
+        { lastRunDivisor: 'fixed-30' as const },
+      ]) {
+        expect(
+          lockRefusal(withInput({ callerId: 'admin-2', ...patch })),
+        ).toMatchObject({
+          code: ErrorCode.PAYROLL_OWNER_ONLY,
+          httpStatus: 403,
+          message: 'Only Asha can lock salary',
+        });
+      }
+    });
+
+    it('a non-owner sees the disabled-owner copy when the owner cannot log in', () => {
+      expect(
+        lockRefusal(
+          withInput({
+            callerId: 'admin-2',
+            owner: { userId: 'owner-1', name: 'Asha', disabled: true },
+          }),
+        ),
+      ).toMatchObject({
+        httpStatus: 403,
+        message:
+          "Asha's account is disabled — ask Fenzit support to enable it or to change the owner",
+      });
+    });
+
+    it('the disabled-owner copy is only for someone else (a disabled owner cannot sign in)', () => {
+      // The guard refuses a disabled account with 401 before the lock runs,
+      // so the lock gate falls through to the month rules for that row.
+      expect(
+        lockRefusal(
+          withInput({
+            callerId: 'owner-1',
+            owner: { userId: 'owner-1', name: 'Asha', disabled: true },
+          }),
+        ),
+      ).toBeNull();
+    });
+
+    it('a company with no owner refuses everyone', () => {
+      expect(
+        lockRefusal(withInput({ owner: null, callerId: 'admin-2' })),
+      ).toMatchObject({
+        code: ErrorCode.PAYROLL_OWNER_ONLY,
+        httpStatus: 403,
+        message:
+          'This company has no owner set — ask Fenzit support to set one before salary can be locked',
+      });
+    });
+
+    it('a blank or missing owner name reads as "the company owner"', () => {
+      for (const name of [null, '', '   ']) {
+        expect(
+          lockRefusal(
+            withInput({
+              callerId: 'admin-2',
+              owner: { userId: 'owner-1', name, disabled: false },
+            }),
+          ),
+        ).toMatchObject({ message: 'Only the company owner can lock salary' });
+      }
+    });
+  });
+
+  describe('the month state — 409', () => {
+    it('an already-locked month', () => {
+      expect(lockRefusal(withInput({ locked: true }))).toMatchObject({
+        code: ErrorCode.PAYROLL_MONTH_LOCKED,
+        httpStatus: 409,
+        message:
+          'November 2026 is already locked — a lock is permanent and cannot be undone',
+      });
+    });
+
+    it('a month before the salary month, naming the first salary month', () => {
+      expect(lockRefusal(withInput({ month: '2026-08' }))).toMatchObject({
+        code: ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+        message:
+          'August 2026 was paid outside Fenzit — your first salary month is September 2026',
+      });
+    });
+
+    it('a month that has not ended, and the boundary at the 1st', () => {
+      expect(lockRefusal(withInput({ today: '2026-11-30' }))).toMatchObject({
+        code: ErrorCode.PAYROLL_MONTH_NOT_ENDED,
+        message: 'You can lock November from 1 December',
+      });
+      expect(lockRefusal(withInput({ today: '2026-12-01' }))).toBeNull();
+    });
+
+    it('a December→January rollover names January', () => {
+      expect(
+        lockRefusal(
+          withInput({
+            month: '2026-12',
+            salaryMonth: '2026-12',
+            today: '2026-12-31',
+            firstSalaryMonth: '2026-09',
+          }),
+        ),
+      ).toMatchObject({ message: 'You can lock December from 1 January' });
+    });
+
+    it('a later month that has ended says which month to lock first', () => {
+      expect(
+        lockRefusal(withInput({ month: '2026-11', salaryMonth: '2026-10' })),
+      ).toMatchObject({
+        code: ErrorCode.PAYROLL_NOT_SALARY_MONTH,
+        message: 'Lock October first',
+      });
+    });
+
+    it('the month rules outrank run state ("from 1 January", never "run payroll first")', () => {
+      expect(
+        lockRefusal(
+          withInput({
+            month: '2026-12',
+            salaryMonth: '2026-12',
+            today: '2026-12-03',
+            runInFlight: true,
+            hasCompletedRun: false,
+          }),
+        ),
+      ).toMatchObject({ code: ErrorCode.PAYROLL_MONTH_NOT_ENDED });
+    });
+
+    it('a run in progress', () => {
+      expect(lockRefusal(withInput({ runInFlight: true }))).toMatchObject({
+        code: ErrorCode.PAYROLL_RUN_IN_PROGRESS,
+        message:
+          'The November 2026 run is still in progress — wait for it to finish, then lock; if it seems stuck, re-running the month reclaims it',
+      });
+    });
+
+    it('no completed run', () => {
+      expect(lockRefusal(withInput({ hasCompletedRun: false }))).toMatchObject({
+        code: ErrorCode.PAYROLL_MONTH_NOT_RUN,
+        message:
+          'November 2026 has no completed payroll run yet — run payroll first, then lock',
+      });
+    });
+
+    it('a changed divisor, and an unknown one, both ask for a re-run', () => {
+      for (const lastRunDivisor of ['fixed-30', null] as const) {
+        expect(lockRefusal(withInput({ lastRunDivisor }))).toMatchObject({
+          code: ErrorCode.PAYROLL_DIVISOR_CHANGED,
+          message:
+            'The wage divisor was changed after the last November run — run November again, then lock',
+        });
+      }
+    });
+
+    it('the same divisor passes on all three conventions', () => {
+      for (const d of ['fixed-26', 'fixed-30', 'calendar'] as const) {
+        expect(
+          lockRefusal(withInput({ divisor: d, lastRunDivisor: d })),
+        ).toBeNull();
+      }
+    });
+  });
+});

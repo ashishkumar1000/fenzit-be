@@ -4,22 +4,24 @@ import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { PayrollLockService } from './payroll-lock.service';
+import type { PayrollClock } from './payroll-clock.service';
 
 /**
- * lock() decides inside ONE transaction (advisory exclusive → lock probe →
- * runs read → staged count → insert), so the stand-in tx routes by SQL shape
- * and every routing change in the service fails loudly here. isLocked/get
- * stay on the supabase admin client and route by table + maybeSingle. Every
- * 409 the lock can answer gets a case proving the code AND that nothing was
- * written.
+ * Story 28-4 — the owner-only lock. One transaction: the exclusive advisory
+ * key, the owner + settings + locks + runs reads, the gate, the lock insert
+ * and the date-of-issue write. The stand-in tx routes by SQL shape and throws
+ * on anything unexpected, so a new read cannot ship silently. The audit row
+ * is post-commit and never undoes the lock.
  */
-type Err = { code?: string; message: string } | null;
+type RunRow = { status: string; divisor: string | null };
 
 function build(
   opts: {
-    lockExists?: boolean;
-    lockRowResult?: Record<string, unknown> | null;
-    runRows?: Array<{ status: string }>;
+    owner?: { user_id: string; name: string | null; disabled: boolean } | null;
+    firstSalaryMonth?: string | null;
+    divisor?: string;
+    lockedMonths?: string[];
+    runRows?: RunRow[];
     stagedLines?: Array<{
       label: string;
       amount: string;
@@ -27,32 +29,56 @@ function build(
       employee_name: string | null;
     }>;
     insertRows?: Array<Record<string, unknown>>;
+    today?: string;
+    lockRow?: Record<string, unknown> | null;
     rpcRejects?: unknown;
   } = {},
 ) {
   const txQueries: Array<[string, unknown[]?]> = [];
   const rpcCalls: Array<Record<string, unknown>> = [];
-  const tablesRead: string[] = [];
 
   const tx = {
     query: jest.fn((sql: string, params?: unknown[]) => {
       txQueries.push([sql, params]);
-      if (sql.includes('pg_advisory_xact_lock')) {
-        return Promise.resolve({ rows: [] });
+      if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+      if (sql.includes('m.is_owner')) {
+        return {
+          rows: opts.owner === null ? [] : [opts.owner ?? defaultOwner],
+        };
       }
-      if (sql.includes('insert into public.payroll_month_locks')) {
-        return Promise.resolve({ rows: opts.insertRows ?? [] });
+      if (sql.includes('payroll_settings')) {
+        return {
+          rows: [
+            {
+              divisor_convention: opts.divisor ?? 'fixed-26',
+              first_salary_month:
+                'firstSalaryMonth' in opts ? opts.firstSalaryMonth : '2026-10',
+            },
+          ],
+        };
       }
-      if (sql.includes('payroll_month_locks')) {
-        return Promise.resolve({
-          rows: opts.lockExists ? [{ month: '2026-10' }] : [],
-        });
+      if (sql.includes('from public.payroll_month_locks')) {
+        return {
+          rows: (opts.lockedMonths ?? []).map((month) => ({ month })),
+        };
       }
-      if (sql.includes('payroll_runs')) {
-        return Promise.resolve({ rows: opts.runRows ?? [] });
+      if (sql.includes('from public.payroll_runs')) {
+        return {
+          rows: opts.runRows ?? [
+            { status: 'completed', divisor: opts.divisor ?? 'fixed-26' },
+          ],
+        };
       }
       if (sql.includes('payroll_off_cycle_lines')) {
-        return Promise.resolve({ rows: opts.stagedLines ?? [] });
+        return { rows: opts.stagedLines ?? [] };
+      }
+      if (sql.includes('insert into public.payroll_month_locks')) {
+        return {
+          rows: 'insertRows' in opts ? opts.insertRows : [lockRow()],
+        };
+      }
+      if (sql.includes('update public.payroll_payslips')) {
+        return { rows: [], rowCount: 1 };
       }
       throw new Error(`unexpected SQL in the lock tx: ${sql}`);
     }),
@@ -72,25 +98,36 @@ function build(
             rpcCalls.push({ fn, ...args });
             return Promise.resolve({ data: null, error: null });
           });
-  const from = jest.fn((table: string) => {
-    tablesRead.push(table);
+
+  const from = jest.fn(() => {
     const b: Record<string, unknown> = {};
-    b['eq'] = jest.fn(() => b);
-    b['select'] = jest.fn(() => b);
+    for (const m of ['eq', 'select']) b[m] = jest.fn(() => b);
     b['maybeSingle'] = jest.fn(() =>
-      Promise.resolve({ data: opts.lockRowResult ?? null, error: null }),
+      Promise.resolve({ data: opts.lockRow ?? null, error: null }),
     );
     return b;
   });
-  const admin = { from, rpc };
   const factory = {
-    createAdmin: jest.fn(() => admin),
+    createAdmin: jest.fn(() => ({ from, rpc })),
   } as unknown as jest.Mocked<SupabaseClientFactory>;
-  const service = new PayrollLockService(factory, pg);
-  return { service, pg, tx, txQueries, rpcCalls, from, tablesRead };
+
+  const clock = {
+    today: jest.fn(() => Promise.resolve(opts.today ?? '2026-11-05')),
+  } as unknown as PayrollClock;
+
+  const service = new PayrollLockService(factory, pg, clock);
+  return { service, tx, txQueries, rpcCalls, clock };
 }
 
-/** Captures the HttpException a refused call must raise, typed. */
+const defaultOwner = { user_id: 'admin-1', name: 'Asha', disabled: false };
+const lockRow = (overrides: Record<string, unknown> = {}) => ({
+  month: '2026-10',
+  locked_by: 'admin-1',
+  locked_at: '2026-11-05T10:00:00.000Z',
+  confirmation: { statement: 'final' },
+  ...overrides,
+});
+
 async function httpError(
   promise: Promise<unknown>,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -106,204 +143,156 @@ async function httpError(
   }
 }
 
-const companyAdmin: RequestUser = {
+const ownerAdmin: RequestUser = {
   userId: 'admin-1',
   tenantId: 'tenant-A',
   role: Role.COMPANY_ADMIN,
   platformAdmin: false,
   rawJwt: 'jwt',
 };
+const secondAdmin: RequestUser = { ...ownerAdmin, userId: 'admin-2' };
 
-const lockRow = (overrides: Record<string, unknown> = {}) => ({
-  month: '2026-10',
-  locked_by: 'admin-1',
-  locked_at: '2026-11-18T10:00:00.000Z',
-  confirmation: { statement: 'final' },
-  ...overrides,
-});
+const issuedUpdates = (queries: Array<[string, unknown[]?]>) =>
+  queries.filter((q) =>
+    String(q[0]).includes('update public.payroll_payslips'),
+  );
 
-describe('PayrollLockService — the gates (CAP-9)', () => {
+describe('PayrollLockService — owner-only (28-4)', () => {
+  it('a non-owner is refused 403 and writes nothing', async () => {
+    const t = build();
+    const err = await httpError(t.service.lock(secondAdmin, '2026-10'));
+    expect(err.status).toBe(403);
+    expect(err.body).toMatchObject({
+      error_code: 'PAYROLL_OWNER_ONLY',
+      message: 'Only Asha can lock salary',
+    });
+    expect(
+      t.txQueries.filter((q) => String(q[0]).includes('insert into')),
+    ).toHaveLength(0);
+    expect(issuedUpdates(t.txQueries)).toHaveLength(0);
+  });
+
+  it('a company with no owner refuses everyone with its own copy', async () => {
+    const t = build({ owner: null });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.status).toBe(403);
+    expect(String(err.body.message)).toContain('has no owner set');
+  });
+
+  it('the owner locks: one insert and one date-of-issue write, both after the gate', async () => {
+    const t = build();
+    const view = await t.service.lock(ownerAdmin, '2026-10');
+    expect(view).toMatchObject({ month: '2026-10' });
+
+    const inserts = t.txQueries.filter((q) =>
+      String(q[0]).includes('insert into public.payroll_month_locks'),
+    );
+    expect(inserts).toHaveLength(1);
+    const issued = issuedUpdates(t.txQueries);
+    expect(issued).toHaveLength(1);
+    expect(issued[0][1]).toEqual(['tenant-A', '2026-10', '2026-11-05']);
+
+    const insertIndex = t.txQueries.findIndex((q) =>
+      String(q[0]).includes('insert into public.payroll_month_locks'),
+    );
+    const issuedIndex = t.txQueries.findIndex((q) =>
+      String(q[0]).includes('update public.payroll_payslips'),
+    );
+    expect(issuedIndex).toBeGreaterThan(insertIndex);
+    expect(t.rpcCalls[0]).toMatchObject({
+      p_action: 'payroll.month_locked',
+      p_details: { month: '2026-10', issuedOn: '2026-11-05' },
+    });
+  });
+
+  it('takes the exclusive advisory key as the first statement', async () => {
+    const t = build();
+    await t.service.lock(ownerAdmin, '2026-10');
+    expect(String(t.txQueries[0][0])).toContain('pg_advisory_xact_lock');
+    expect(String(t.txQueries[0][0])).not.toContain('_shared');
+  });
+
+  it('a lost primary-key race answers 409 and never dates the payslips', async () => {
+    const t = build({ insertRows: [] });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.status).toBe(409);
+    expect(err.body.error_code).toBe('PAYROLL_MONTH_LOCKED');
+    expect(issuedUpdates(t.txQueries)).toHaveLength(0);
+  });
+
   it.each([
-    ['a month never run', [] as Array<{ status: string }>],
-    ['a month whose every run failed', [{ status: 'failed' }]],
-  ])('refuses locking %s with run-payroll-first', async (_name, runRows) => {
+    ['queued', [{ status: 'queued', divisor: null }]],
+    ['running', [{ status: 'running', divisor: null }]],
+  ])('refuses locking while the run is %s', async (_name, runRows) => {
     const t = build({ runRows });
-    const err = await httpError(t.service.lock(companyAdmin, '2026-10'));
-    expect(err.status).toBe(409);
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.body.error_code).toBe('PAYROLL_RUN_IN_PROGRESS');
+    expect(
+      t.txQueries.filter((q) => String(q[0]).includes('insert into')),
+    ).toHaveLength(0);
+  });
+
+  it('refuses a month whose every run failed', async () => {
+    const t = build({ runRows: [{ status: 'failed', divisor: null }] });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
     expect(err.body.error_code).toBe('PAYROLL_MONTH_NOT_RUN');
-    expect(String(err.body.message)).toContain('run payroll first');
-    // No insert was attempted — the tx's SQL log names the reads only.
-    expect(
-      t.txQueries.filter((c) => String(c[0]).includes('insert into')),
-    ).toHaveLength(0);
   });
 
-  it('refuses locking while the run is queued, before any state write', async () => {
-    const t = build({ runRows: [{ status: 'queued' }] });
-    const err = await httpError(t.service.lock(companyAdmin, '2026-10'));
-    expect(err.status).toBe(409);
-    expect(err.body.error_code).toBe('PAYROLL_RUN_IN_PROGRESS');
-    expect(
-      t.txQueries.filter((c) => String(c[0]).includes('insert into')),
-    ).toHaveLength(0);
-  });
-
-  it('refuses locking while the run is running, naming the reclaim remedy', async () => {
-    const t = build({ runRows: [{ status: 'running' }] });
-    const err = await httpError(t.service.lock(companyAdmin, '2026-10'));
-    expect(err.body.error_code).toBe('PAYROLL_RUN_IN_PROGRESS');
-    expect(String(err.body.message)).toContain(
-      're-running the month reclaims it',
-    );
-  });
-
-  it('re-locking a locked month is a 409 naming the permanence, not a rewrite', async () => {
-    const t = build({ lockExists: true });
-    const err = await httpError(t.service.lock(companyAdmin, '2026-10'));
-    expect(err.status).toBe(409);
-    expect(err.body.error_code).toBe('PAYROLL_MONTH_LOCKED');
-    expect(String(err.body.message)).toContain('cannot be undone');
-    // The runs/staged reads never happened — the lock probe answers first.
-    const sqls = t.txQueries.map((c) => String(c[0]));
-    expect(sqls.some((s) => s.includes('payroll_runs'))).toBe(false);
-    expect(sqls.some((s) => s.includes('payroll_off_cycle_lines'))).toBe(false);
-  });
-
-  it('locks a completed month: the confirmation, the view, and the audit row', async () => {
+  it('compares the LATEST completed run’s divisor, ignoring an older one', async () => {
     const t = build({
-      runRows: [{ status: 'failed' }, { status: 'completed' }],
-      stagedLines: [
-        {
-          label: 'Festival bonus',
-          amount: '5000.00',
-          tag: 'bonus',
-          employee_name: 'Asha',
-        },
-        {
-          label: 'Advance clawback',
-          amount: '-1200.00',
-          tag: 'wage',
-          employee_name: 'Asha',
-        },
+      divisor: 'fixed-30',
+      runRows: [
+        { status: 'completed', divisor: 'fixed-30' },
+        { status: 'completed', divisor: 'fixed-26' },
       ],
-      insertRows: [lockRow()],
     });
-    const view = await t.service.lock(companyAdmin, '2026-10');
-    expect(view.month).toBe('2026-10');
-    expect(view.lockedBy).toBe('admin-1');
-    expect(view.lockedAt).toBe('2026-11-18T10:00:00.000Z');
-    // The confirmation is asserted on what the service WROTE (the insert's
-    // jsonb param, echoed back by the stand-in as the view).
-    const confirmation = JSON.parse(
-      String(
-        t.txQueries.find((c) => String(c[0]).includes('insert into'))?.[1]?.[3],
-      ),
-    ) as Record<string, unknown>;
-    expect(String(confirmation.statement)).toContain('2026-10');
-    expect(String(confirmation.permanence)).toContain('cannot be undone');
-    expect(String(confirmation.remedy)).toContain('off-cycle');
-    // The month still carries two staged lines — the confirmation LISTS
-    // them (23-9: employee, label, amount, tag), a count is no longer enough.
-    expect(confirmation.stagedOffCycleLines).toEqual([
-      {
-        employee: 'Asha',
-        label: 'Festival bonus',
-        amount: '5000.00',
-        tag: 'bonus',
-      },
-      {
-        employee: 'Asha',
-        label: 'Advance clawback',
-        amount: '-1200.00',
-        tag: 'wage',
-      },
-    ]);
-    expect(t.rpcCalls[0]['p_action']).toBe('payroll.month_locked');
-    expect(t.rpcCalls[0]['p_details']).toEqual({ month: '2026-10' });
+    await expect(t.service.lock(ownerAdmin, '2026-10')).resolves.toMatchObject({
+      month: '2026-10',
+    });
   });
 
-  it('holds the month advisory key EXCLUSIVELY, in the payroll-run family, before any read', async () => {
+  it('refuses when the divisor changed after the last run', async () => {
     const t = build({
-      runRows: [{ status: 'completed' }],
-      insertRows: [lockRow()],
+      divisor: 'fixed-30',
+      runRows: [{ status: 'completed', divisor: 'fixed-26' }],
     });
-    await t.service.lock(companyAdmin, '2026-10');
-    const first = t.txQueries[0];
-    expect(String(first[0])).toContain('pg_advisory_xact_lock(');
-    expect(String(first[0])).not.toContain('_shared');
-    expect(String(first[1]?.[0])).toBe('payroll-run:tenant-A:2026-10');
-  });
-
-  it('a completed month with a failed run sibling still locks', async () => {
-    const t = build({
-      runRows: [{ status: 'failed' }, { status: 'completed' }],
-      insertRows: [lockRow()],
-    });
-    const view = await t.service.lock(companyAdmin, '2026-10');
-    expect(view.month).toBe('2026-10');
-  });
-
-  it('a concurrent lock winning the PK (empty insert) answers 409, never a second row', async () => {
-    const t = build({
-      runRows: [{ status: 'completed' }],
-      insertRows: [],
-    });
-    const err = await httpError(t.service.lock(companyAdmin, '2026-10'));
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
     expect(err.status).toBe(409);
-    expect(err.body.error_code).toBe('PAYROLL_MONTH_LOCKED');
-  });
-
-  it('an audit rpc failure never undoes the lock', async () => {
-    const t = build({
-      runRows: [{ status: 'completed' }],
-      insertRows: [lockRow()],
-      rpcRejects: new Error('rpc down'),
+    expect(err.body).toMatchObject({
+      error_code: 'PAYROLL_DIVISOR_CHANGED',
+      message:
+        'The wage divisor was changed after the last October run — run October again, then lock',
     });
-    const view = await t.service.lock(companyAdmin, '2026-10');
-    expect(view.month).toBe('2026-10');
   });
 
-  it.each([
-    ['2026-13', 'a real month'],
-    ['October', 'YYYY-MM'],
-    ['', 'YYYY-MM'],
-  ])('a bad month "%s" is a 422 before any read', async (month) => {
-    const t = build();
-    const err = await httpError(t.service.lock(companyAdmin, month));
-    expect(err.status).toBe(422);
-    expect(t.pg.withTransaction).not.toHaveBeenCalled();
-    expect(t.tablesRead).toHaveLength(0);
+  it('refuses a month that has not ended, using the injected clock', async () => {
+    const t = build({ today: '2026-10-31' });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.body.error_code).toBe('PAYROLL_MONTH_NOT_ENDED');
   });
 
-  it('no company on the token is the 400 setup answer', async () => {
-    const t = build();
-    const err = await httpError(
-      t.service.lock({ ...companyAdmin, tenantId: null }, '2026-10'),
+  it('an audit failure never undoes the lock', async () => {
+    const t = build({ rpcRejects: new Error('audit down') });
+    await expect(t.service.lock(ownerAdmin, '2026-10')).resolves.toMatchObject({
+      month: '2026-10',
+    });
+  });
+
+  it('isLocked answers the boolean, and get serves the lock or 404s', async () => {
+    const locked = build({ lockRow: lockRow() });
+    await expect(locked.service.isLocked('tenant-A', '2026-10')).resolves.toBe(
+      true,
     );
-    expect(err.status).toBe(400);
-  });
-});
+    await expect(
+      locked.service.get(ownerAdmin, '2026-10'),
+    ).resolves.toMatchObject({ month: '2026-10' });
 
-describe('PayrollLockService — the reads', () => {
-  it('isLocked answers true only when the row exists', async () => {
-    expect(
-      await build({ lockRowResult: lockRow() }).service.isLocked(
-        'tenant-A',
-        '2026-10',
-      ),
-    ).toBe(true);
-    expect(await build({}).service.isLocked('tenant-A', '2026-10')).toBe(false);
-  });
-
-  it('GET lock returns the lock row mapped', async () => {
-    const t = build({ lockRowResult: lockRow({ confirmation: null }) });
-    const view = await t.service.get(companyAdmin, '2026-10');
-    expect(view.confirmation).toEqual({});
-  });
-
-  it('GET lock on an unlocked month is a plain 404', async () => {
-    const t = build({});
-    const err = await httpError(t.service.get(companyAdmin, '2026-10'));
-    expect(err.status).toBe(404);
+    const unlocked = build({ lockRow: null });
+    await expect(
+      unlocked.service.isLocked('tenant-A', '2026-10'),
+    ).resolves.toBe(false);
+    await expect(
+      unlocked.service.get(ownerAdmin, '2026-10'),
+    ).rejects.toMatchObject({ status: 404 });
   });
 });

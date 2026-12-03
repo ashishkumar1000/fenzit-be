@@ -12,12 +12,12 @@ import { PayrollAuditService } from './payroll-audit.service';
 import { PayrollComponentsController } from './payroll-components.controller';
 import { PayrollComponentsService } from './payroll-components.service';
 import { PayrollConfigController } from './payroll-config.controller';
-import { PayrollCalendarService } from './payroll-calendar.service';
+import { PayrollClock } from './payroll-clock.service';
 import { PayrollHeadsController } from './payroll-heads.controller';
 import { PayrollLockService } from './payroll-lock.service';
 import { PayrollMonthStatusService } from './payroll-month-status.service';
 import { PayrollStatutoryController } from './payroll-statutory.controller';
-import { PayrollStateRulesService } from './payroll-state-rules.service';
+import { PayrollSettingsService } from './payroll-settings.service';
 import { PayrollPfConfigService } from './pf-config.service';
 import { PayrollPfExclusionService } from './pf-exclusion.service';
 import { PayrollPayslipsController } from './payroll-payslips.controller';
@@ -29,7 +29,8 @@ import { SalaryStructuresService } from './salary-structures.service';
 
 /**
  * Payroll (epic 23): the salary component library, per-employee salary
- * structures (23-3), the calendar/policy config + month-status read (23-4),
+ * structures (23-3), the payroll settings + month-status read (23-4; 28-3
+ * replaced the calendar with one divisor setting and the salary month),
  * and the deduction heads + statutory engine (23-5), the monthly run engine
  * (23-6) and the permanent month lock + audit trail read (23-7); the payslip
  * snapshot surface + Form V PDF requests (23-8) and off-cycle payout land
@@ -55,9 +56,9 @@ import { SalaryStructuresService } from './salary-structures.service';
   providers: [
     PayrollComponentsService,
     SalaryStructuresService,
-    PayrollCalendarService,
+    PayrollClock,
+    PayrollSettingsService,
     PayrollMonthStatusService,
-    PayrollStateRulesService,
     DeductionHeadsService,
     PayrollPfConfigService,
     PayrollPfExclusionService,

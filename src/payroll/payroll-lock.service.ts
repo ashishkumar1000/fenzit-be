@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +10,7 @@ import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { payrollRunAdvisoryKey } from '../common/pg/advisory-keys';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { monthLabel } from '../common/month-label';
 import { isMonthKey } from './effective-dating';
 import {
   internalError,
@@ -16,7 +18,16 @@ import {
   validationError,
   writeAuditRow,
 } from './payroll.helpers';
+import {
+  DIVISOR_CONVENTIONS,
+  DivisorConvention,
+} from './dto/payroll-settings.dto';
 import { LockView } from './dto/payroll-lock.dto';
+import { lockRefusal } from './lock-gate';
+import { PayrollClock } from './payroll-clock.service';
+import { readOwner } from './payroll-owner';
+import { DEFAULT_DIVISOR } from './payroll-settings.service';
+import { salaryMonthOf } from './salary-month';
 
 interface LockRow {
   month: string;
@@ -25,16 +36,23 @@ interface LockRow {
   confirmation: Record<string, unknown>;
 }
 
+const asDivisor = (value: unknown): DivisorConvention | null =>
+  DIVISOR_CONVENTIONS.includes(value as DivisorConvention)
+    ? (value as DivisorConvention)
+    : null;
+
 /**
- * The permanent month lock (CAP-9): a completed month can be locked, and a
- * lock has no unlock in v1. A month that never completed a run (no runs, or
- * only failed ones — zero payslips) cannot be locked ("run payroll first");
- * a month with a run still queued or running cannot either (the lock would
- * freeze payslips the run is about to replace). The confirmation echoes the
- * permanence copy, the off-cycle remedy, and the staged off-cycle lines the
- * month still carries (23-9 lists them — by lock time each is an orphan the
- * admin can re-target to an unlocked month)
- * the month carries. Zero database functions.
+ * The permanent month lock (CAP-9; owner-only since 28-4). Only the company
+ * owner can lock, only the salary month, and only once it has ended; the
+ * rules and their sentences live in `lockRefusal` (lock-gate.ts), shared
+ * with the month-status read. A month that never completed a run cannot be
+ * locked, nor one with a run still queued or running, nor one whose last
+ * run used a different divisor from today's setting. The lock saves the
+ * company-local lock date on every payslip row of the month as its date of
+ * issue. The confirmation echoes the permanence copy, the off-cycle remedy,
+ * and the staged off-cycle lines the month still carries (23-9 lists them —
+ * by lock time each is an orphan the admin can re-target to an unlocked
+ * month). Zero database functions.
  */
 @Injectable()
 export class PayrollLockService {
@@ -43,6 +61,7 @@ export class PayrollLockService {
   constructor(
     private readonly supabaseFactory: SupabaseClientFactory,
     private readonly pg: PgPoolFactory,
+    private readonly clock: PayrollClock,
   ) {}
 
   /** The gate the other payroll services consult (enqueue, month status). */
@@ -66,6 +85,9 @@ export class PayrollLockService {
     if (!isMonthKey(month)) {
       throw validationError('month must be a real month written as YYYY-MM');
     }
+    // Company-local today: the ended check and the date of issue (28-4 D6).
+    // Read before the transaction so no lock is held while it runs.
+    const today = await this.clock.today(tenantId);
 
     // The decide+insert runs as ONE transaction holding the month's
     // payroll-run advisory key EXCLUSIVELY — the same key the run engine's
@@ -73,47 +95,62 @@ export class PayrollLockService {
     // shared. That order makes every interleaving safe: no run can enqueue
     // past the run read below and execute against a locked month (the engine
     // re-probes the lock inside its write tx), and no correction can commit
-    // between this decision and the lock insert.
+    // between this decision and the lock insert. The owner check, the month
+    // rules and the divisor check all read inside it (SNR2).
     const row = await this.pg.withTransaction(async (tx) => {
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
         [payrollRunAdvisoryKey(tenantId, month)],
       );
 
-      // Re-lock is a 409 naming the permanence, not a silent 200.
-      const existing = await tx.query<{ month: string }>(
+      const owner = await readOwner(tx, tenantId);
+      const settings = await tx.query<{
+        divisor_convention: string;
+        first_salary_month: string | null;
+      }>(
+        `select divisor_convention, first_salary_month
+           from public.payroll_settings
+          where tenant_id = $1::uuid`,
+        [tenantId],
+      );
+      const locks = await tx.query<{ month: string }>(
         `select month from public.payroll_month_locks
-          where tenant_id = $1::uuid and month = $2`,
+          where tenant_id = $1::uuid`,
+        [tenantId],
+      );
+      // Latest finished run first; queued/running rows have no finish time.
+      const runs = await tx.query<{ status: string; divisor: string | null }>(
+        `select status, summary->>'divisor' as divisor
+           from public.payroll_runs
+          where tenant_id = $1::uuid and month = $2
+          order by finished_at desc nulls last`,
         [tenantId, month],
       );
-      if (existing.rows.length > 0) {
-        throw new ConflictException({
-          error_code: ErrorCode.PAYROLL_MONTH_LOCKED,
-          message: `${month} is already locked — a lock is permanent and cannot be undone`,
-        });
-      }
 
-      // A run still in flight must finish first: the lock would freeze the
-      // payslips the run is about to replace.
-      const runs = await tx.query<{ status: string }>(
-        `select status from public.payroll_runs
-          where tenant_id = $1::uuid and month = $2`,
-        [tenantId, month],
-      );
-      const statuses = runs.rows.map((r) => r.status);
-      if (statuses.includes('queued') || statuses.includes('running')) {
-        throw new ConflictException({
-          error_code: ErrorCode.PAYROLL_RUN_IN_PROGRESS,
-          message: `the ${month} run is still in progress — wait for it to finish, then lock; if it seems stuck, re-running the month reclaims it`,
-        });
-      }
-      if (!statuses.includes('completed')) {
-        // Never ran, or every run failed (zero payslips): there is nothing
-        // to make final yet.
-        throw new ConflictException({
-          error_code: ErrorCode.PAYROLL_MONTH_NOT_RUN,
-          message: `${month} has no completed payroll run yet — run payroll first, then lock`,
-        });
+      const lockedMonths = new Set(locks.rows.map((r) => r.month));
+      const firstSalaryMonth = settings.rows[0]?.first_salary_month ?? null;
+      const latestCompleted = runs.rows.find((r) => r.status === 'completed');
+      const refusal = lockRefusal({
+        month,
+        today,
+        firstSalaryMonth,
+        salaryMonth: salaryMonthOf(firstSalaryMonth, lockedMonths, today),
+        callerId: user.userId,
+        owner,
+        locked: lockedMonths.has(month),
+        runInFlight: runs.rows.some(
+          (r) => r.status === 'queued' || r.status === 'running',
+        ),
+        hasCompletedRun: latestCompleted !== undefined,
+        lastRunDivisor: asDivisor(latestCompleted?.divisor),
+        divisor:
+          asDivisor(settings.rows[0]?.divisor_convention) ?? DEFAULT_DIVISOR,
+      });
+      if (refusal) {
+        throw new HttpException(
+          { error_code: refusal.code, message: refusal.message },
+          refusal.httpStatus,
+        );
       }
 
       // The remedy line LISTS what the month already owes off-cycle (23-9):
@@ -141,7 +178,7 @@ export class PayrollLockService {
       }));
 
       const confirmation = {
-        statement: `${month}'s payroll is now final — its payslips, deductions and attendance can no longer change`,
+        statement: `${monthLabel(month)}'s payroll is now final — its payslips, deductions and attendance can no longer change`,
         permanence:
           'A lock cannot be undone — there is no unlock. Re-running the month and editing its payslips are refused from now on.',
         remedy:
@@ -161,9 +198,16 @@ export class PayrollLockService {
         // winner's state instead of failing.
         throw new ConflictException({
           error_code: ErrorCode.PAYROLL_MONTH_LOCKED,
-          message: `${month} is already locked — a lock is permanent and cannot be undone`,
+          message: `${monthLabel(month)} is already locked — a lock is permanent and cannot be undone`,
         });
       }
+      // The date of issue (28-4 D7): same transaction as the lock row.
+      await tx.query(
+        `update public.payroll_payslips
+            set issued_on = $3::date
+          where tenant_id = $1::uuid and salary_period = $2`,
+        [tenantId, month, today],
+      );
       return inserted.rows[0];
     });
 
@@ -177,7 +221,7 @@ export class PayrollLockService {
         tenantId,
         action: 'payroll.month_locked',
         targetUser: null,
-        details: { month },
+        details: { month, issuedOn: today },
       },
     );
     return this.toView(row);
@@ -204,7 +248,7 @@ export class PayrollLockService {
     if (!data) {
       throw new NotFoundException({
         error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: `${month} is not locked`,
+        message: `${monthLabel(month)} is not locked`,
       });
     }
     return this.toView(data);

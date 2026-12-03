@@ -5,14 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
-import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import { isMonthKey } from './effective-dating';
-import {
-  CALENDAR_DEFAULTS,
-  PayrollMonthStatusService,
-} from './payroll-month-status.service';
+import { PayrollMonthStatusService } from './payroll-month-status.service';
+import { PayrollSettingsService } from './payroll-settings.service';
 import {
   internalError,
   requireTenant,
@@ -20,7 +17,7 @@ import {
 } from './payroll.helpers';
 import { PostPayrollRunDto, PayrollRunView } from './dto/payroll-run.dto';
 import { PayrollRunEngineService } from './payroll-run-engine.service';
-import { PayrollLockService } from './payroll-lock.service';
+import { lockedRunMessage, runRefusal, salaryMonthOf } from './salary-month';
 
 interface RunRow {
   id: string;
@@ -39,10 +36,12 @@ const RUN_COLUMNS =
 const STALE_RUNNING_MS = 15 * 60 * 1000;
 
 /**
- * The run lifecycle (CAP-3): the owner enqueues a month, the engine executes
- * it in-process, the status polls. Acceptance gates — the first-payroll-month
- * bound, the future, the cut-off day (tenant time), and the permanent month
- * lock (23-7) — each refuse in plain English with zero payslips written. A
+ * The run lifecycle (CAP-3): any company admin enqueues the salary month, the
+ * engine executes it in-process, the status polls. One month at a time
+ * (28-3, CAP-8): the permanent month lock (23-7), a month before the first
+ * salary month, a month that has not ended (tenant time) and a month after
+ * the salary month each refuse in plain English with zero payslips written.
+ * The company's first run saves its first salary month. A
  * queued or running run for the month
  * is returned as-is (idempotent enqueue); a stale running row (an executor
  * that died) is reclaimed so the retry path never wedges.
@@ -53,10 +52,9 @@ export class PayrollRunService {
 
   constructor(
     private readonly supabaseFactory: SupabaseClientFactory,
-    private readonly pg: PgPoolFactory,
     private readonly engine: PayrollRunEngineService,
     private readonly monthStatus: PayrollMonthStatusService,
-    private readonly lockService: PayrollLockService,
+    private readonly settings: PayrollSettingsService,
   ) {}
 
   async enqueue(
@@ -69,45 +67,48 @@ export class PayrollRunService {
     }
     const admin = this.supabaseFactory.createAdmin();
 
-    // The bound: refuse only a month BEFORE the first payroll month. A
-    // company with no join dates yet has no bound — the run itself answers
-    // the no_employees completion (the fixture's zero-employee company).
-    const status = await this.monthStatus.monthStatus(user, dto.month);
-    if (
-      status.firstPayrollMonth !== null &&
-      dto.month < status.firstPayrollMonth
-    ) {
-      throw validationError(status.notRunnableReason ?? '');
-    }
-
-    // The cut-off day gate (tenant time): the run opens on the month's
-    // resolved cut-off day, never before.
-    const today = await this.tenantToday(tenantId);
-    if (today < `${dto.month}-01`) {
-      throw validationError(
-        `${dto.month} has not started yet — runs open once the month has begun`,
-      );
-    }
-    if (today.slice(0, 7) === dto.month) {
-      const dayOfMonth = Number(today.slice(8, 10));
-      const cutoff =
-        (await this.resolvedCutoff(tenantId, dto.month)) ??
-        CALENDAR_DEFAULTS.cutoffDay;
-      if (dayOfMonth < cutoff) {
-        throw validationError(
-          `the ${dto.month} run opens on day ${cutoff} of the month (the attendance cut-off) — today is day ${dayOfMonth}`,
-        );
-      }
-    }
-
-    // The permanent lock (23-7): a locked month's payslips are final — no
-    // re-run, ever (the override's "survives unlocked re-runs" story stops
-    // here too).
-    if (await this.lockService.isLocked(tenantId, dto.month)) {
+    // One month at a time (28-3, CAP-8). The permanent lock (23-7) first: a
+    // locked month's payslips are final — no re-run, ever.
+    const facts = await this.monthStatus.facts(tenantId);
+    if (facts.lockedMonths.has(dto.month)) {
       throw new ConflictException({
         error_code: ErrorCode.PAYROLL_MONTH_LOCKED,
-        message: `${dto.month} is locked for payroll — its payslips are final and cannot be re-run`,
+        message: lockedRunMessage(dto.month),
       });
+    }
+    // Only the salary month, and only once it has ended (tenant time).
+    const refusal = runRefusal(
+      dto.month,
+      facts.firstSalaryMonth,
+      facts.salaryMonth,
+      facts.today,
+    );
+    if (refusal) {
+      throw new ConflictException({
+        error_code: refusal.code,
+        message: refusal.message,
+      });
+    }
+    // The company's first run saves its first salary month; it never moves.
+    // If a concurrent first run saved a different month, re-check against
+    // the stored one.
+    if (facts.firstSalaryMonth === null) {
+      const first = await this.settings.claimFirstSalaryMonth(
+        tenantId,
+        dto.month,
+      );
+      const again = runRefusal(
+        dto.month,
+        first,
+        salaryMonthOf(first, facts.lockedMonths, facts.today),
+        facts.today,
+      );
+      if (again) {
+        throw new ConflictException({
+          error_code: again.code,
+          message: again.message,
+        });
+      }
     }
 
     // Idempotent enqueue + stale reclaim.
@@ -245,38 +246,5 @@ export class PayrollRunService {
       startedAt: row.started_at,
       finishedAt: row.finished_at,
     };
-  }
-
-  private async tenantToday(tenantId: string): Promise<string> {
-    return this.pg.withTransaction(async (tx) => {
-      const res = await tx.query<{ today: string }>(
-        `select (now() at time zone (select timezone from public.tenants where id = $1::uuid))::date::text as today`,
-        [tenantId],
-      );
-      return res.rows[0]?.today ?? '';
-    });
-  }
-
-  private async resolvedCutoff(
-    tenantId: string,
-    month: string,
-  ): Promise<number | null> {
-    const { data, error } = await this.supabaseFactory
-      .createAdmin()
-      .from('payroll_calendar')
-      .select('effective_from, cutoff_day')
-      .eq('tenant_id', tenantId)
-      .lte('effective_from', `${month}-01`)
-      .order('effective_from', { ascending: true });
-    if (error) {
-      this.logger.error('Failed to read the calendar for the cut-off gate:', {
-        error,
-      });
-      throw internalError('Failed to start the payroll run');
-    }
-    const row = (
-      (data ?? []) as Array<{ effective_from: string; cutoff_day: number }>
-    ).at(-1);
-    return row?.cutoff_day ?? null;
   }
 }

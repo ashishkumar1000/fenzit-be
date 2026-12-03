@@ -45,6 +45,7 @@ const snapshot: PayslipSnapshot = {
   divisor_convention: null,
   cutoff_day: null,
   pay_date: 5,
+  issued_on: null,
   payable_days: 30,
   lop_days: 0,
   paid_days: 30,

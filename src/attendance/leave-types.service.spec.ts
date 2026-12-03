@@ -148,10 +148,9 @@ function build(
         }
         return Promise.resolve({ rows: opts.pgUpdateRows ?? [] });
       }
-      // The payroll-date gate's reads: no calendar rows (default cutoff 25),
-      // and locks only when the test stages a frozen month.
+      // The payroll-date gate's reads: locks only when the test stages a
+      // frozen month.
       if (
-        sql.includes('payroll_calendar') ||
         sql.includes('payroll_month_locks') ||
         sql.includes('pg_advisory_xact_lock')
       ) {

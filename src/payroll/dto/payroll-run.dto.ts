@@ -15,7 +15,7 @@ export class PostPayrollRunDto {
   @ApiProperty({
     example: '2026-10',
     description:
-      "The month to run, YYYY-MM. Accepted only for months on/after the company's first payroll month, not in the future, and on/after the month's cut-off day (tenant time) — each refusal carries its plain-English reason.",
+      "The month to run, YYYY-MM. Accepted only for the company's salary month (the oldest unlocked month from its first salary month), and only once that month has ended (tenant time) — each refusal carries its plain-English reason.",
   })
   @Transform(trim)
   @IsString({ message: 'month must be text' })

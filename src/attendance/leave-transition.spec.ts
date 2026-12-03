@@ -397,21 +397,20 @@ describe('cancelLeaveOnDisable (D12 ripple)', () => {
                 id: 'req-1',
                 request_id: '11111111-1111-4111-8111-111111111111',
                 start_date: '2026-10-01',
-                end_date: '2026-10-27',
+                end_date: '2026-11-02',
                 pending: ['2026-10-02'],
-                approved: ['2026-10-24', '2026-10-27'],
+                approved: ['2026-10-24', '2026-11-02'],
               },
             ],
           };
         }
-        // The payroll-lock gate: October locked (cutoff-day same-day
-        // run+lock), November unlocked.
+        // The payroll-lock gate: October locked, November unlocked.
         if (sql.includes('payroll_month_locks')) {
           return { rows: [{ month: '2026-10' }] };
         }
         if (sql.includes('update public.leave_request_days')) {
           return {
-            rows: [{ leave_date: '2026-10-02' }, { leave_date: '2026-10-27' }],
+            rows: [{ leave_date: '2026-10-02' }, { leave_date: '2026-11-02' }],
           };
         }
         return undefined;
@@ -427,10 +426,10 @@ describe('cancelLeaveOnDisable (D12 ripple)', () => {
     const update = queries.find((q) =>
       q.sql.includes('update public.leave_request_days'),
     );
-    // 2026-10-24 is owned by locked October (frozen — skipped); 2026-10-27
-    // is owned by unlocked November (still swept); the pending day is
-    // unqualified by design.
-    expect(update?.params?.[2]).toEqual(['2026-10-02', '2026-10-27']);
+    // 2026-10-24 sits in locked October (frozen — skipped); 2026-11-02 is in
+    // unlocked November (still swept); the pending day is unqualified by
+    // design.
+    expect(update?.params?.[2]).toEqual(['2026-10-02', '2026-11-02']);
     const notification = queries.find((q) =>
       q.sql.includes('insert into public.notifications'),
     );
@@ -440,7 +439,7 @@ describe('cancelLeaveOnDisable (D12 ripple)', () => {
           cancelledDates: string[];
         }
       ).cancelledDates,
-    ).toEqual(['2026-10-02', '2026-10-27']);
+    ).toEqual(['2026-10-02', '2026-11-02']);
   });
 
   it('23-7 follow-up: an all-frozen approved arm sweeps the pending day alone', async () => {

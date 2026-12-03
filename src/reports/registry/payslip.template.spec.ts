@@ -1,7 +1,7 @@
 import {
   buildPayslipDocument,
   deductionLabel,
-  resolvedPayDate,
+  issuedOnLabel,
 } from './payslip.template';
 import type { PayslipSnapshot } from './payslip.data';
 import { BadRequestException } from '@nestjs/common';
@@ -48,6 +48,7 @@ function fixture(over: Partial<PayslipSnapshot> = {}): PayslipSnapshot {
     divisor_convention: 'calendar',
     cutoff_day: 25,
     pay_date: 5,
+    issued_on: '2026-11-03',
     payable_days: 30,
     lop_days: 1,
     paid_days: 29,
@@ -119,20 +120,22 @@ describe('buildPayslipDocument (23-8)', () => {
     expect(has(texts, 'Contract Labour')).toBe(false);
   });
 
-  it('dates of issue and payment = the resolved pay date: the month AFTER salary_period', () => {
+  it('date of issue = the lock date off the snapshot, with no payment-date or cut-off rows', () => {
     const texts = allTexts(buildPayslipDocument(fixture()));
-    // October 2026 wages, pay day 5 → issued 05 November 2026.
-    expect(has(texts, 'Date of issue: 05 November 2026')).toBe(true);
-    expect(has(texts, 'Payment date')).toBe(true);
-    expect(has(texts, '05 November 2026')).toBe(true);
-    expect(has(texts, '05 October 2026')).toBe(false);
+    // Locked on 3 November 2026 → issued_on '2026-11-03'.
+    expect(has(texts, 'Date of issue: 03 November 2026')).toBe(true);
+    expect(has(texts, 'Payment date')).toBe(false);
+    expect(has(texts, 'Attendance cut-off day')).toBe(false);
+    expect(has(texts, 'Wage divisor')).toBe(true);
   });
 
-  it('resolvedPayDate rolls December into January of the next year', () => {
-    expect(resolvedPayDate('2026-12', 7)).toBe('07 January 2027');
-    expect(resolvedPayDate('2026-10', 5)).toBe('05 November 2026');
-    // A null pay day reads as day 1 — never NaN.
-    expect(resolvedPayDate('2026-10', null)).toBe('01 November 2026');
+  it('issuedOnLabel prints the date, and "Not issued yet" when there is none', () => {
+    expect(issuedOnLabel('2026-12-03')).toBe('03 December 2026');
+    expect(issuedOnLabel(null)).toBe('Not issued yet');
+    expect(issuedOnLabel(undefined)).toBe('Not issued yet');
+    // A malformed value never prints NaN or a wrong month.
+    expect(issuedOnLabel('2026-13-03')).toBe('Not issued yet');
+    expect(issuedOnLabel('soon')).toBe('Not issued yet');
   });
 
   it('renders the wage-rate break-up from earning_lines with the gross row', () => {

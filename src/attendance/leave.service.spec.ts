@@ -247,7 +247,7 @@ function baseRouter(
       );
       return { rows: hits.map((month) => ({ month })) };
     }
-    if (sql.includes('payroll_calendar')) return { rows: [] };
+
     // findOverlappingDays.
     if (sql.includes('d.state = any($5::text[])'))
       return { rows: overrides.overlapping ?? [] };
@@ -1474,14 +1474,16 @@ describe('LeaveService — apply (17-1)', () => {
       baseRouter({ lockedMonths: ['2026-10'] }),
     );
     const { status, body } = await rejectionOf(
-      // 2026-10-01..03 all sit on or before October's day-25 cut-off. The
-      // pin is placement: the gate answers before the eligibility facts are
-      // gathered at all, so the lock's 409 outranks every later rejection.
+      // 2026-10-01..03 all belong to October. The pin is placement: the
+      // gate answers before the eligibility facts are gathered at all, so
+      // the lock's 409 outranks every later rejection.
       service.applyForSelf(user(EMPLOYEE), dto(), KEY),
     );
     expect(status).toBe(409);
     expect(body['error_code']).toBe(ErrorCode.PAYROLL_MONTH_LOCKED);
-    expect(String(body['message'])).toContain('2026-10 is locked');
+    expect(String(body['message'])).toContain(
+      'October 2026 is locked for payroll',
+    );
     // Nothing written, and the eligibility facts were never gathered.
     expect(
       queries.some((q) => q.sql.includes('insert into public.leave_requests')),
@@ -1525,12 +1527,10 @@ describe('LeaveService — apply (17-1)', () => {
   it('an apply whose dates no locked month owns passes the gate untouched', async () => {
     const { queries, service } = fakeTx(baseRouter());
     await service.applyForSelf(user(EMPLOYEE), dto(), KEY);
-    const gateReads = queries.filter(
-      (q) =>
-        q.sql.includes('payroll_calendar') ||
-        q.sql.includes('payroll_month_locks'),
+    const gateReads = queries.filter((q) =>
+      q.sql.includes('payroll_month_locks'),
     );
-    expect(gateReads).toHaveLength(2); // one calendar read + one lock read
+    expect(gateReads).toHaveLength(1); // one lock read
     expect(
       queries.some((q) => q.sql.includes('insert into public.leave_requests')),
     ).toBe(true);
@@ -1603,7 +1603,9 @@ describe('LeaveService — approve / reject (17-2)', () => {
     );
     expect(status).toBe(409);
     expect(body['error_code']).toBe(ErrorCode.PAYROLL_MONTH_LOCKED);
-    expect(String(body['message'])).toContain('2026-10 is locked');
+    expect(String(body['message'])).toContain(
+      'October 2026 is locked for payroll',
+    );
     expect(
       queries.some((q) => q.sql.includes('update public.leave_request_days')),
     ).toBe(false);
