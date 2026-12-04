@@ -4,7 +4,11 @@ import { ErrorCode } from '../common/enums/error-code.enum';
 import { monthLabel } from '../common/month-label';
 import type { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import type { OffCycleLineView } from './dto/payroll-offcycle.dto';
-import { employeeLeftOn, type RepeatSummary } from './offcycle-repeat';
+import {
+  employeeLeftOn,
+  runSkipReason,
+  type RepeatSummary,
+} from './offcycle-repeat';
 
 /** One row of payroll_off_cycle_lines as the API reads it. */
 export interface LineRow {
@@ -25,6 +29,10 @@ export interface EmployeeRef {
   userId: string;
   name: string | null;
   exitDate: string | null;
+  /** The facts `runSkipReason` reads — required so every caller passes them. */
+  role: string;
+  status: string;
+  joinDate: string | null;
 }
 
 /** The one column list for add, list and update (select and RETURNING). */
@@ -88,14 +96,15 @@ export function toView(
       row.month,
       row.status,
     ),
+    runSkipReason: runSkipReason(employee, row.month, row.status),
     recoveredAmount: null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-/** Names, user ids and exit dates for the lines' employees, in one
- *  tenant-scoped read. */
+/** Names, user ids and the run facts (role, status, join and exit dates)
+ *  for the lines' employees, in one tenant-scoped read. */
 export async function employeeNames(
   admin: ReturnType<SupabaseClientFactory['createAdmin']>,
   logger: Logger,
@@ -110,7 +119,9 @@ export async function employeeNames(
   for (let i = 0; i < unique.length; i += 100) {
     const { data, error } = await admin
       .from('memberships')
-      .select('id, user_id, exit_date, users!memberships_user_id_fkey(name)')
+      .select(
+        'id, user_id, role, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
+      )
       .eq('tenant_id', tenantId)
       .in('id', unique.slice(i, i + 100));
     if (error) {
@@ -120,6 +131,9 @@ export async function employeeNames(
     for (const row of (data ?? []) as unknown as Array<{
       id: string;
       user_id: string;
+      role: string;
+      status: string;
+      join_date: string | null;
       exit_date: string | null;
       users: { name: string | null } | null;
     }>) {
@@ -127,6 +141,9 @@ export async function employeeNames(
         userId: row.user_id,
         name: row.users?.name ?? null,
         exitDate: row.exit_date ?? null,
+        role: row.role,
+        status: row.status,
+        joinDate: row.join_date ?? null,
       });
     }
   }

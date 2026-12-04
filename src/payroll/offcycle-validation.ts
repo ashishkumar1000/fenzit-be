@@ -4,6 +4,7 @@ import { ErrorCode } from '../common/enums/error-code.enum';
 import type { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { monthLabel } from '../common/month-label';
 import { internalError, validationError } from './payroll.helpers';
+import type { EmployeeRef } from './offcycle-rows';
 import type { SalaryMonthFacts } from './payroll-month-status.service';
 
 type AdminClient = ReturnType<SupabaseClientFactory['createAdmin']>;
@@ -84,11 +85,11 @@ export async function loadActiveEmployee(
   tenantId: string,
   membershipId: string,
   month: string,
-): Promise<{ userId: string; name: string | null; exitDate: string | null }> {
+): Promise<EmployeeRef> {
   const { data, error } = await admin
     .from('memberships')
     .select(
-      'id, user_id, role, status, exit_date, users!memberships_user_id_fkey(name)',
+      'id, user_id, role, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
     )
     .eq('id', membershipId)
     .eq('tenant_id', tenantId)
@@ -97,6 +98,7 @@ export async function loadActiveEmployee(
       user_id: string;
       role: string;
       status: string;
+      join_date: string | null;
       exit_date: string | null;
       users: { name: string | null } | null;
     }>();
@@ -137,6 +139,9 @@ export async function loadActiveEmployee(
     userId: data.user_id,
     name,
     exitDate: data.exit_date ?? null,
+    role: data.role,
+    status: data.status,
+    joinDate: data.join_date ?? null,
   };
 }
 

@@ -27,3 +27,8 @@ export function monthName(month: string): string {
 export function monthLabel(month: string): string {
   return `${monthName(month)} ${month.slice(0, 4)}`;
 }
+
+/** "30 Sep 2026" for "2026-09-30" — the day label payroll copy uses. */
+export function dayLabel(date: string): string {
+  return `${Number(date.slice(8, 10))} ${monthName(date.slice(0, 7)).slice(0, 3)} ${date.slice(0, 4)}`;
+}

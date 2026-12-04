@@ -233,6 +233,14 @@ export class OffCycleLineView {
   employeeLeftOn!: string | null;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'For a Staged line: one plain sentence when the salary run will skip it (the employee is no longer active, left before the month, has no joining date, or joins after the month). Null otherwise, or when the employee could not be read. Structure and attendance-enrolment skips are not covered: the run summary names those.',
+  })
+  runSkipReason!: string | null;
+
+  @ApiProperty({
     type: Number,
     nullable: true,
     description:

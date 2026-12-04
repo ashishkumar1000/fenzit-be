@@ -1,6 +1,7 @@
 import type { Content, TableCell } from 'pdfmake/interfaces';
 import { brand, FONT_FAMILY, PAGE_MARGINS, CONTENT_WIDTH } from './brand-theme';
 import { logoDataUri, FONT_SEMIBOLD } from './brand-assets';
+import { dayLabel } from '../../../common/month-label';
 
 /**
  * Page header + footer (FR-T1) — tenant identity block at the top of page 1
@@ -37,7 +38,7 @@ const MONTHS = [
 
 /** "27 Sep 2026" from a YYYY-MM-DD IST calendar date (pure, no locale). */
 export function humanDate(isoDate: string): string {
-  return `${Number(isoDate.slice(8, 10))} ${MONTHS[Number(isoDate.slice(5, 7)) - 1]} ${isoDate.slice(0, 4)}`;
+  return dayLabel(isoDate);
 }
 
 /**

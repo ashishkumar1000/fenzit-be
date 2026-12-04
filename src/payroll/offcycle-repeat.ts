@@ -2,8 +2,8 @@ import { ConflictException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { ErrorCode } from '../common/enums/error-code.enum';
-import { monthLabel } from '../common/month-label';
-import { nextMonth } from './run-window';
+import { dayLabel, monthLabel } from '../common/month-label';
+import { monthEnd, nextMonth } from './run-window';
 import { internalError } from './payroll.helpers';
 
 export const MIN_REPEAT_MONTHS = 2;
@@ -29,6 +29,44 @@ export function employeeLeftOn(
 ): string | null {
   if (status !== 'staged' || exitDate === null) return null;
   return `${month}-01` > exitDate ? exitDate : null;
+}
+
+/** The membership facts the salary run checks before paying a line. */
+export interface RunFacts {
+  name: string | null;
+  role: string;
+  status: string;
+  exitDate: string | null;
+  joinDate: string | null;
+}
+
+/** Why the salary run will skip a STAGED line, in the run's own order
+ *  (inactive, missing joining date, then the employment window), else null.
+ *  Null too when the facts are unknown (the names read failed): never a
+ *  guessed reason. Covers the membership-level skips only; structure and
+ *  attendance enrolment skips are named by the run summary after a run.
+ *  The DB checks (an exit needs a join, exit >= join) mean the two window
+ *  tests below cover every empty window. */
+export function runSkipReason(
+  facts: RunFacts | null,
+  month: string,
+  status: string,
+): string | null {
+  if (status !== 'staged' || facts === null) return null;
+  const who = facts.name?.trim() || 'This employee';
+  if (facts.role !== 'employee' || facts.status !== 'active') {
+    return `${who} is no longer an active employee.`;
+  }
+  if (facts.joinDate === null) {
+    return `${who} has no joining date. Add it on their profile.`;
+  }
+  if (facts.exitDate !== null && facts.exitDate < `${month}-01`) {
+    return `${who} left on ${dayLabel(facts.exitDate)}.`;
+  }
+  if (facts.joinDate > monthEnd(month)) {
+    return `${who}'s joining date is ${dayLabel(facts.joinDate)}, after ${monthLabel(month)}.`;
+  }
+  return null;
 }
 
 export interface RepeatSummary {
