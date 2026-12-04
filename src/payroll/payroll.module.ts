@@ -15,6 +15,7 @@ import { PayrollConfigController } from './payroll-config.controller';
 import { PayrollClock } from './payroll-clock.service';
 import { PayrollHeadsController } from './payroll-heads.controller';
 import { PayrollLockService } from './payroll-lock.service';
+import { PayrollApproveService } from './payroll-approve.service';
 import { PayrollMonthStatusService } from './payroll-month-status.service';
 import { PayrollStatutoryController } from './payroll-statutory.controller';
 import { PayrollSettingsService } from './payroll-settings.service';
@@ -70,6 +71,7 @@ import { SalaryStructuresService } from './salary-structures.service';
     PayrollRunEngineService,
     PayrollRunOverrideService,
     PayrollLockService,
+    PayrollApproveService,
     PayrollAuditService,
     PayrollPayslipsService,
     PayrollOffCycleService,

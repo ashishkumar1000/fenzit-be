@@ -56,6 +56,20 @@ export class PayrollRunView {
 
   @ApiProperty({ nullable: true })
   finishedAt: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The owner who approved this run (28-19); null while unapproved. A re-run is a new, unapproved run.',
+  })
+  approvedBy: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  approvedByName: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  approvedAt: string | null;
 }
 
 export class PutPayrollRunOverrideDto {

@@ -28,10 +28,12 @@ interface RunRow {
   started_at: string | null;
   finished_at: string | null;
   created_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
 }
 
 const RUN_COLUMNS =
-  'id, month, status, summary, error_message, started_at, finished_at, created_at';
+  'id, month, status, summary, error_message, started_at, finished_at, created_at, approved_by, approved_at';
 
 const STALE_RUNNING_MS = 15 * 60 * 1000;
 
@@ -217,7 +219,7 @@ export class PayrollRunService {
         message: 'No payroll run with that id in your company',
       });
     }
-    return this.toView(data);
+    return this.toView(data, await this.approverNames([data]));
   }
 
   async list(user: RequestUser): Promise<PayrollRunView[]> {
@@ -233,10 +235,36 @@ export class PayrollRunService {
       this.logger.error('Failed to list the runs:', { error });
       throw internalError('Failed to load the payroll runs');
     }
-    return ((data ?? []) as unknown as RunRow[]).map((r) => this.toView(r));
+    const rows = (data ?? []) as unknown as RunRow[];
+    const names = await this.approverNames(rows);
+    return rows.map((r) => this.toView(r, names));
   }
 
-  private toView(row: RunRow): PayrollRunView {
+  /** One batched lookup for the approvers' names (no N+1 across 50 rows). */
+  private async approverNames(rows: RunRow[]): Promise<Map<string, string>> {
+    const ids = [...new Set(rows.map((r) => r.approved_by).filter((x) => x))];
+    if (ids.length === 0) return new Map();
+    const { data, error } = await this.supabaseFactory
+      .createAdmin()
+      .from('users')
+      .select('id, name')
+      .in('id', ids as string[]);
+    if (error) {
+      this.logger.error('Failed to read the approvers:', { error });
+      return new Map();
+    }
+    return new Map(
+      ((data ?? []) as Array<{ id: string; name: string | null }>).map((u) => [
+        u.id,
+        u.name?.trim() || 'the company owner',
+      ]),
+    );
+  }
+
+  private toView(
+    row: RunRow,
+    names: Map<string, string> = new Map(),
+  ): PayrollRunView {
     return {
       id: row.id,
       month: row.month,
@@ -245,6 +273,11 @@ export class PayrollRunService {
       errorMessage: row.error_message,
       startedAt: row.started_at,
       finishedAt: row.finished_at,
+      approvedBy: row.approved_by,
+      approvedByName: row.approved_by
+        ? (names.get(row.approved_by) ?? null)
+        : null,
+      approvedAt: row.approved_at,
     };
   }
 }

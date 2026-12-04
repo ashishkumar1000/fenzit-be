@@ -14,7 +14,7 @@ import {
 } from './dto/payroll-settings.dto';
 import { PayrollClock } from './payroll-clock.service';
 import { PayrollSettingsService } from './payroll-settings.service';
-import { lockRefusal } from './lock-gate';
+import { approveRefusal, lockRefusal } from './lock-gate';
 import {
   countStagedExtras,
   countStagedExtrasNotInLastRun,
@@ -40,6 +40,8 @@ export interface SalaryMonthFacts {
 
 interface CompletedRunRow {
   month: string;
+  approved_at: string | null;
+  approved_by: string | null;
   status: string;
   summary: Record<string, unknown> | null;
 }
@@ -121,7 +123,7 @@ export class PayrollMonthStatusService {
       this.supabaseFactory
         .createAdmin()
         .from('payroll_runs')
-        .select('month, status, summary')
+        .select('month, status, summary, approved_at, approved_by')
         .eq('tenant_id', tenantId)
         .in('month', [...new Set([month, facts.salaryMonth])])
         .in('status', ['completed', 'queued', 'running'])
@@ -181,8 +183,9 @@ export class PayrollMonthStatusService {
       : null;
     // The same rule book the lock itself uses (28-4): the button state and
     // the real refusal cannot disagree.
-    const hasCompletedRun = completed.some((r) => r.month === month);
-    const refusal = lockRefusal({
+    const latestRun = completed.find((r) => r.month === month);
+    const hasCompletedRun = latestRun !== undefined;
+    const gateInput = {
       month,
       today: facts.today,
       firstSalaryMonth: first,
@@ -195,7 +198,25 @@ export class PayrollMonthStatusService {
       lastRunDivisor,
       divisor: facts.divisorConvention,
       stagedExtras,
-    });
+      latestRunApproved: latestRun?.approved_at != null,
+    };
+    const refusal = lockRefusal(gateInput);
+    // 28-19: an extra added after the run demotes "approved" to pending until
+    // the month is run again; the stored stamp stays (cancelling it restores).
+    const stampedApproved = latestRun?.approved_at != null;
+    const approvedState = stampedApproved && stagedNotInLastRun === 0;
+    const approverId = latestRun?.approved_by ?? null;
+    const approverName = approverId ? await this.userName(approverId) : null;
+    const approval = {
+      state: !hasCompletedRun
+        ? ('none' as const)
+        : approvedState
+          ? ('approved' as const)
+          : ('pending' as const),
+      approvedAt: approvedState ? (latestRun?.approved_at ?? null) : null,
+      approvedByName: approvedState ? approverName : null,
+      canApprove: !approvedState && approveRefusal(gateInput) === null,
+    };
 
     return {
       month,
@@ -211,6 +232,7 @@ export class PayrollMonthStatusService {
       missingCheckouts: looseEnds.missingCheckouts,
       divisorConvention: facts.divisorConvention,
       lastRunDivisor,
+      approval,
       canLock: refusal === null,
       lockBlockedReason: refusal?.message ?? null,
       stagedExtras: {
@@ -235,6 +257,21 @@ export class PayrollMonthStatusService {
             ? `${monthLabel(month)} was paid outside Fenzit — the first salary month is ${monthLabel(first)}`
             : null,
     };
+  }
+
+  private async userName(userId: string): Promise<string | null> {
+    const { data, error } = await this.supabaseFactory
+      .createAdmin()
+      .from('users')
+      .select('name')
+      .eq('id', userId)
+      .maybeSingle<{ name: string | null }>();
+    if (error) {
+      // Display only: a failed name lookup never fails the month status.
+      this.logger.error('Failed to read the approver name:', { error });
+      return null;
+    }
+    return data?.name?.trim() || null;
   }
 
   /**

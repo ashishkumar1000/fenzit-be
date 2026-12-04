@@ -68,6 +68,27 @@ export class StagedExtrasView {
   notInLastRun: number;
 }
 
+export class ApprovalView {
+  @ApiProperty({
+    enum: ['none', 'pending', 'approved'],
+    description:
+      "none: no completed run. pending: a run waits for the owner (or an extra payment was added after the approval — run again). approved: the owner approved the month's latest run.",
+  })
+  state: 'none' | 'pending' | 'approved';
+
+  @ApiProperty({ type: String, nullable: true })
+  approvedAt: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  approvedByName: string | null;
+
+  @ApiProperty({
+    description:
+      'Whether the person asking can approve this month right now (only the owner; every lock rule except the approval itself, so false while an extra payment waits outside the run).',
+  })
+  canApprove: boolean;
+}
+
 /** What one month looks like for payroll, as the month-status API answers. */
 export class PayrollMonthStatusView {
   @ApiProperty({ example: '2026-11' })
@@ -125,6 +146,13 @@ export class PayrollMonthStatusView {
       "The divisor this month's latest completed run used. Null when it has none.",
   })
   lastRunDivisor: DivisorConvention | null;
+
+  @ApiProperty({
+    type: ApprovalView,
+    description:
+      "The owner's approval of the month's latest run (28-19). Lock needs it.",
+  })
+  approval: ApprovalView;
 
   @ApiProperty({
     description:

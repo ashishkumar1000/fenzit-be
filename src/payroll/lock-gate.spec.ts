@@ -1,5 +1,5 @@
 import { ErrorCode } from '../common/enums/error-code.enum';
-import { lockRefusal, type LockGateInput } from './lock-gate';
+import { approveRefusal, lockRefusal, type LockGateInput } from './lock-gate';
 
 /**
  * Story 28-4 — the one rule book for locking. Every sentence a user sees is
@@ -19,6 +19,7 @@ const base: LockGateInput = {
   lastRunDivisor: 'fixed-26',
   divisor: 'fixed-26',
   stagedExtras: 0,
+  latestRunApproved: true,
 };
 
 const withInput = (patch: Partial<LockGateInput>) => ({ ...base, ...patch });
@@ -244,5 +245,68 @@ describe('lockRefusal (story 28-4)', () => {
         ).toBeNull();
       }
     });
+  });
+});
+
+describe('approval (28-19)', () => {
+  it('lock needs an approved run, with the exact sentence', () => {
+    const r = lockRefusal(withInput({ latestRunApproved: false }));
+    expect(r?.code).toBe(ErrorCode.PAYROLL_RUN_NOT_APPROVED);
+    expect(r?.httpStatus).toBe(409);
+    expect(r?.message).toBe('Approve the November run first, then lock');
+  });
+
+  it('the approval check is last: every older refusal keeps its own sentence', () => {
+    const open = { latestRunApproved: false };
+    for (const patch of [
+      { locked: true },
+      { runInFlight: true },
+      { hasCompletedRun: false, lastRunDivisor: null },
+      { lastRunDivisor: 'fixed-30' as const },
+      { stagedExtras: 1 },
+      { callerId: 'someone-else' },
+      { owner: null },
+    ]) {
+      const withApproval = lockRefusal(withInput({ ...patch, ...open }));
+      const without = lockRefusal(withInput(patch));
+      expect(withApproval).toEqual(without);
+      expect(withApproval?.code).not.toBe(ErrorCode.PAYROLL_RUN_NOT_APPROVED);
+    }
+  });
+
+  it('approveRefusal ignores the approval itself and agrees with the lock otherwise', () => {
+    expect(approveRefusal(withInput({ latestRunApproved: false }))).toBeNull();
+    expect(approveRefusal(withInput({ latestRunApproved: true }))).toBeNull();
+    for (const patch of [
+      { locked: true },
+      { runInFlight: true },
+      { hasCompletedRun: false, lastRunDivisor: null },
+      { lastRunDivisor: 'fixed-30' as const },
+      { stagedExtras: 2 },
+      { callerId: 'someone-else' },
+      { owner: null },
+      {
+        callerId: 'admin-2',
+        owner: { userId: 'owner-1', name: 'Asha', disabled: true },
+      },
+      { today: '2026-11-20' },
+    ]) {
+      // Same refusal, in the approve verb where the sentence names one.
+      const a = approveRefusal(withInput(patch));
+      const l = lockRefusal(withInput(patch));
+      expect(a).not.toBeNull();
+      expect(a?.code).toBe(l?.code);
+      expect(a?.httpStatus).toBe(l?.httpStatus);
+    }
+  });
+
+  it('a non-owner is told who can approve, in the approve verb', () => {
+    const r = approveRefusal(withInput({ callerId: 'admin-2' }));
+    expect(r?.code).toBe(ErrorCode.PAYROLL_OWNER_ONLY);
+    expect(r?.httpStatus).toBe(403);
+    expect(r?.message).toBe('Only Asha can approve salary');
+    expect(
+      approveRefusal(withInput({ callerId: 'admin-2', owner: null }))?.message,
+    ).toContain('before salary can be approved');
   });
 });

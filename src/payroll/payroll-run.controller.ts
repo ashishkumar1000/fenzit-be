@@ -27,6 +27,7 @@ import {
   PutPayrollRunOverrideDto,
 } from './dto/payroll-run.dto';
 import { PayrollRunService } from './payroll-run.service';
+import { PayrollApproveService } from './payroll-approve.service';
 import { PayrollRunOverrideService } from './payroll-run-override.service';
 
 /**
@@ -40,6 +41,7 @@ import { PayrollRunOverrideService } from './payroll-run-override.service';
 export class PayrollRunController {
   constructor(
     private readonly runService: PayrollRunService,
+    private readonly approveService: PayrollApproveService,
     private readonly overrideService: PayrollRunOverrideService,
   ) {}
 
@@ -93,6 +95,36 @@ export class PayrollRunController {
     @CurrentUser() user: RequestUser,
     @Param('runId', ParseUUIDPipe) runId: string,
   ) {
+    return this.runService.status(user, runId);
+  }
+
+  @Post('runs/:runId/approve')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "The company owner approves the month's latest completed run (28-19). Required before the owner can lock. Idempotent. An owner's own run is approved as it completes; any re-run is unapproved again.",
+  })
+  @ApiOkResponse({ type: PayrollRunView })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Not the company owner (PAYROLL_OWNER_ONLY), or not a company admin',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'No run with that id in the company',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Not approvable now: a run is in flight, extra payments are staged, the divisor changed, the month is locked or not the salary month, or this is not the latest run (PAYROLL_RUN_STALE)',
+  })
+  async approve(
+    @CurrentUser() user: RequestUser,
+    @Param('runId', ParseUUIDPipe) runId: string,
+  ) {
+    await this.approveService.approve(user, runId);
     return this.runService.status(user, runId);
   }
 

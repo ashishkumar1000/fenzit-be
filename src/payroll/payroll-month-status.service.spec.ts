@@ -39,6 +39,8 @@ function build(
     runs?: Array<{
       month: string;
       status?: string;
+      approved_at?: string | null;
+      approved_by?: string | null;
       summary: Record<string, unknown> | null;
     }>;
     locksError?: { message: string };
@@ -71,6 +73,14 @@ function build(
             ? { data: null, error: opts.runsError }
             : { data: opts.runs ?? [], error: null },
         );
+      }
+      if (table === 'users') {
+        const b: Record<string, unknown> = {};
+        for (const m of ['select', 'eq']) b[m] = jest.fn(() => b);
+        b['maybeSingle'] = jest.fn(() =>
+          Promise.resolve({ data: { name: 'Asha' }, error: null }),
+        );
+        return b;
       }
       throw new Error(`unexpected table ${table}`);
     }),
@@ -419,6 +429,7 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
         {
           month: '2026-10',
           status: 'completed',
+          approved_at: '2026-12-02T00:00:00Z',
           summary: { divisor: 'fixed-26' },
         },
       ],
@@ -449,5 +460,98 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
     await expect(service.monthStatus(user, '2026-10')).rejects.toMatchObject({
       status: 500,
     });
+  });
+});
+
+describe('PayrollMonthStatusService — approval (28-19)', () => {
+  const run = (over: Record<string, unknown> = {}) => ({
+    month: '2026-10',
+    status: 'completed',
+    approved_at: null,
+    approved_by: null,
+    summary: { divisor: 'fixed-26' },
+    ...over,
+  });
+  const ownerCaller = { firstSalaryMonth: '2026-10', ownerId: 'admin-1' };
+
+  it('no completed run: state none, nothing to approve', async () => {
+    const { service } = build({ ...ownerCaller, runs: [] });
+    const v = await service.monthStatus(user, '2026-10');
+    expect(v.approval).toEqual({
+      state: 'none',
+      approvedAt: null,
+      approvedByName: null,
+      canApprove: false,
+    });
+  });
+
+  it('an unapproved run is pending; the owner can approve, the lock says approve first', async () => {
+    const { service } = build({ ...ownerCaller, runs: [run()] });
+    const v = await service.monthStatus(user, '2026-10');
+    expect(v.approval).toMatchObject({ state: 'pending', canApprove: true });
+    expect(v.canLock).toBe(false);
+    expect(v.lockBlockedReason).toBe(
+      'Approve the October run first, then lock',
+    );
+  });
+
+  it('a non-owner never gets canApprove, whatever the run state', async () => {
+    const { service } = build({ firstSalaryMonth: '2026-10', runs: [run()] });
+    const v = await service.monthStatus(user, '2026-10');
+    expect(v.approval.state).toBe('pending');
+    expect(v.approval.canApprove).toBe(false);
+  });
+
+  it('an approved run reads approved with who and when, and unlocks the lock', async () => {
+    const { service } = build({
+      ...ownerCaller,
+      runs: [
+        run({ approved_at: '2026-12-02T00:00:00Z', approved_by: 'admin-1' }),
+      ],
+    });
+    const v = await service.monthStatus(user, '2026-10');
+    expect(v.approval).toEqual({
+      state: 'approved',
+      approvedAt: '2026-12-02T00:00:00Z',
+      approvedByName: 'Asha',
+      canApprove: false,
+    });
+    expect(v.canLock).toBe(true);
+  });
+
+  it('an extra staged after approval demotes it to pending (decision 3)', async () => {
+    const { service } = build({
+      ...ownerCaller,
+      staged: 1,
+      stagedLate: 1,
+      runs: [
+        run({ approved_at: '2026-12-02T00:00:00Z', approved_by: 'admin-1' }),
+      ],
+    });
+    const v = await service.monthStatus(user, '2026-10');
+    expect(v.approval.state).toBe('pending');
+    expect(v.approval.approvedAt).toBeNull();
+    expect(v.approval.approvedByName).toBeNull();
+    // approving is refused while the extra is staged, same as the lock
+    expect(v.approval.canApprove).toBe(false);
+    expect(v.canLock).toBe(false);
+  });
+
+  it('a locked month or a run in flight cannot be approved', async () => {
+    const locked = build({
+      ...ownerCaller,
+      lockedMonths: ['2026-10'],
+      runs: [run()],
+    });
+    expect(
+      (await locked.service.monthStatus(user, '2026-10')).approval.canApprove,
+    ).toBe(false);
+    const inFlight = build({
+      ...ownerCaller,
+      runs: [run(), run({ status: 'running', summary: null })],
+    });
+    expect(
+      (await inFlight.service.monthStatus(user, '2026-10')).approval.canApprove,
+    ).toBe(false);
   });
 });

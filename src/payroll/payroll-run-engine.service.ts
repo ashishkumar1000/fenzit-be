@@ -44,6 +44,7 @@ import {
   priorAppliedAnnualByMembership,
 } from './offcycle-run';
 import { writeAuditRow } from './payroll.helpers';
+import { isAutoApproved, readOwner } from './payroll-owner';
 
 interface PopulationRow {
   id: string;
@@ -232,6 +233,7 @@ export class PayrollRunEngineService {
         (destroyed.data ?? []) as Array<{ id: string }>
       ).map((r) => r.id);
 
+      let autoApproved = false;
       await this.pg.withTransaction(async (tx) => {
         await tx.query(
           `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
@@ -435,12 +437,22 @@ export class PayrollRunEngineService {
           );
         }
 
+        // 28-19: the owner's own run is approved as it completes — only when
+        // that user is STILL the enabled owner (it can change while queued).
+        const owner = await readOwner(tx, tenantId);
+        autoApproved = isAutoApproved(owner, runActor);
         await tx.query(
           `update public.payroll_runs
               set status = 'completed', finished_at = now(), summary = $2::jsonb,
+                  approved_by = $3::uuid,
+                  approved_at = case when $3::uuid is null then null else now() end,
                   updated_at = now()
             where id = $1::uuid`,
-          [runId, JSON.stringify(computed.summary)],
+          [
+            runId,
+            JSON.stringify(computed.summary),
+            autoApproved ? runActor : null,
+          ],
         );
       });
 
@@ -453,7 +465,12 @@ export class PayrollRunEngineService {
         tenantId,
         action: 'payroll.run_completed',
         targetUser: null,
-        details: { month, payslips: computed.payslips.length },
+        details: {
+          month,
+          payslips: computed.payslips.length,
+          autoApproved,
+          ...(autoApproved ? { approvedBy: runActor } : {}),
+        },
       });
       for (const details of orphanAuditEntries(
         computed.offCycle.orphanedLines,

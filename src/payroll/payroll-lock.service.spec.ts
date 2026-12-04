@@ -13,7 +13,11 @@ import type { PayrollClock } from './payroll-clock.service';
  * on anything unexpected, so a new read cannot ship silently. The audit row
  * is post-commit and never undoes the lock.
  */
-type RunRow = { status: string; divisor: string | null };
+type RunRow = {
+  status: string;
+  divisor: string | null;
+  approved_at?: string | null;
+};
 
 function build(
   opts: {
@@ -61,7 +65,11 @@ function build(
       if (sql.includes('from public.payroll_runs')) {
         return {
           rows: opts.runRows ?? [
-            { status: 'completed', divisor: opts.divisor ?? 'fixed-26' },
+            {
+              status: 'completed',
+              approved_at: '2026-12-02T00:00:00Z',
+              divisor: opts.divisor ?? 'fixed-26',
+            },
           ],
         };
       }
@@ -292,8 +300,16 @@ describe('PayrollLockService — owner-only (28-4)', () => {
     const t = build({
       divisor: 'fixed-30',
       runRows: [
-        { status: 'completed', divisor: 'fixed-30' },
-        { status: 'completed', divisor: 'fixed-26' },
+        {
+          status: 'completed',
+          approved_at: '2026-12-02T00:00:00Z',
+          divisor: 'fixed-30',
+        },
+        {
+          status: 'completed',
+          approved_at: '2026-12-02T00:00:00Z',
+          divisor: 'fixed-26',
+        },
       ],
     });
     await expect(t.service.lock(ownerAdmin, '2026-10')).resolves.toMatchObject({
@@ -312,7 +328,13 @@ describe('PayrollLockService — owner-only (28-4)', () => {
   it('refuses when the divisor changed after the last run', async () => {
     const t = build({
       divisor: 'fixed-30',
-      runRows: [{ status: 'completed', divisor: 'fixed-26' }],
+      runRows: [
+        {
+          status: 'completed',
+          approved_at: '2026-12-02T00:00:00Z',
+          divisor: 'fixed-26',
+        },
+      ],
     });
     const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
     expect(err.status).toBe(409);
@@ -352,5 +374,35 @@ describe('PayrollLockService — owner-only (28-4)', () => {
     await expect(
       unlocked.service.get(ownerAdmin, '2026-10'),
     ).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('PayrollLockService — needs the approval (28-19)', () => {
+  it('an unapproved latest run is refused 409 and writes nothing', async () => {
+    const t = build({
+      runRows: [
+        { status: 'completed', divisor: 'fixed-26', approved_at: null },
+      ],
+    });
+    const err = await httpError(t.service.lock(ownerAdmin, '2026-10'));
+    expect(err.status).toBe(409);
+    expect(err.body).toMatchObject({
+      error_code: 'PAYROLL_RUN_NOT_APPROVED',
+      message: 'Approve the October run first, then lock',
+    });
+    expect(
+      t.txQueries.filter((q) => String(q[0]).includes('insert into')),
+    ).toHaveLength(0);
+    expect(issuedUpdates(t.txQueries)).toHaveLength(0);
+  });
+
+  it('a non-owner still gets the owner refusal, not the approval one', async () => {
+    const t = build({
+      runRows: [
+        { status: 'completed', divisor: 'fixed-26', approved_at: null },
+      ],
+    });
+    const err = await httpError(t.service.lock(secondAdmin, '2026-10'));
+    expect(err.body.error_code).toBe('PAYROLL_OWNER_ONLY');
   });
 });

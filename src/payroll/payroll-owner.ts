@@ -26,3 +26,20 @@ export async function readOwner(
     ? { userId: row.user_id, name: row.name, disabled: row.disabled }
     : null;
 }
+
+/**
+ * 28-19: a run is approved as it completes only when the user who started it
+ * is STILL the company's enabled owner (the owner can change while it was
+ * queued). Anyone else's run, and a run with no actor, stays unapproved.
+ */
+export function isAutoApproved(
+  owner: OwnerInfo | null,
+  runActor: string | null,
+): boolean {
+  return (
+    owner !== null &&
+    !owner.disabled &&
+    runActor !== null &&
+    owner.userId === runActor
+  );
+}

@@ -18,17 +18,10 @@ import {
   validationError,
   writeAuditRow,
 } from './payroll.helpers';
-import {
-  DIVISOR_CONVENTIONS,
-  DivisorConvention,
-} from './dto/payroll-settings.dto';
 import { LockView } from './dto/payroll-lock.dto';
 import { lockRefusal } from './lock-gate';
-import { countStagedExtras } from './staged-extras';
+import { readGateFacts } from './lock-facts';
 import { PayrollClock } from './payroll-clock.service';
-import { readOwner } from './payroll-owner';
-import { DEFAULT_DIVISOR } from './payroll-settings.service';
-import { salaryMonthOf } from './salary-month';
 
 interface LockRow {
   month: string;
@@ -36,11 +29,6 @@ interface LockRow {
   locked_at: string;
   confirmation: Record<string, unknown>;
 }
-
-const asDivisor = (value: unknown): DivisorConvention | null =>
-  DIVISOR_CONVENTIONS.includes(value as DivisorConvention)
-    ? (value as DivisorConvention)
-    : null;
 
 /**
  * The permanent month lock (CAP-9; owner-only since 28-4). Only the company
@@ -104,56 +92,14 @@ export class PayrollLockService {
         [payrollRunAdvisoryKey(tenantId, month)],
       );
 
-      const owner = await readOwner(tx, tenantId);
-      const settings = await tx.query<{
-        divisor_convention: string;
-        first_salary_month: string | null;
-      }>(
-        `select divisor_convention, first_salary_month
-           from public.payroll_settings
-          where tenant_id = $1::uuid`,
-        [tenantId],
-      );
-      const locks = await tx.query<{ month: string }>(
-        `select month from public.payroll_month_locks
-          where tenant_id = $1::uuid`,
-        [tenantId],
-      );
-      // Latest finished run first; queued/running rows have no finish time.
-      const runs = await tx.query<{ status: string; divisor: string | null }>(
-        `select status, summary->>'divisor' as divisor
-           from public.payroll_runs
-          where tenant_id = $1::uuid and month = $2
-          order by finished_at desc nulls last`,
-        [tenantId, month],
-      );
-
-      const stagedExtras = await countStagedExtras(
-        tx,
+      const { input } = await readGateFacts(tx, {
         tenantId,
         month,
-        'Failed to lock the payroll month',
-      );
-      const lockedMonths = new Set(locks.rows.map((r) => r.month));
-      const firstSalaryMonth = settings.rows[0]?.first_salary_month ?? null;
-      const latestCompleted = runs.rows.find((r) => r.status === 'completed');
-      const refusal = lockRefusal({
-        month,
         today,
-        firstSalaryMonth,
-        salaryMonth: salaryMonthOf(firstSalaryMonth, lockedMonths, today),
         callerId: user.userId,
-        owner,
-        locked: lockedMonths.has(month),
-        runInFlight: runs.rows.some(
-          (r) => r.status === 'queued' || r.status === 'running',
-        ),
-        hasCompletedRun: latestCompleted !== undefined,
-        lastRunDivisor: asDivisor(latestCompleted?.divisor),
-        divisor:
-          asDivisor(settings.rows[0]?.divisor_convention) ?? DEFAULT_DIVISOR,
-        stagedExtras,
+        failure: 'Failed to lock the payroll month',
       });
+      const refusal = lockRefusal(input);
       if (refusal) {
         throw new HttpException(
           { error_code: refusal.code, message: refusal.message },

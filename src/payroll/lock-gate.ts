@@ -37,6 +37,8 @@ export interface LockGateInput {
   divisor: DivisorConvention;
   /** Staged extra payments in this month (28-11). */
   stagedExtras: number;
+  /** The month's latest completed run carries the owner's approval (28-19). */
+  latestRunApproved: boolean;
 }
 
 export interface LockRefusal {
@@ -46,7 +48,35 @@ export interface LockRefusal {
   message: string;
 }
 
+/**
+ * Why the owner cannot lock the month yet, or null. The approval is the last
+ * check, so every sentence shipped before 28-19 is unchanged (28-19).
+ */
 export function lockRefusal(input: LockGateInput): LockRefusal | null {
+  return (
+    gate(input, 'lock') ??
+    (input.latestRunApproved
+      ? null
+      : {
+          code: ErrorCode.PAYROLL_RUN_NOT_APPROVED,
+          httpStatus: 409,
+          message: `Approve the ${monthName(input.month)} run first, then lock`,
+        })
+  );
+}
+
+/**
+ * Why the run cannot be approved yet, or null: every lock check except the
+ * approval itself, so `canApprove` and the real refusal agree (28-19).
+ */
+export function approveRefusal(input: LockGateInput): LockRefusal | null {
+  return gate(input, 'approve');
+}
+
+function gate(
+  input: LockGateInput,
+  verb: 'lock' | 'approve',
+): LockRefusal | null {
   const { month, owner } = input;
   const forbidden = (message: string): LockRefusal => ({
     code: ErrorCode.PAYROLL_OWNER_ONLY,
@@ -61,7 +91,7 @@ export function lockRefusal(input: LockGateInput): LockRefusal | null {
 
   if (owner === null) {
     return forbidden(
-      'This company has no owner set — ask Fenzit support to set one before salary can be locked',
+      `This company has no owner set — ask Fenzit support to set one before salary can be ${verb === 'lock' ? 'locked' : 'approved'}`,
     );
   }
   const who = owner.name?.trim() || 'the company owner';
@@ -71,7 +101,7 @@ export function lockRefusal(input: LockGateInput): LockRefusal | null {
       `${who}'s account is disabled — ask Fenzit support to enable it or to change the owner`,
     );
   }
-  if (!isOwner) return forbidden(`Only ${who} can lock salary`);
+  if (!isOwner) return forbidden(`Only ${who} can ${verb} salary`);
 
   if (input.locked) {
     return conflict(

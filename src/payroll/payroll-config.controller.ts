@@ -109,7 +109,7 @@ export class PayrollConfigController {
   @ApiResponse({
     status: 409,
     description:
-      'Already locked, not the salary month, not ended yet, a run still in progress, no completed run yet ("run payroll first"), the divisor changed after the last run ("run again"), or the month still has a Staged extra payment (PAYROLL_EXTRAS_NOT_IN_RUN)',
+      'Already locked, not the salary month, not ended yet, a run still in progress, no completed run yet ("run payroll first"), the divisor changed after the last run ("run again"), the month still has a Staged extra payment (PAYROLL_EXTRAS_NOT_IN_RUN), or the owner has not approved the latest run yet (PAYROLL_RUN_NOT_APPROVED)',
   })
   @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
   @ApiResponse({

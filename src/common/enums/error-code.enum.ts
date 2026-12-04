@@ -191,6 +191,12 @@ export enum ErrorCode {
    *  run it again so the payment is included, or cancel it. Raised by the
    *  lock and shown by month status as `lockBlockedReason` (story 28-11). */
   PAYROLL_EXTRAS_NOT_IN_RUN = 'PAYROLL_EXTRAS_NOT_IN_RUN',
+  /** The month's latest completed run has not been approved by the owner
+   *  (409): the owner approves it, then locks (story 28-19). */
+  PAYROLL_RUN_NOT_APPROVED = 'PAYROLL_RUN_NOT_APPROVED',
+  /** The run being approved is not the month's latest completed run (409):
+   *  approve the newest one (story 28-19). */
+  PAYROLL_RUN_STALE = 'PAYROLL_RUN_STALE',
   /** A recovery (negative extra payment) is bigger than the employee's pay
    *  for the month (422, story 28-8): the structure's monthly total plus
    *  the month's earnings. The add and edit messages carry the most that
