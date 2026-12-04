@@ -124,9 +124,7 @@ describe('PayrollOffCycleUpdateService — edit (28-9)', () => {
       t.service.update(adminUser, LINE_ID, { month: '2026-10' }),
     );
     expect(status).toBe(404);
-    expect(String(body['message'])).toBe(
-      'No extra payment with that id in your company',
-    );
+    expect(String(body['message'])).toBe('This extra payment no longer exists');
   });
 
   it('a concurrent re-target answers 409 OFFCYCLE_LINE_CHANGED', async () => {

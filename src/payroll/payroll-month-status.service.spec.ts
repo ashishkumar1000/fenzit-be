@@ -45,6 +45,8 @@ function build(
     runsError?: { message: string };
     pending?: number;
     staged?: number;
+    /** Of `staged`, the ones created after the month's last completed run. */
+    stagedLate?: number;
     stagedThrows?: boolean;
     missing?: number;
     countsError?: boolean;
@@ -92,6 +94,8 @@ function build(
       if (opts.stagedThrows && sql.includes('payroll_off_cycle_lines'))
         throw new Error('staged count down');
       if (opts.countsError) throw new Error('counts down');
+      if (sql.includes('created_at >'))
+        return { rows: [{ n: opts.stagedLate ?? 0 }] };
       if (sql.includes('payroll_off_cycle_lines'))
         return { rows: [{ n: opts.staged ?? 0 }] };
       if (sql.includes('leave_request_days'))
@@ -254,6 +258,7 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
     const t = build({
       ownerId: 'admin-1',
       staged: 2,
+      stagedLate: 2,
       runs: [
         {
           month: '2026-09',
@@ -272,6 +277,44 @@ describe('PayrollMonthStatusService (story 28-3)', () => {
       String(c[0]).includes('payroll_off_cycle_lines'),
     );
     expect(count?.[1]).toEqual(['tenant-1', '2026-09']);
+  });
+
+  it('counts only the staged lines added after the last completed run as "not in the last run"', async () => {
+    const t = build({
+      ownerId: 'admin-1',
+      staged: 5,
+      stagedLate: 1,
+      runs: [
+        {
+          month: '2026-09',
+          status: 'completed',
+          summary: { divisor: 'fixed-26' },
+        },
+      ],
+    });
+    const view = await t.service.monthStatus(user, '2026-09');
+    // 5 staged, 1 added after the run: the other 4 were skipped by it.
+    expect(view.stagedExtras).toEqual({ count: 5, notInLastRun: 1 });
+    expect(view.lockBlockedReason).toBe(
+      '5 extra payments for September 2026 are not in the last run — run again, or cancel any for Employees who have left',
+    );
+  });
+
+  it('never reports more "added after the run" than the staged total', async () => {
+    const t = build({
+      ownerId: 'admin-1',
+      staged: 1,
+      stagedLate: 3,
+      runs: [
+        {
+          month: '2026-09',
+          status: 'completed',
+          summary: { divisor: 'fixed-26' },
+        },
+      ],
+    });
+    const view = await t.service.monthStatus(user, '2026-09');
+    expect(view.stagedExtras).toEqual({ count: 1, notInLastRun: 1 });
   });
 
   it('before the first run the count is not "not in the last run" and the reason stays run-first', async () => {

@@ -63,7 +63,7 @@ export class StagedExtrasView {
   @ApiProperty({
     example: 0,
     description:
-      'The same count once the month has a completed run (they are not in it: run again, or cancel). 0 before the first run.',
+      "Of `count`, the ones added after the month's last completed run (run again to include them). The rest, `count - notInLastRun`, were skipped by that run (fix the Employee record and run again, or cancel). 0 before the first run.",
   })
   notInLastRun: number;
 }

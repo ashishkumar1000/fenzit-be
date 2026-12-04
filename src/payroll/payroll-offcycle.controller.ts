@@ -123,7 +123,7 @@ export class PayrollOffCycleController {
   @ApiResponse({
     status: 404,
     description:
-      'No repeating extra payment with that id in your company (also answers 404 when a repeat DELETE is retried after it succeeded — treat it as already cancelled)',
+      'This repeating extra payment no longer exists (also answers 404 when a repeat DELETE is retried after it succeeded — treat it as already cancelled)',
   })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   @ApiResponse({

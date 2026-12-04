@@ -62,7 +62,7 @@ export class PayrollOffCycleCancelService {
     if (!line) {
       throw new NotFoundException({
         error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'No extra payment with that id in your company',
+        message: 'This extra payment no longer exists',
       });
     }
     const facts = await this.monthStatus.facts(tenantId);
@@ -91,7 +91,7 @@ export class PayrollOffCycleCancelService {
       if (fresh.rows.length === 0) {
         throw new NotFoundException({
           error_code: ErrorCode.RESOURCE_NOT_FOUND,
-          message: 'No extra payment with that id in your company',
+          message: 'This extra payment no longer exists',
         });
       }
       const freshRow = fresh.rows[0];
@@ -134,7 +134,7 @@ export class PayrollOffCycleCancelService {
       if (deleted.rows.length === 0) {
         throw new NotFoundException({
           error_code: ErrorCode.RESOURCE_NOT_FOUND,
-          message: 'No extra payment with that id in your company',
+          message: 'This extra payment no longer exists',
         });
       }
       // The audit describes the row actually deleted, not the pre-delete read.

@@ -352,7 +352,7 @@ describe('PayrollOffCycleRepeatCancelService — group cancel (28-10)', () => {
     );
     expect(status).toBe(404);
     expect(String(body['message'])).toBe(
-      'No repeating extra payment with that id in your company',
+      'This repeating extra payment no longer exists',
     );
   });
 

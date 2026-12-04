@@ -64,7 +64,7 @@ export class PayrollOffCycleRepeatCancelService {
     if (lines.length === 0) {
       throw new NotFoundException({
         error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'No repeating extra payment with that id in your company',
+        message: 'This repeating extra payment no longer exists',
       });
     }
     if (!lines.some((l) => l.status === 'staged')) {
@@ -110,7 +110,7 @@ export class PayrollOffCycleRepeatCancelService {
         }
         throw new NotFoundException({
           error_code: ErrorCode.RESOURCE_NOT_FOUND,
-          message: 'No repeating extra payment with that id in your company',
+          message: 'This repeating extra payment no longer exists',
         });
       }
       const keyed = new Set(months);
@@ -160,7 +160,7 @@ export class PayrollOffCycleRepeatCancelService {
       if (deleted.rows.length !== ids.length) {
         throw new NotFoundException({
           error_code: ErrorCode.RESOURCE_NOT_FOUND,
-          message: 'No repeating extra payment with that id in your company',
+          message: 'This repeating extra payment no longer exists',
         });
       }
       await insertAuditRows(tx, this.logger, {

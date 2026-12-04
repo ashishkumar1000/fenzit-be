@@ -15,7 +15,10 @@ import {
 import { PayrollClock } from './payroll-clock.service';
 import { PayrollSettingsService } from './payroll-settings.service';
 import { lockRefusal } from './lock-gate';
-import { countStagedExtras } from './staged-extras';
+import {
+  countStagedExtras,
+  countStagedExtrasNotInLastRun,
+} from './staged-extras';
 import { readOwner } from './payroll-owner';
 import { monthEnd } from './run-window';
 import {
@@ -137,10 +140,16 @@ export class PayrollMonthStatusService {
           month,
           'Failed to load the payroll month status',
         );
-        return { owner, looseEnds, stagedExtras };
+        const stagedNotInLastRun = await countStagedExtrasNotInLastRun(
+          tx,
+          tenantId,
+          month,
+          'Failed to load the payroll month status',
+        );
+        return { owner, looseEnds, stagedExtras, stagedNotInLastRun };
       }),
     ]);
-    const { owner, looseEnds, stagedExtras } = monthContext;
+    const { owner, looseEnds, stagedExtras, stagedNotInLastRun } = monthContext;
     if (runsRead.error) {
       this.logger.error('Failed to read the completed runs:', {
         error: runsRead.error,
@@ -206,7 +215,12 @@ export class PayrollMonthStatusService {
       lockBlockedReason: refusal?.message ?? null,
       stagedExtras: {
         count: stagedExtras,
-        notInLastRun: hasCompletedRun ? stagedExtras : 0,
+        // Added after the month's last completed run — a line the run skipped
+        // was created before it, so it is not counted here (28-15).
+        // Two separate reads: never report more than the total.
+        notInLastRun: hasCompletedRun
+          ? Math.min(stagedNotInLastRun, stagedExtras)
+          : 0,
       },
       ownerName: owner ? owner.name?.trim() || 'the company owner' : null,
       cutoffDay: null,

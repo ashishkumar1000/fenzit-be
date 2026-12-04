@@ -216,8 +216,6 @@ describe('PayrollOffCycleCancelService — cancel (28-9)', () => {
       t.service.remove(adminUser, LINE_ID),
     );
     expect(status).toBe(404);
-    expect(String(body['message'])).toBe(
-      'No extra payment with that id in your company',
-    );
+    expect(String(body['message'])).toBe('This extra payment no longer exists');
   });
 });

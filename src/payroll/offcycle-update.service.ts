@@ -72,7 +72,7 @@ export class PayrollOffCycleUpdateService {
     if (!line) {
       throw new NotFoundException({
         error_code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: 'No extra payment with that id in your company',
+        message: 'This extra payment no longer exists',
       });
     }
     // Read once, pre-tx: the salary month and the locked set never change
@@ -143,7 +143,7 @@ export class PayrollOffCycleUpdateService {
         if (fresh.rows.length === 0) {
           throw new NotFoundException({
             error_code: ErrorCode.RESOURCE_NOT_FOUND,
-            message: 'No extra payment with that id in your company',
+            message: 'This extra payment no longer exists',
           });
         }
         const freshRow = fresh.rows[0];
@@ -238,7 +238,7 @@ export class PayrollOffCycleUpdateService {
         if (res.rows.length === 0) {
           throw new NotFoundException({
             error_code: ErrorCode.RESOURCE_NOT_FOUND,
-            message: 'No extra payment with that id in your company',
+            message: 'This extra payment no longer exists',
           });
         }
         return res.rows[0];
