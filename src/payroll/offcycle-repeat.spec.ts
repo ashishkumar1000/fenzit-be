@@ -1,4 +1,10 @@
-import { employeeLeftOn, repeatMonths, summaryOf } from './offcycle-repeat';
+import {
+  employeeLeftOn,
+  repeatMonths,
+  runSkipReason,
+  summaryOf,
+  type RunFacts,
+} from './offcycle-repeat';
 
 describe('repeatMonths', () => {
   it('returns consecutive months starting at the first', () => {
@@ -62,5 +68,110 @@ describe('summaryOf', () => {
       stagedLeft: 0,
       nextStagedMonth: null,
     });
+  });
+});
+
+describe('runSkipReason', () => {
+  const facts = (o: Partial<RunFacts> = {}): RunFacts => ({
+    name: 'Asha Kumar',
+    role: 'employee',
+    status: 'active',
+    exitDate: null,
+    joinDate: '2026-01-01',
+    ...o,
+  });
+
+  it.each([
+    [
+      'not an active employee (role)',
+      facts({ role: 'manager' }),
+      'Asha Kumar is no longer an active employee.',
+    ],
+    [
+      'not an active employee (status)',
+      facts({ status: 'inactive' }),
+      'Asha Kumar is no longer an active employee.',
+    ],
+    [
+      'no joining date',
+      facts({ joinDate: null }),
+      'Asha Kumar has no joining date. Add it on their profile.',
+    ],
+    [
+      'left before the month',
+      facts({ exitDate: '2026-09-30' }),
+      'Asha Kumar left on 30 Sep 2026.',
+    ],
+    [
+      'joins after the month',
+      facts({ joinDate: '2026-11-01' }),
+      "Asha Kumar's joining date is 1 Nov 2026, after October 2026.",
+    ],
+  ])('names the reason: %s', (_n, f, expected) => {
+    expect(runSkipReason(f, '2026-10', 'staged')).toBe(expected);
+  });
+
+  it('inactive wins over every other reason', () => {
+    const f = facts({
+      status: 'inactive',
+      joinDate: null,
+      exitDate: '2026-01-01',
+    });
+    expect(runSkipReason(f, '2026-10', 'staged')).toContain('no longer');
+  });
+
+  it('a missing joining date wins over the employment window', () => {
+    const f = facts({ joinDate: null, exitDate: '2026-01-01' });
+    expect(runSkipReason(f, '2026-10', 'staged')).toContain('no joining date');
+  });
+
+  it('boundaries: exit the day before the month skips, exit on the 1st does not', () => {
+    expect(
+      runSkipReason(facts({ exitDate: '2026-09-30' }), '2026-10', 'staged'),
+    ).not.toBeNull();
+    expect(
+      runSkipReason(facts({ exitDate: '2026-10-01' }), '2026-10', 'staged'),
+    ).toBeNull();
+    expect(
+      runSkipReason(facts({ exitDate: '2026-10-31' }), '2026-10', 'staged'),
+    ).toBeNull();
+  });
+
+  it('boundaries: joining on the last day is fine, on the 1st of next month skips', () => {
+    expect(
+      runSkipReason(facts({ joinDate: '2026-10-31' }), '2026-10', 'staged'),
+    ).toBeNull();
+    expect(
+      runSkipReason(facts({ joinDate: '2026-11-01' }), '2026-10', 'staged'),
+    ).toContain('joining date is 1 Nov 2026');
+    expect(
+      runSkipReason(facts({ joinDate: '2026-10-01' }), '2026-10', 'staged'),
+    ).toBeNull();
+  });
+
+  it('February in a leap year ends on the 29th', () => {
+    expect(
+      runSkipReason(facts({ joinDate: '2028-02-29' }), '2028-02', 'staged'),
+    ).toBeNull();
+    expect(
+      runSkipReason(facts({ joinDate: '2028-03-01' }), '2028-02', 'staged'),
+    ).not.toBeNull();
+  });
+
+  it('a line that is not staged never has a reason', () => {
+    const bad = facts({ status: 'inactive', joinDate: null });
+    expect(runSkipReason(bad, '2026-10', 'applied')).toBeNull();
+  });
+
+  it('unknown facts (names read failed) give null, never a guess', () => {
+    expect(runSkipReason(null, '2026-10', 'staged')).toBeNull();
+  });
+
+  it('a null, empty or blank name reads "This employee"', () => {
+    for (const name of [null, '', '   ']) {
+      expect(
+        runSkipReason(facts({ name, joinDate: null }), '2026-10', 'staged'),
+      ).toBe('This employee has no joining date. Add it on their profile.');
+    }
   });
 });

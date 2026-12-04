@@ -66,6 +66,22 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
     expect(t.rpcCalls[0][1]['p_action']).toBe('payroll.offcycle_staged');
   });
 
+  it('a created line for an active employee carries no run skip reason', async () => {
+    const t = build();
+    const view = await t.service.create(adminUser, createDto());
+    expect(view.runSkipReason).toBeNull();
+  });
+
+  it('a created line for an employee with no joining date carries the sentence', async () => {
+    const t = build({
+      member: { data: { ...memberRow, join_date: null }, error: null },
+    });
+    const view = await t.service.create(adminUser, createDto());
+    expect(view.runSkipReason).toBe(
+      'Asha Kumar has no joining date. Add it on their profile.',
+    );
+  });
+
   it('refuses zero with plain English, writing nothing and auditing nothing', async () => {
     const t = build();
     const { status, body } = await errorOf(() =>
@@ -498,6 +514,35 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
       });
       const rows = await t.service.list(adminUser, '2027-01');
       expect(rows[0].employeeLeftOn).toBe('2026-12-15');
+    });
+
+    it('an active employee with a join date carries no run skip reason', async () => {
+      const t = build({
+        list: { data: [lineRow()], error: null },
+        member: { data: [memberRow], error: null },
+      });
+      const rows = await t.service.list(adminUser, '2026-10');
+      expect(rows[0].runSkipReason).toBeNull();
+    });
+
+    it('a staged line for an employee with no joining date says so', async () => {
+      const t = build({
+        list: { data: [lineRow()], error: null },
+        member: { data: [{ ...memberRow, join_date: null }], error: null },
+      });
+      const rows = await t.service.list(adminUser, '2026-10');
+      expect(rows[0].runSkipReason).toBe(
+        'Asha Kumar has no joining date. Add it on their profile.',
+      );
+    });
+
+    it('an applied line never carries a skip reason, even with no joining date', async () => {
+      const t = build({
+        list: { data: [lineRow({ status: 'applied' })], error: null },
+        member: { data: [{ ...memberRow, join_date: null }], error: null },
+      });
+      const rows = await t.service.list(adminUser, '2026-10');
+      expect(rows[0].runSkipReason).toBeNull();
     });
 
     it('an Applied recovery carries what its payslip deducted', async () => {

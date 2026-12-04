@@ -29,6 +29,7 @@ export const memberRow = {
   user_id: 'user-1',
   role: 'employee',
   status: 'active',
+  join_date: '2026-01-01',
   exit_date: null,
   users: { name: 'Asha Kumar' },
 };
