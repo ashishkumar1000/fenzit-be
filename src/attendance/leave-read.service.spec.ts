@@ -158,12 +158,16 @@ function txWithSubtree(ids: string[]) {
   } as unknown as PoolClient & { query: jest.Mock };
 }
 
-/** Rows returned per query call, in call order (overrides, defaults, holidays). */
+/** Rows returned per query call, in call order (overrides, defaults, holidays).
+ *  The visibility read's approval-tree load (28-20) answers an empty tree
+ *  without consuming a scripted response. */
 function txWithRows(responses: unknown[][]) {
   let call = 0;
   return {
-    query: jest.fn(() =>
-      Promise.resolve({ rows: responses[call++] ?? [], rowCount: 0 }),
+    query: jest.fn((sql?: string) =>
+      String(sql).includes('from public.memberships m')
+        ? Promise.resolve({ rows: [], rowCount: 0 })
+        : Promise.resolve({ rows: responses[call++] ?? [], rowCount: 0 }),
     ),
   } as unknown as PoolClient & { query: jest.Mock };
 }
@@ -566,6 +570,15 @@ describe('LeaveReadService listTransact wiring', () => {
   });
 });
 
+/** Approval-tree loads a transaction served (the recursive subtree walk is a different read). */
+function treeReadCount(tx: { query: jest.Mock }): number {
+  return tx.query.mock.calls.filter(
+    (call: unknown[]) =>
+      String(call[0]).includes('from public.memberships m') &&
+      !String(call[0]).includes('with recursive down'),
+  ).length;
+}
+
 describe('LeaveReadService 24-5 — the per-row decision answer', () => {
   const DETAIL_MANAGER = '88888888-8888-4888-8888-888888888888';
 
@@ -697,22 +710,68 @@ describe('LeaveReadService 24-5 — the per-row decision answer', () => {
     });
   });
 
-  it('a decided row answers not_pending without loading the tree', async () => {
+  it('a revoked, cancelled or rejected row answers not_pending without loading the tree', async () => {
     mockListLeaveRequests.mockResolvedValue([
-      listRow({ derived_status: 'approved' }),
+      listRow({ derived_status: 'revoked' }),
+      listRow({ id: 'r2', derived_status: 'cancelled' }),
+      listRow({ id: 'r3', derived_status: 'rejected' }),
     ]);
     const tx = txWithTree([]);
 
     const result = await serviceOver(tx).listForOwner(ownerUser(), {});
-    expect(result.data[0].decision).toEqual({
-      canDecide: false,
-      reason: 'not_pending',
+    for (const row of result.data) {
+      expect(row.decision).toEqual({
+        canDecide: false,
+        reason: 'not_pending',
+      });
+    }
+
+    const decidedReads = treeReadCount(tx);
+
+    // The decision walk adds no read: a page with a pending row reads the
+    // tree exactly as often as a page with none.
+    mockListLeaveRequests.mockResolvedValue([
+      listRow({ derived_status: 'pending' }),
+    ]);
+    const pendingTx = txWithTree(
+      [treeMember(EMP, MANAGER), treeMember(MANAGER, null)],
+      [EMP],
+    );
+    await serviceOver(pendingTx).listForOwner(managerUser(), {});
+    expect(treeReadCount(pendingTx)).toBe(decidedReads);
+  });
+
+  it('an approved row answers the same walk, so canDecide means "may revoke"', async () => {
+    mockListLeaveRequests.mockResolvedValue([
+      listRow({
+        derived_status: 'approved',
+        employee_id: EMP,
+        created_by: EMP,
+      }),
+    ]);
+    const tx = txWithTree(
+      [
+        treeMember(EMP, MANAGER),
+        treeMember(MANAGER, DETAIL_MANAGER),
+        treeMember(DETAIL_MANAGER, null),
+      ],
+      [EMP],
+    );
+
+    const nearest = await serviceOver(tx).listForOwner(managerUser(), {});
+    expect(nearest.data[0].decision).toEqual({
+      canDecide: true,
+      reason: null,
     });
 
-    const treeReads = tx.query.mock.calls.filter((call: unknown[]) =>
-      String(call[0]).includes('from public.memberships m'),
+    const above = await serviceOver(tx).listForOwner(
+      { ...managerUser(), userId: DETAIL_MANAGER },
+      {},
     );
-    expect(treeReads).toHaveLength(0);
+    expect(above.data[0].decision).toEqual({
+      canDecide: false,
+      reason: 'higher_manager',
+    });
   });
 
   it('a corrupt loop answers unresolved for a manager (an admin can still override)', async () => {
@@ -769,12 +828,19 @@ describe('LeaveReadService 24-5 — the per-row decision answer', () => {
       { canDecide: true, reason: null },
       { canDecide: true, reason: null },
     ]);
-    const treeReads = tx.query.mock.calls.filter(
-      (call: unknown[]) =>
-        String(call[0]).includes('from public.memberships m') &&
-        !String(call[0]).includes('with recursive down'),
+    // Total reads do not grow with the number of rows sharing the pair.
+    const manyReads = treeReadCount(tx);
+    mockListLeaveRequests.mockResolvedValue([
+      listRow({ id: 'r1', derived_status: 'pending' }),
+    ]);
+    const oneTx = txWithTree(
+      [treeMember(EMP, MANAGER), treeMember(MANAGER, null)],
+      [EMP],
     );
-    expect(treeReads).toHaveLength(1);
+    await serviceOver(oneTx).listForOwner(managerUser(), {
+      status: 'pending',
+    });
+    expect(manyReads).toBe(treeReadCount(oneTx));
   });
 });
 
@@ -791,7 +857,7 @@ describe('LeaveReadService readSummary — the rail\u2019s team-size fact and th
       rejected: 1,
     });
 
-    const result = await serviceOver({} as PoolClient).readSummary(ownerUser());
+    const result = await serviceOver(txWithRows([])).readSummary(ownerUser());
 
     expect(result).toEqual({
       activeEmployees: 4,
@@ -810,6 +876,7 @@ describe('LeaveReadService readSummary — the rail\u2019s team-size fact and th
     expect(mockCountLeaveRequestsByStatus).toHaveBeenCalledWith(
       expect.anything(),
       TENANT,
+      undefined, // an empty tree hides nothing
     );
   });
 });
@@ -853,7 +920,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
       { id: 'c-2', name: 'Ravi Kumar' },
     ]);
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -892,7 +959,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
     mockFindOfficeAssignment.mockResolvedValue(null);
     mockFindAvailableColleagues.mockResolvedValue([]);
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -919,7 +986,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
       { id: 'c-1', name: 'Ravi Kumar' },
     ]);
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -942,7 +1009,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
       { id: 'c-1', name: 'Then Roster' },
     ]);
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -1003,7 +1070,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
     ]);
     mockReadPageSpanFacts.mockResolvedValue(facts);
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -1041,7 +1108,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
     ]);
     mockReadPageSpanFacts.mockResolvedValue(new Map()); // the read missed entirely
 
-    const result = await serviceOver({} as PoolClient).readCoverage(
+    const result = await serviceOver(txWithRows([])).readCoverage(
       ownerUser(),
       ROW_ID,
     );
@@ -1088,7 +1155,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
 
   it('404s a request outside the tenant — no existence leak, no roster read', async () => {
     mockFindRequestWithDays.mockResolvedValue(null);
-    const thrown = await serviceOver({} as PoolClient)
+    const thrown = await serviceOver(txWithRows([]))
       .readCoverage(ownerUser(), ROW_ID)
       .catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(HttpException);
@@ -1099,7 +1166,7 @@ describe('LeaveReadService readCoverage — the details card\u2019s coverage che
   it('reads the request with the OWNER\u2019s tenant id — the isolation-bearing first read', async () => {
     mockFindOfficeAssignment.mockResolvedValue(null);
     mockFindAvailableColleagues.mockResolvedValue([]);
-    await serviceOver({} as PoolClient).readCoverage(ownerUser(), ROW_ID);
+    await serviceOver(txWithRows([])).readCoverage(ownerUser(), ROW_ID);
     expect(mockFindRequestWithDays).toHaveBeenCalledWith(
       expect.anything(),
       TENANT,

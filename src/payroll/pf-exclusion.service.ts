@@ -107,7 +107,9 @@ export class PayrollPfExclusionService {
       tenantId,
       targetUserId,
     );
-    await assertMayEditPay(admin, tenantId, user, targetUserId);
+    await assertMayEditPay(admin, tenantId, user, targetUserId, {
+      requireActive: true,
+    });
 
     // The never-member rule: an ever-member is covered at any wage.
     if (

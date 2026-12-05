@@ -31,6 +31,7 @@ import {
   loadApprovalTree,
   mayFileOnBehalf,
   resolveLeaveRouteWithTree,
+  type ApprovalTree,
   type LeaveRoute,
   type DecisionView,
 } from './approval-routing';
@@ -62,6 +63,7 @@ import {
   type AvailableColleague,
   type LeaveListRow,
 } from './leave.repository';
+import { assertNotHidden, hiddenPairsFor } from './leave-visibility';
 import { assertBalanceForApply } from './leave-balance.service';
 import type { AccrualTypeConfig } from './leave-balance.math';
 import { assertPayrollDatesEditable } from './payroll-date-gate';
@@ -177,13 +179,7 @@ export class LeaveReadService {
   ): Promise<LeaveActionPreview> {
     const tenantId = requireTenant(user);
     return this.pg.withTransaction((tx) =>
-      this.previewActionTransact(
-        tx,
-        tenantId,
-        user.userId,
-        leaveRequestId,
-        'cancel',
-      ),
+      this.previewActionTransact(tx, tenantId, user, leaveRequestId, 'cancel'),
     );
   }
 
@@ -194,13 +190,7 @@ export class LeaveReadService {
   ): Promise<LeaveActionPreview> {
     const tenantId = requireTenant(owner);
     return this.pg.withTransaction((tx) =>
-      this.previewActionTransact(
-        tx,
-        tenantId,
-        owner.userId,
-        leaveRequestId,
-        'revoke',
-      ),
+      this.previewActionTransact(tx, tenantId, owner, leaveRequestId, 'revoke'),
     );
   }
 
@@ -262,8 +252,12 @@ export class LeaveReadService {
         tenantId,
         query.employeeId,
       );
+      const tree = await loadApprovalTree(tx, tenantId);
+      const hiddenPairs = await hiddenPairsFor(tx, tenantId, owner, tree);
       return this.listTransact(tx, tenantId, {
+        tree,
         employeeId: query.employeeId,
+        hiddenPairs,
         // A named id is already validated inside the scope, so the array
         // predicate would be redundant (and adds nothing to the plan).
         employeeIds: query.employeeId ? undefined : employeeIds,
@@ -502,7 +496,7 @@ export class LeaveReadService {
   private async previewActionTransact(
     tx: PoolClient,
     tenantId: string,
-    callerId: string,
+    caller: RequestUser,
     leaveRequestId: string,
     action: 'revoke' | 'cancel',
   ): Promise<LeaveActionPreview> {
@@ -510,10 +504,13 @@ export class LeaveReadService {
       tx,
       tenantId,
       leaveRequestId,
-      action === 'cancel' ? callerId : undefined,
+      action === 'cancel' ? caller.userId : undefined,
     );
     if (!found) throw leaveNotFound();
     const { request, days } = found;
+    if (action === 'revoke') {
+      await assertNotHidden(tx, tenantId, caller, request);
+    }
     const sourceStates =
       action === 'revoke' ? REVOKE_SOURCE_STATES : CANCEL_SOURCE_STATES;
     const sourceDays = days.filter((d) => sourceStates.includes(d.state));
@@ -566,7 +563,11 @@ export class LeaveReadService {
     const tenantId = requireTenant(owner);
     return this.pg.withTransaction(async (tx) => ({
       activeEmployees: await countActiveEmployees(tx, tenantId),
-      counts: await countLeaveRequestsByStatus(tx, tenantId),
+      counts: await countLeaveRequestsByStatus(
+        tx,
+        tenantId,
+        await hiddenPairsFor(tx, tenantId, owner),
+      ),
     }));
   }
 
@@ -597,6 +598,7 @@ export class LeaveReadService {
       const employeeIds = await this.scopedEmployeeIds(tx, owner, tenantId);
       const found = await findRequestWithDays(tx, tenantId, leaveRequestId);
       if (!found) throw leaveNotFound();
+      await assertNotHidden(tx, tenantId, owner, found.request);
       // A manager reaches coverage only for their own team; another branch's
       // request answers exactly like a missing one (CAP-2, no existence leak).
       if (employeeIds && !employeeIds.includes(found.request.employee_id)) {
@@ -683,17 +685,22 @@ export class LeaveReadService {
       callerIsAdmin: boolean;
       callerIsPlatform: boolean;
     },
+    loaded?: ApprovalTree,
   ): Promise<Map<string, DecisionView>> {
     const decisions = new Map<string, DecisionView>();
-    const pending = rows.filter((row) => row.derived_status === 'pending');
+    // Approved rows answer the same walk: revoke is gated by the identical
+    // decide rule, so `canDecide` there means "may revoke".
+    const actionable = (row: LeaveListRow) =>
+      row.derived_status === 'pending' || row.derived_status === 'approved';
+    const pending = rows.filter(actionable);
     for (const row of rows) {
-      if (row.derived_status !== 'pending') {
+      if (!actionable(row)) {
         decisions.set(row.id, { canDecide: false, reason: 'not_pending' });
       }
     }
     if (pending.length === 0) return decisions;
 
-    const tree = await loadApprovalTree(tx, tenantId);
+    const tree = loaded ?? (await loadApprovalTree(tx, tenantId));
     const routes = new Map<string, LeaveRoute>();
     for (const row of pending) {
       const key = `${row.employee_id}|${row.created_by}`;
@@ -727,6 +734,9 @@ export class LeaveReadService {
       employeeId?: string;
       /** Manager team scope (self + subtree); admins leave it undefined. */
       employeeIds?: string[];
+      hiddenPairs?: { employeeIds: string[]; createdBy: string[] };
+      /** Already-loaded approval tree, reused by the decision walk. */
+      tree?: ApprovalTree;
       status?: DerivedLeaveStatus;
       from?: string;
       to?: string;
@@ -759,6 +769,7 @@ export class LeaveReadService {
       tenantId,
       employeeId: input.employeeId,
       employeeIds: input.employeeIds,
+      hiddenPairs: input.hiddenPairs,
       status: input.status,
       from: input.from,
       to: input.to,
@@ -815,11 +826,17 @@ export class LeaveReadService {
         : null;
     // 24-5/CAP-5: the per-row "can I decide this?" answer, from ONE tree read
     // for the whole page. A page with no pending rows pays nothing extra.
-    const decisions = await this.readPageDecisions(tx, tenantId, pageRows, {
-      callerId: input.callerId,
-      callerIsAdmin: input.callerIsAdmin,
-      callerIsPlatform: input.callerIsPlatform,
-    });
+    const decisions = await this.readPageDecisions(
+      tx,
+      tenantId,
+      pageRows,
+      {
+        callerId: input.callerId,
+        callerIsAdmin: input.callerIsAdmin,
+        callerIsPlatform: input.callerIsPlatform,
+      },
+      input.tree,
+    );
     const data: LeaveRequestView[] = [];
     for (const row of pageRows) {
       const days: LeaveDayRow[] = daysByRequest.get(row.id) ?? [];

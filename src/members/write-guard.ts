@@ -6,7 +6,7 @@ import {
 } from '../attendance/approval-routing';
 import { ForbiddenException } from '@nestjs/common';
 import { ErrorCode } from '../common/enums/error-code.enum';
-import { internalError } from '../payroll/payroll.helpers';
+import { internalError, validationError } from '../payroll/payroll.helpers';
 import {
   assertInAuthoritySet,
   authoritySetFor,
@@ -78,7 +78,7 @@ export async function assertMayEditPay(
   tenantId: string,
   caller: AuthorityCaller,
   subjectId: string,
-  opts: { allowOwner?: boolean } = {},
+  opts: { allowOwner?: boolean; requireActive?: boolean } = {},
 ): Promise<void> {
   const tree = await loadTree(src, tenantId);
   // The owner is not tracked or paid: no pay/attendance write may target them.
@@ -91,8 +91,20 @@ export async function assertMayEditPay(
       message: 'The owner is not tracked for attendance, leave or pay',
     });
   }
-  if (caller.platformAdmin) return;
-  assertInAuthoritySet(authoritySetFor(tree, subjectId), caller);
+  // Pay targets are active members only (owner decision): a removed,
+  // deactivated or invited subject is refused with the extras path's copy.
+  // Checked after authority so an out-of-authority caller learns nothing
+  // about the subject's status (403 first).
+  const requireActive = () => {
+    const subject = tree.get(subjectId.toLowerCase());
+    if (opts.requireActive && subject && subject.status !== 'active') {
+      throw validationError('This person is not an active employee.');
+    }
+  };
+  if (!caller.platformAdmin) {
+    assertInAuthoritySet(authoritySetFor(tree, subjectId), caller);
+  }
+  requireActive();
 }
 
 /** Attendance/leave-balance writes: same rule, named for the write-only call sites. */

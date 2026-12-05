@@ -629,6 +629,9 @@ export async function listLeaveRequests(
     /** Row scope for a manager's team list: only these employees. Admins pass
      *  nothing and read the whole company (24-2/CAP-2). */
     employeeIds?: string[];
+    /** (employee, filer) pairs the caller may not see: an admin/viewer
+     *  subject's request is visible to its resolved approvers only. */
+    hiddenPairs?: { employeeIds: string[]; createdBy: string[] };
     /** Free-text needle over the person's name, their employee code and
      *  the request's reason — one case-insensitive contains, one param
      *  reused across all three columns (owner list only). */
@@ -650,6 +653,12 @@ export async function listLeaveRequests(
   if (input.employeeIds?.length) {
     params.push(input.employeeIds);
     conditions.push(`r.employee_id = any($${params.length}::uuid[])`);
+  }
+  if (input.hiddenPairs?.employeeIds.length) {
+    params.push(input.hiddenPairs.employeeIds, input.hiddenPairs.createdBy);
+    conditions.push(
+      `not exists (select 1 from unnest($${params.length - 1}::uuid[], $${params.length}::uuid[]) h(e, c) where h.e = r.employee_id and h.c = r.created_by)`,
+    );
   }
   if (input.status) {
     params.push(input.status);
@@ -732,8 +741,12 @@ export async function countActiveEmployees(
 export async function countLeaveRequestsByStatus(
   tx: PoolClient,
   tenantId: string,
+  hiddenPairs?: { employeeIds: string[]; createdBy: string[] },
 ): Promise<Record<DerivedLeaveStatus, number>> {
   const statusCase = derivedStatusSql();
+  const hide = hiddenPairs?.employeeIds.length
+    ? `and not exists (select 1 from unnest($2::uuid[], $3::uuid[]) h(e, c) where h.e = r.employee_id and h.c = r.created_by)`
+    : '';
   const result = await tx.query<{
     derived_status: DerivedLeaveStatus;
     n: string;
@@ -746,9 +759,11 @@ export async function countLeaveRequestsByStatus(
        where tenant_id = $1::uuid
        group by leave_request_id
      ) s on s.leave_request_id = r.id
-     where r.tenant_id = $1::uuid
+     where r.tenant_id = $1::uuid ${hide}
      group by s.derived_status`,
-    [tenantId],
+    hide
+      ? [tenantId, hiddenPairs!.employeeIds, hiddenPairs!.createdBy]
+      : [tenantId],
   );
   const counts: Record<DerivedLeaveStatus, number> = {
     pending: 0,

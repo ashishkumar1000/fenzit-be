@@ -165,7 +165,9 @@ export class SalaryStructuresService {
       tenantId,
       memberUserId,
     );
-    await assertMayEditPay(admin, tenantId, user, memberUserId);
+    await assertMayEditPay(admin, tenantId, user, memberUserId, {
+      requireActive: true,
+    });
     const library = await this.readLibrary(admin, tenantId);
 
     const storedJson: StoredLine[] = this.validateAndNormaliseLines(
