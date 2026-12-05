@@ -98,7 +98,7 @@ describe('statement contracts', () => {
     tx.query.mockResolvedValueOnce({ rows: [{ n: '7' }], rowCount: 1 });
     await expect(countActiveEmployees(tx, TENANT)).resolves.toBe(7);
     const [sql, params] = tx.query.mock.calls[0];
-    expect(sql).toContain("role = 'employee'");
+    expect(sql).toContain('not is_owner');
     expect(sql).toContain("status = 'active'");
     expect(sql).toContain('tenant_id = $1::uuid');
     expect(params).toEqual([TENANT]);
@@ -330,7 +330,7 @@ describe('statement contracts', () => {
       end: '2026-11-28',
     });
     const sql = tx.query.mock.calls[0][0] as string;
-    expect(sql).toContain("m.role = 'employee'");
+    expect(sql).toContain('not m.is_owner');
     expect(sql).toContain("m.status = 'active'");
     expect(sql).toContain('m.user_id <> $2::uuid');
     expect(sql).toContain('a.valid @> $3::date');
@@ -369,7 +369,7 @@ describe('statement contracts', () => {
     expect(sql).not.toContain('attendance_office_assignments');
     expect(sql).not.toContain('a.valid');
     expect(sql).not.toContain('a.office_id =');
-    expect(sql).toContain("m.role = 'employee'");
+    expect(sql).toContain('not m.is_owner');
     expect(sql).toContain('d.tenant_id = $1::uuid');
     expect(sql).toContain('d.state = any($3::text[])');
     expect(sql).toContain('d.leave_date between $4::date and $5::date');

@@ -126,6 +126,13 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, ReadonlySet<Permission>>> =
       // 24-4: the tenant-wide owner surfaces; outside ADMIN_PERMISSIONS so
       // staff (platform admins) do not inherit a company's queue/report.
       'job.reports',
+      // Plan 28-20: every active non-owner admin is tracked and paid. The
+      // owner holds these through the role but is refused ATTENDANCE_NOT_TRACKED by the
+      // permissions guard. Platform admin inherits none (outside ADMIN_PERMISSIONS).
+      'attendance.own',
+      'leave.own',
+      'leave.read_team',
+      'payroll.own',
     ]),
     [Role.EMPLOYEE]: new Set<Permission>([
       'job.read_own',
@@ -161,6 +168,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, ReadonlySet<Permission>>> =
       // still refuses anyone outside the resolved set.
       'leave.approve',
       'job.approve',
+      // Plan 28-20: a viewer is tracked and paid like an employee, but never
+      // files leave on behalf of others (no leave.create_on_behalf).
+      'attendance.own',
+      'leave.own',
+      'payroll.own',
     ]),
   };
 

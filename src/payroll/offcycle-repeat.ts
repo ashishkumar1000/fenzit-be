@@ -34,7 +34,7 @@ export function employeeLeftOn(
 /** The membership facts the salary run checks before paying a line. */
 export interface RunFacts {
   name: string | null;
-  role: string;
+  isOwner: boolean;
   status: string;
   exitDate: string | null;
   joinDate: string | null;
@@ -54,7 +54,7 @@ export function runSkipReason(
 ): string | null {
   if (status !== 'staged' || facts === null) return null;
   const who = facts.name?.trim() || 'This employee';
-  if (facts.role !== 'employee' || facts.status !== 'active') {
+  if (facts.isOwner || facts.status !== 'active') {
     return `${who} is no longer an active employee.`;
   }
   if (facts.joinDate === null) {

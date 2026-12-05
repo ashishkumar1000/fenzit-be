@@ -27,9 +27,11 @@ import {
 } from './leave.constants';
 import {
   decisionFor,
+  hasLeaveOverride,
   loadApprovalTree,
-  resolveApproversWithTree,
-  type ApproverSet,
+  mayFileOnBehalf,
+  resolveLeaveRouteWithTree,
+  type LeaveRoute,
   type DecisionView,
 } from './approval-routing';
 import {
@@ -152,6 +154,18 @@ export class LeaveReadService {
           };
         }
       }
+      // Plan 28-20: an admin/viewer target is previewed only by the nearest
+      // active manager or the owner.
+      const tree = await loadApprovalTree(tx, tenantId);
+      if (
+        !mayFileOnBehalf(tree, employeeId, owner.userId, owner.platformAdmin)
+      ) {
+        return {
+          ok: false,
+          errorCode: ErrorCode.ATTENDANCE_EMPLOYEE_NOT_FOUND,
+          message: 'Employee not found in your company',
+        };
+      }
       return this.previewApplyTransact(tx, tenantId, employeeId, dto);
     });
   }
@@ -209,6 +223,7 @@ export class LeaveReadService {
         scope: ME_LIST_SCOPE,
         callerId: user.userId,
         callerIsAdmin: user.role === Role.COMPANY_ADMIN || user.platformAdmin,
+        callerIsPlatform: user.platformAdmin,
       }),
     );
   }
@@ -261,6 +276,7 @@ export class LeaveReadService {
         scope: OWNER_LIST_SCOPE,
         callerId: owner.userId,
         callerIsAdmin: owner.role === Role.COMPANY_ADMIN || owner.platformAdmin,
+        callerIsPlatform: owner.platformAdmin,
       });
     });
   }
@@ -651,7 +667,7 @@ export class LeaveReadService {
 
   /**
    * 24-5/CAP-5 — one decision answer per list row. The walk is the same
-   * `resolveApproversWithTree` the decide POST runs (requester = the
+   * `resolveLeaveRouteWithTree` the decide POST runs (requester = the
    * employee, actor = who filed it, so an on-behalf filing routes up from
    * the subject), and it is computed once per distinct (employee, actor)
    * pair rather than once per row. Only the tenant's live members take part;
@@ -662,7 +678,11 @@ export class LeaveReadService {
     tx: PoolClient,
     tenantId: string,
     rows: LeaveListRow[],
-    caller: { callerId: string; callerIsAdmin: boolean },
+    caller: {
+      callerId: string;
+      callerIsAdmin: boolean;
+      callerIsPlatform: boolean;
+    },
   ): Promise<Map<string, DecisionView>> {
     const decisions = new Map<string, DecisionView>();
     const pending = rows.filter((row) => row.derived_status === 'pending');
@@ -674,17 +694,27 @@ export class LeaveReadService {
     if (pending.length === 0) return decisions;
 
     const tree = await loadApprovalTree(tx, tenantId);
-    const sets = new Map<string, ApproverSet>();
+    const routes = new Map<string, LeaveRoute>();
     for (const row of pending) {
       const key = `${row.employee_id}|${row.created_by}`;
-      let set = sets.get(key);
-      if (!set) {
-        set = resolveApproversWithTree(tree, row.employee_id, row.created_by);
-        sets.set(key, set);
+      let route = routes.get(key);
+      if (!route) {
+        route = resolveLeaveRouteWithTree(
+          tree,
+          row.employee_id,
+          row.created_by,
+        );
+        routes.set(key, route);
       }
+      const override = hasLeaveOverride(
+        route,
+        caller.callerId,
+        caller.callerIsAdmin,
+        caller.callerIsPlatform,
+      );
       decisions.set(
         row.id,
-        decisionFor(set, caller.callerId, caller.callerIsAdmin, true),
+        decisionFor(route.set, caller.callerId, override, true),
       );
     }
     return decisions;
@@ -707,6 +737,7 @@ export class LeaveReadService {
       /** 24-5: the reader, for the per-row decision answer. */
       callerId: string;
       callerIsAdmin: boolean;
+      callerIsPlatform: boolean;
     },
   ): Promise<{
     data: LeaveRequestView[];
@@ -787,6 +818,7 @@ export class LeaveReadService {
     const decisions = await this.readPageDecisions(tx, tenantId, pageRows, {
       callerId: input.callerId,
       callerIsAdmin: input.callerIsAdmin,
+      callerIsPlatform: input.callerIsPlatform,
     });
     const data: LeaveRequestView[] = [];
     for (const row of pageRows) {

@@ -74,7 +74,7 @@ describe('summaryOf', () => {
 describe('runSkipReason', () => {
   const facts = (o: Partial<RunFacts> = {}): RunFacts => ({
     name: 'Asha Kumar',
-    role: 'employee',
+    isOwner: false,
     status: 'active',
     exitDate: null,
     joinDate: '2026-01-01',
@@ -83,8 +83,8 @@ describe('runSkipReason', () => {
 
   it.each([
     [
-      'not an active employee (role)',
-      facts({ role: 'manager' }),
+      'not an active employee (the owner)',
+      facts({ isOwner: true }),
       'Asha Kumar is no longer an active employee.',
     ],
     [

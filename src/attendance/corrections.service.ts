@@ -1,3 +1,4 @@
+import { assertSubjectWritable } from '../members/write-guard';
 import { Injectable, Logger } from '@nestjs/common';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { ErrorCode } from '../common/enums/error-code.enum';
@@ -164,6 +165,7 @@ export class CorrectionsService {
       }
       // Parked access: no correction lands for a deactivated member.
       await assertEmployeeNotDeactivated(tx, tenantId, employeeId);
+      await assertSubjectWritable(tx, tenantId, owner, employeeId);
       const note = rawNote.trim();
       if (CONTROL_CHARS.test(note)) {
         throw unprocessable(
@@ -288,6 +290,7 @@ export class CorrectionsService {
       }
       // Parked access: not even a removal is written for a deactivated member.
       await assertEmployeeNotDeactivated(tx, tenantId, employeeId);
+      await assertSubjectWritable(tx, tenantId, owner, employeeId);
       await this.lockEmployee(tx, employeeId);
       const row = await this.dayRow(tx, tenantId, employeeId, workDate);
 
@@ -350,6 +353,7 @@ export class CorrectionsService {
       }
       // Parked access: an ack is a write too — refused for a deactivated member.
       await assertEmployeeNotDeactivated(tx, tenantId, employeeId);
+      await assertSubjectWritable(tx, tenantId, owner, employeeId);
       // The AD-5 lock — ack serialises against a concurrent put/remove on
       // the same employee like every other write path.
       await this.lockEmployee(tx, employeeId);

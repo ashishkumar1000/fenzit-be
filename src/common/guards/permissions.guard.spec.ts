@@ -141,7 +141,6 @@ describe('PermissionsGuard', () => {
 
     it('refuses a company admin on an employee-only permission', () => {
       refuses(userWith(Role.COMPANY_ADMIN), { can: ['job.advance'] });
-      refuses(userWith(Role.COMPANY_ADMIN), { can: ['attendance.own'] });
       refuses(userWith(Role.COMPANY_ADMIN), { can: ['job.sync'] });
     });
 
@@ -283,5 +282,28 @@ describe('PermissionsGuard', () => {
         allows(userWith(Role.COMPANY_ADMIN, null), { can: ['audit.read'] }),
       ).toBe(true);
     });
+  });
+});
+
+describe('owner on a route that lists an own permission and another', () => {
+  const owner = (): RequestUser => ({
+    ...userWith(Role.COMPANY_ADMIN),
+    isOwner: true,
+  });
+
+  it.each([
+    [['attendance.own', 'attendance.manage']],
+    [['attendance.manage', 'attendance.own']],
+  ] as Array<[Permission[]]>)(
+    'passes the owner through the non-own permission (%j)',
+    (can) => {
+      expect(allows(owner(), { can })).toBe(true);
+    },
+  );
+
+  it('still refuses the owner on a route that offers only self-service', () => {
+    expect(() => allows(owner(), { can: ['attendance.own'] })).toThrow(
+      ForbiddenException,
+    );
   });
 });

@@ -41,6 +41,8 @@ export interface CompanyMember {
 
 export interface CompanyMemberFilter {
   role?: MembershipRole;
+  /** Leave the company owner out (attendance, leave and payroll never track the owner). */
+  excludeOwner?: boolean;
   userIds?: string[];
   /** Include `removed` members (history views). Default: false. */
   includeRemoved?: boolean;
@@ -102,6 +104,7 @@ export async function listCompanyMembers(
     .order('created_at', { ascending: true });
 
   if (filter.role) qb = qb.eq('role', filter.role);
+  if (filter.excludeOwner) qb = qb.eq('is_owner', false);
   if (filter.userIds) qb = qb.in('user_id', filter.userIds);
   if (!filter.includeRemoved) qb = qb.neq('status', 'removed');
 

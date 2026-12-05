@@ -130,23 +130,11 @@ export function checkRowFields(
           : `"${officeName}" is not a company office. Please select an office from the list.`,
       );
     } else officeId = hit.id;
-    if (officeId !== null && roleValue !== Role.EMPLOYEE) {
-      error(
-        'office',
-        'Only employees need an office. Leave this field empty for Admin or Viewer.',
-      );
-    }
   }
 
   const skillIds = resolveSkills(cleanText(v.skills), snapshot, error);
 
   const reportsToRaw = cleanText(v.reportsTo);
-  if (reportsToRaw !== '' && roleValue === Role.COMPANY_ADMIN) {
-    error(
-      'reportsTo',
-      'An Admin cannot have a manager. Please leave the Manager field empty.',
-    );
-  }
 
   const employeeCode = cleanText(v.employeeCode);
   if (employeeCode.length > 50)

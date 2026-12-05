@@ -17,6 +17,13 @@ import { pushCopyForEvent } from '../push/push-copy';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('./write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+  canEditPayFlags: jest.fn().mockResolvedValue(new Map()),
+}));
+
 type DbResult = { data: unknown; error: unknown };
 
 /** A query builder that records every filter and resolves to `result`. */
@@ -150,10 +157,19 @@ function buildMembershipWrite(
   } = {},
 ) {
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
+  // Plan 28-20 decision G: every membership mutation reads the approval tree
+  // once up front for the authority gate. An empty tree has no tracked
+  // subject, so the gate passes and `approvalTrees` keeps its before/after.
+  let gateTreeRead = false;
   const tx = {
     query: jest.fn((sql: string, params?: unknown[]) => {
       queries.push({ sql, params });
       if (sql.includes('attendance_lock_tenant')) return { rows: [] };
+      if (sql.includes('and is_owner')) return { rows: [], rowCount: 0 };
+      if (sql.includes('m.role::text') && !gateTreeRead) {
+        gateTreeRead = true;
+        return { rows: [] };
+      }
       if (sql.includes('as is_company_admin')) {
         return {
           rows:
@@ -514,6 +530,7 @@ describe('MembersService', () => {
         [
           'avatarUrl',
           'canCreateJobs',
+          'canEditPay',
           'chain',
           'countryCode',
           'createdAt',
@@ -583,7 +600,8 @@ describe('MembersService', () => {
       const update = queries.find((q) =>
         q.sql.includes('update public.memberships'),
       );
-      expect(update?.params).toEqual(['membership-1', 'viewer', false]);
+      // A member with no pointer gets the default manager in the same write.
+      expect(update?.params).toEqual(['membership-1', 'viewer', 'u-owner']);
       const audit = queries.find((q) =>
         q.sql.includes('insert into public.audit_log'),
       );
@@ -594,7 +612,7 @@ describe('MembersService', () => {
       ]);
     });
 
-    it('promotion to admin clears the member’s own pointer in the same write (D1)', async () => {
+    it('promotion to admin keeps the member’s own pointer — admins are tracked now (28-20)', async () => {
       const { tx, queries } = buildMembershipWrite({
         member: membershipRow({ role: 'viewer', manager_id: 'boss-1' }),
       });
@@ -609,11 +627,11 @@ describe('MembersService', () => {
       const update = queries.find((q) =>
         q.sql.includes('update public.memberships'),
       );
-      expect(update?.params).toEqual(['membership-1', 'company_admin', true]);
+      expect(update?.params).toEqual(['membership-1', 'company_admin', null]);
       const audit = queries.find((q) =>
         q.sql.includes('insert into public.audit_log'),
       );
-      expect(String(audit?.params?.[4])).toContain('cleared_manager_id');
+      expect(String(audit?.params?.[4])).not.toContain('cleared_manager_id');
     });
 
     it('24-3: demoting an admin removes them from every fallback-routed pending request', async () => {
@@ -1313,9 +1331,9 @@ describe('MembersService', () => {
       expect(update?.params).toEqual(['membership-1', 'owner-1']);
     });
 
-    it('refuses to assign a manager to an admin — 409 MEMBER_IS_ADMIN', async () => {
+    it('refuses to assign a manager to the owner — 409 MEMBER_IS_ADMIN', async () => {
       const { tx } = buildMembershipWrite({
-        member: membershipRow({ role: 'company_admin' }),
+        member: membershipRow({ role: 'company_admin', is_owner: true }),
         manager: managerRow(),
       });
       const { service } = build({ tx });
@@ -1419,7 +1437,7 @@ describe('MembersService', () => {
       }
     });
 
-    it('lets an admin clear a stray pointer, but never assign one', async () => {
+    it('a cleared admin pointer falls back to the default manager (28-20)', async () => {
       const { tx, queries } = buildMembershipWrite({
         member: membershipRow({ role: 'company_admin', manager_id: 'mgr-1' }),
       });
@@ -1433,7 +1451,7 @@ describe('MembersService', () => {
       const update = queries.find((q) =>
         q.sql.includes('update public.memberships'),
       );
-      expect(update?.params).toEqual(['membership-1', null]);
+      expect(update?.params).toEqual(['membership-1', 'u-owner']);
     });
 
     it('matches the default manager when a clear lands on the person already in place', async () => {
@@ -2494,10 +2512,24 @@ describe('MembersService', () => {
       } = {},
     ) {
       const queries: { sql: string; params?: unknown[] }[] = [];
+      // Decision G: the authority gate reads the tree first (empty = passes).
+      let gateTreeRead = false;
       const tx = {
         query: jest.fn((sql: string, params?: unknown[]) => {
           queries.push({ sql, params });
           if (sql.includes('attendance_lock_tenant')) return { rows: [] };
+          if (sql.includes('m.role::text') && !gateTreeRead) {
+            gateTreeRead = true;
+            return { rows: [] };
+          }
+          if (
+            sql.includes('with recursive live') &&
+            sql.includes('subtree_depth')
+          ) {
+            return {
+              rows: [{ cycle: false, manager_ancestors: 0, subtree_depth: 0 }],
+            };
+          }
           if (sql.includes('with recursive down')) {
             return {
               rows: (opts.subtreeIds ?? []).map((user_id) => ({ user_id })),

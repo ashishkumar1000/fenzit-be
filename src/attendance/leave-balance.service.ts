@@ -1,3 +1,4 @@
+import { assertSubjectWritable } from '../members/write-guard';
 import {
   Injectable,
   ForbiddenException,
@@ -449,6 +450,7 @@ export class LeaveBalanceService {
       // Parked access: a deactivated member's balance stays viewable but no
       // new credit lands for them.
       await assertEmployeeNotDeactivated(tx, tenantId, dto.userId);
+      await assertSubjectWritable(tx, tenantId, user, dto.userId);
       await tx.query('select public.attendance_lock_employee($1)', [
         dto.userId,
       ]);

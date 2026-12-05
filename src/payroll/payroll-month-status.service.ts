@@ -303,7 +303,7 @@ export class PayrollMonthStatusService {
            join public.memberships m
              on m.user_id = r.employee_id
             and m.tenant_id = r.tenant_id
-            and m.role = 'employee'
+            and not m.is_owner
             and m.status = 'active'
            left join public.attendance_day_overrides o
              on o.tenant_id = r.tenant_id

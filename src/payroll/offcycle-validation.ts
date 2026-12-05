@@ -89,14 +89,14 @@ export async function loadActiveEmployee(
   const { data, error } = await admin
     .from('memberships')
     .select(
-      'id, user_id, role, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
+      'id, user_id, is_owner, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
     )
     .eq('id', membershipId)
     .eq('tenant_id', tenantId)
     .maybeSingle<{
       id: string;
       user_id: string;
-      role: string;
+      is_owner: boolean;
       status: string;
       join_date: string | null;
       exit_date: string | null;
@@ -109,7 +109,10 @@ export async function loadActiveEmployee(
   if (!data) throw validationError('This person is not an active employee.');
   const name = data.users?.name ?? null;
   const who = name ?? 'This employee';
-  if (data.role !== 'employee' || data.status !== 'active') {
+  if (data.is_owner) {
+    throw validationError('The owner is not paid through payroll.');
+  }
+  if (data.status !== 'active') {
     throw validationError(`${who} is not an active employee.`);
   }
 
@@ -139,7 +142,7 @@ export async function loadActiveEmployee(
     userId: data.user_id,
     name,
     exitDate: data.exit_date ?? null,
-    role: data.role,
+    isOwner: false,
     status: data.status,
     joinDate: data.join_date ?? null,
   };

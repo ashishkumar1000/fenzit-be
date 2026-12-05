@@ -135,7 +135,7 @@ async function maybeAlertFakeLocation(
     ctx.timezone,
   );
   if (count < FAKE_LOCATION_ALERT_THRESHOLD) return;
-  const adminIds = await readCompanyAdminIds(tx, ctx.tenantId);
+  const adminIds = await readCompanyAdminIds(tx, ctx.tenantId, ctx.employeeId);
   if (adminIds.length === 0) {
     logger.error('Fake-location alert: company has no active admin', {
       tenantId: ctx.tenantId,

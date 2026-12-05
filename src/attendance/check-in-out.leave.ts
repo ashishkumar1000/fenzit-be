@@ -54,7 +54,11 @@ export async function autoCancelLeaveForCheckIn(
     );
     return;
   }
-  const adminIds = await readCompanyAdminIds(tx, input.tenantId);
+  const adminIds = await readCompanyAdminIds(
+    tx,
+    input.tenantId,
+    input.employeeId,
+  );
   const employeeName = await readEmployeeName(
     tx,
     input.tenantId,

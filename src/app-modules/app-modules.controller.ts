@@ -19,7 +19,6 @@ import {
 import { AnyMember } from '../common/decorators/any-member.decorator';
 import { Can } from '../common/decorators/can.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { Role } from '../common/enums/role.enum';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { AppModulesService } from './app-modules.service';
 import {
@@ -53,7 +52,7 @@ export class AppModulesController {
     // the same answer GET /users/me gives. Without this the app's foreground
     // refresh would pull the company values over the owner's boot map and
     // hide a surface they had a moment earlier.
-    if (user.role === Role.COMPANY_ADMIN) {
+    if (user.isOwner === true) {
       const modules = emptyAppModuleMap();
       for (const key of APP_MODULE_KEYS) modules[key] = true;
       return { modules };

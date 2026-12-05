@@ -109,6 +109,21 @@ function happyRouter(
     if (sql.includes('attendance_lock')) return { rows: [], rowCount: 0 };
     if (sql.includes('select now() as now'))
       return { rows: [{ now: new Date() }], rowCount: 1 };
+    // Plan 28-20: the subject is an employee, so the recipients stay every admin.
+    if (sql.includes('m.manager_id') && sql.includes('u.disabled'))
+      return {
+        rows: [
+          {
+            user_id: tech.userId,
+            manager_id: null,
+            role: 'employee',
+            is_owner: false,
+            status: 'active',
+            disabled: false,
+          },
+        ],
+        rowCount: 1,
+      };
     // Every active company admin is an alert recipient (decision 36).
     if (sql.includes("m.role = 'company_admin'"))
       return {

@@ -417,6 +417,8 @@ export interface UserAccessResponse {
   role: Role | null;
   tenant: { id: string } | null;
   platformAdmin: boolean;
+  /** Plan 28-20: the owner is not tracked (no self attendance, leave or pay screens). */
+  isOwner: boolean;
 }
 
 export type UserProfileResponse =
@@ -522,6 +524,7 @@ export class UsersService {
       role: user.role,
       tenant: user.tenantId ? { id: user.tenantId } : null,
       platformAdmin: user.platformAdmin,
+      isOwner: user.isOwner === true,
     };
   }
 
@@ -811,7 +814,7 @@ export class UsersService {
         }
       }
     }
-    if (user.role === Role.COMPANY_ADMIN) {
+    if (user.isOwner === true) {
       for (const key of APP_MODULE_KEYS) appModules[key] = true;
     }
 

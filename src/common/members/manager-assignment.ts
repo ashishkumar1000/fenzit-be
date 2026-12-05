@@ -30,6 +30,20 @@ export async function assertManagerAssignable(
     });
   }
 
+  // The owner sits at the top and is never anyone's report.
+  const ownerRes = await tx.query(
+    `select 1 from public.memberships
+      where user_id = $1 and tenant_id = $2 and is_owner`,
+    [memberUserId, tenantId],
+  );
+  if ((ownerRes.rowCount ?? 0) > 0) {
+    throw new ConflictException({
+      error_code: ErrorCode.MEMBER_IS_ADMIN,
+      message:
+        'The owner sits at the top of the team and cannot report to anyone',
+    });
+  }
+
   // No status filter: the row is read whatever its state so a `removed` or
   // invited manager can be told apart from a foreign id (which is 404).
   // `for share` keeps a concurrent disable or removal from landing between the

@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { ErrorCode } from '../common/enums/error-code.enum';
@@ -164,6 +165,7 @@ export class SalaryStructuresService {
       tenantId,
       memberUserId,
     );
+    await assertMayEditPay(admin, tenantId, user, memberUserId);
     const library = await this.readLibrary(admin, tenantId);
 
     const storedJson: StoredLine[] = this.validateAndNormaliseLines(

@@ -49,6 +49,7 @@ import {
 } from './leave.repository';
 import { assertBalanceForApply } from './leave-balance.service';
 import type { AccrualTypeConfig } from './leave-balance.math';
+import { assertTrackedSelf } from '../common/guards/tracked-self';
 import { findActiveOverrideDates } from './corrections.repository';
 import { assertPayrollDatesEditable } from './payroll-date-gate';
 import {
@@ -66,8 +67,11 @@ import {
 import { ApplyLeaveDto, OnBehalfLeaveDto } from './dto/leave.dto';
 import {
   approverRecipients,
+  hasLeaveOverride,
+  loadApprovalTree,
   mayDecide,
-  resolveApprovers,
+  mayFileOnBehalf,
+  resolveLeaveRoute,
 } from './approval-routing';
 
 /**
@@ -93,6 +97,7 @@ export class LeaveService {
     requestId: string,
   ): Promise<LeaveRequestView> {
     const tenantId = requireTenant(user);
+    assertTrackedSelf(user);
     return this.pg.withTransaction((tx) =>
       this.applyTransact(tx, {
         tenantId,
@@ -102,6 +107,7 @@ export class LeaveService {
         requestId,
         onBehalf: false,
         callerIsAdmin: user.role === Role.COMPANY_ADMIN || user.platformAdmin,
+        callerIsPlatform: user.platformAdmin,
       }),
     );
   }
@@ -122,6 +128,7 @@ export class LeaveService {
         requestId,
         onBehalf: true,
         callerIsAdmin: owner.role === Role.COMPANY_ADMIN || owner.platformAdmin,
+        callerIsPlatform: owner.platformAdmin,
       }),
     );
   }
@@ -144,6 +151,7 @@ export class LeaveService {
         tenantId,
         owner.userId,
         owner.role === Role.COMPANY_ADMIN || owner.platformAdmin,
+        owner.platformAdmin,
         leaveRequestId,
         {
           sourceStates: PENDING_SOURCE_STATES,
@@ -170,6 +178,7 @@ export class LeaveService {
         tenantId,
         owner.userId,
         owner.role === Role.COMPANY_ADMIN || owner.platformAdmin,
+        owner.platformAdmin,
         leaveRequestId,
         {
           sourceStates: PENDING_SOURCE_STATES,
@@ -196,6 +205,7 @@ export class LeaveService {
         tenantId,
         owner.userId,
         owner.role === Role.COMPANY_ADMIN || owner.platformAdmin,
+        owner.platformAdmin,
         leaveRequestId,
         {
           sourceStates: REVOKE_SOURCE_STATES,
@@ -230,6 +240,7 @@ export class LeaveService {
       onBehalf: boolean;
       /** The filer is an admin: an on-behalf filing stays created-decided. */
       callerIsAdmin: boolean;
+      callerIsPlatform: boolean;
     },
   ): Promise<LeaveRequestView> {
     // UUID case is not significant but array/Map lookups are: normalise once.
@@ -275,11 +286,24 @@ export class LeaveService {
       const member = await tx.query<{ status: string }>(
         `select m.status from public.memberships m
           where m.tenant_id = $1::uuid and m.user_id = $2::uuid
-            and m.role = 'employee' and m.status <> 'removed'`,
+            and not m.is_owner and m.status <> 'removed'`,
         [input.tenantId, employeeId],
       );
       const row = member.rows[0];
       if (!row) throw leaveEmployeeNotFound();
+      // Plan 28-20: an admin/viewer target is filed for only by the nearest
+      // active manager or the owner; anyone else gets the same 404.
+      const tree = await loadApprovalTree(tx, input.tenantId);
+      if (
+        !mayFileOnBehalf(
+          tree,
+          employeeId,
+          input.callerId,
+          input.callerIsPlatform,
+        )
+      ) {
+        throw leaveEmployeeNotFound();
+      }
       if (row.status === 'deactivated') {
         throw new ConflictException({
           error_code: ErrorCode.MEMBERSHIP_STATE,
@@ -425,10 +449,21 @@ export class LeaveService {
     // An ADMIN's on-behalf filing keeps its created-decided behaviour and
     // asks nobody, so the walk is skipped entirely — it would otherwise record
     // approvers who never had the request (and warn on a lone admin).
-    const createdDecided = input.onBehalf && input.callerIsAdmin;
+    // Never for the caller's own request: nobody decides what they file for themself.
+    const createdDecided =
+      input.onBehalf &&
+      input.callerIsAdmin &&
+      employeeId !== input.callerId.toLowerCase();
     const approvers = createdDecided
       ? null
-      : await resolveApprovers(tx, input.tenantId, employeeId, input.callerId);
+      : (
+          await resolveLeaveRoute(
+            tx,
+            input.tenantId,
+            employeeId,
+            input.callerId,
+          )
+        ).set;
     const recipients = approvers === null ? [] : approverRecipients(approvers);
     if (approvers?.kind === 'unresolved') {
       // Ownerless company or a corrupt tree: the request stays pending and
@@ -495,6 +530,7 @@ export class LeaveService {
     tenantId: string,
     actorId: string,
     callerIsAdmin: boolean,
+    callerIsPlatform: boolean,
     leaveRequestId: string,
     config: {
       sourceStates: LeaveDayState[];
@@ -548,17 +584,18 @@ export class LeaveService {
     // 24-3/CAP-3: the decision right, under the same locks as the write. The
     // actor of the filing is the requester for a self-filing and the manager
     // for an on-behalf one, so an on-behalf filer never decides their own.
-    const approvers = await resolveApprovers(
+    const route = await resolveLeaveRoute(
       tx,
       tenantId,
       request.employee_id,
       request.created_by,
     );
+    const approvers = route.set;
     // The admin override is checked FIRST: approval-routing.md says any active
     // admin may act "regardless of the walk's outcome". That matters for an
     // admin's own on-behalf filing — the creator is the actor, so the walk can
     // resolve to nothing, yet the admin must still be able to revoke it.
-    if (!callerIsAdmin) {
+    if (!hasLeaveOverride(route, actorId, callerIsAdmin, callerIsPlatform)) {
       if (approvers.kind === 'unresolved') {
         throw new ConflictException({
           error_code: ErrorCode.APPROVER_UNRESOLVED,
@@ -700,7 +737,7 @@ export class LeaveService {
       cause: 'employee_cancel',
       actorId: employeeId,
       reason: null,
-      notification: await this.ownerNotification(tx, tenantId, {
+      notification: await this.ownerNotification(tx, tenantId, employeeId, {
         payload: {
           employeeName: await readEmployeeName(tx, tenantId, employeeId),
           startDate: request.start_date,
@@ -841,13 +878,14 @@ export class LeaveService {
     );
   }
 
-  /** Admin-facing notification bundle (recipients = every active company admin). */
+  /** Admin-facing notification bundle (recipients = every active admin for an employee; set member + owner for an admin/viewer). */
   private async ownerNotification(
     tx: PoolClient,
     tenantId: string,
+    subjectId: string,
     input: { payload: Record<string, unknown> },
   ): Promise<{ recipientIds: string[]; payload: Record<string, unknown> }> {
-    const adminIds = await readCompanyAdminIds(tx, tenantId);
+    const adminIds = await readCompanyAdminIds(tx, tenantId, subjectId);
     if (adminIds.length === 0) {
       this.logger.error('Leave notification: company has no active admin', {
         tenantId,

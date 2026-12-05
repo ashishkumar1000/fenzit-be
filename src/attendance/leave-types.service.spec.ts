@@ -5,6 +5,12 @@ import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { LeaveTypesService } from './leave-types.service';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('../members/write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+}));
+
 /**
  * The catalog service talks to the leave_types table plus the audit rpc
  * (23-13: the FIXED catalog — create/delete retired, the owner PATCHes

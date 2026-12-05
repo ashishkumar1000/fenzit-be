@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
@@ -106,6 +107,7 @@ export class PayrollPfExclusionService {
       tenantId,
       targetUserId,
     );
+    await assertMayEditPay(admin, tenantId, user, targetUserId);
 
     // The never-member rule: an ever-member is covered at any wage.
     if (

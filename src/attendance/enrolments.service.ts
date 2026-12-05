@@ -1,3 +1,4 @@
+import { assertSubjectWritable } from '../members/write-guard';
 import {
   ConflictException,
   HttpException,
@@ -10,7 +11,6 @@ import type { PoolClient } from 'pg';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { ErrorCode } from '../common/enums/error-code.enum';
-import { Role } from '../common/enums/role.enum';
 import { listCompanyMembers } from '../common/members/company-members';
 import {
   avatarUrlFor,
@@ -84,9 +84,9 @@ export class EnrolmentsService {
   ) {}
 
   /**
-   * GET /attendance/enrolments — the owner roster: every technician's
+   * GET /attendance/enrolments — the owner roster: every tracked member's
    * access state from the view, joined with display names (owners are
-   * never enrolled, so the view is read for the tenant's technicians only).
+   * never enrolled, so the view is read for the tenant's tracked members only).
    */
   async listEnrolments(
     user: RequestUser,
@@ -98,7 +98,7 @@ export class EnrolmentsService {
     try {
       members = await listCompanyMembers(admin, tenantId, {
         withJobSettings: false,
-        role: Role.EMPLOYEE,
+        excludeOwner: true,
       });
     } catch (error) {
       this.logger.error('Failed to list tenant technicians:', { error });
@@ -172,6 +172,7 @@ export class EnrolmentsService {
   ): Promise<AccessStateResponse> {
     const tenantId = requireTenant(user);
     return this.inTransaction(async (tx) => {
+      await assertSubjectWritable(tx, tenantId, user, employeeId);
       await this.enrolInTx(tx, tenantId, employeeId, dto);
       return toAccessStateResponse(
         await readAccessState(tx, tenantId, employeeId),
@@ -236,6 +237,7 @@ export class EnrolmentsService {
   ): Promise<AccessStateResponse> {
     const tenantId = requireTenant(user);
     return this.inTransaction(async (tx) => {
+      await assertSubjectWritable(tx, tenantId, user, employeeId);
       const today = await this.openLifecycle(tx, tenantId, employeeId);
       let effectiveFrom =
         dto.effectiveFrom && dto.effectiveFrom > today
@@ -299,6 +301,7 @@ export class EnrolmentsService {
   ): Promise<AccessStateResponse> {
     const tenantId = requireTenant(user);
     return this.inTransaction(async (tx) => {
+      await assertSubjectWritable(tx, tenantId, user, employeeId);
       const today = await this.openLifecycle(tx, tenantId, employeeId);
       const effectiveFrom =
         query.effectiveFrom && query.effectiveFrom > today

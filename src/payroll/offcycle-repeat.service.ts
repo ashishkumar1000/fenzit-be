@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
@@ -93,6 +94,7 @@ export class PayrollOffCycleRepeatService {
             [payrollRunAdvisoryKey(tenantId, m)],
           );
         }
+        await assertMayEditPay(tx, tenantId, user, employee.userId);
         const locked = await tx.query<{ month: string }>(
           `select month from public.payroll_month_locks
             where tenant_id = $1::uuid and month = any($2::text[])

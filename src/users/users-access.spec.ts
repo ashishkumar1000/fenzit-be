@@ -37,6 +37,7 @@ describe('UsersService.getMyAccess', () => {
       role: Role.EMPLOYEE,
       tenant: { id: 'tenant-1' },
       platformAdmin: false,
+      isOwner: false,
     });
   });
 
@@ -67,6 +68,7 @@ describe('UsersService.getMyAccess', () => {
       role: null,
       tenant: null,
       platformAdmin: false,
+      isOwner: false,
     });
   });
 
@@ -83,6 +85,7 @@ describe('UsersService.getMyAccess', () => {
       role: Role.PLATFORM_ADMIN,
       tenant: null,
       platformAdmin: true,
+      isOwner: false,
     });
   });
 });

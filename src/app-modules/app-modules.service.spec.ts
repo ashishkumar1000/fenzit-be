@@ -80,7 +80,7 @@ interface Tracked {
 function makeTx(
   opts: {
     lockRowCount?: number;
-    member?: { id: string; role: string; status: string } | null;
+    member?: { id: string; is_owner: boolean; status: string } | null;
     companyEnabled?: boolean | null;
     memberEnabled?: boolean | null;
     auditRowCount?: number;
@@ -252,7 +252,7 @@ describe('AppModulesService.isEnabled / assertEnabled', () => {
     expect((error as ForbiddenException).getResponse()).toEqual({
       error_code: ErrorCode.APP_MODULE_DISABLED,
       message:
-        'Your company owner has turned off Payslips. Please contact them if you need access.',
+        'Your company has turned off Payslips. Please contact them if you need access.',
     });
   });
 
@@ -315,8 +315,8 @@ describe('AppModulesService.getSettings', () => {
           },
           {
             data: [
-              { user_id: 'manager-1', role: 'employee' },
-              { user_id: 'owner-1', role: 'company_admin' },
+              { user_id: 'manager-1', is_owner: false },
+              { user_id: 'owner-1', is_owner: true },
             ],
             error: null,
           },
@@ -409,6 +409,7 @@ describe('AppModulesService.listMembers', () => {
         userId: 'user-3',
         name: 'Owner',
         role: Role.COMPANY_ADMIN,
+        isOwner: true,
       }),
     ]);
   });
@@ -629,7 +630,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('writes an override and one audit row naming the person', async () => {
     const { service, queries } = make({
       tx: {
-        member: { id: 'mem-1', role: 'employee', status: 'active' },
+        member: { id: 'mem-1', is_owner: false, status: 'active' },
         memberEnabled: null,
       },
     });
@@ -664,7 +665,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('clearing an override deletes the row and audits the clear', async () => {
     const { service, queries } = make({
       tx: {
-        member: { id: 'mem-1', role: 'employee', status: 'active' },
+        member: { id: 'mem-1', is_owner: false, status: 'active' },
         memberEnabled: true,
       },
     });
@@ -689,7 +690,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('clearing a value that was never overridden is silent', async () => {
     const { service, queries } = make({
       tx: {
-        member: { id: 'mem-1', role: 'employee', status: 'active' },
+        member: { id: 'mem-1', is_owner: false, status: 'active' },
         memberEnabled: null,
       },
     });
@@ -705,7 +706,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('setting the value it already has is silent', async () => {
     const { service, queries } = make({
       tx: {
-        member: { id: 'mem-1', role: 'employee', status: 'active' },
+        member: { id: 'mem-1', is_owner: false, status: 'active' },
         memberEnabled: false,
       },
     });
@@ -724,7 +725,7 @@ describe('AppModulesService.setMemberModule', () => {
 
   it('a removed membership is a 404 and writes nothing', async () => {
     const { service, queries } = make({
-      tx: { member: { id: 'mem-1', role: 'employee', status: 'removed' } },
+      tx: { member: { id: 'mem-1', is_owner: false, status: 'removed' } },
     });
 
     await expect(
@@ -735,7 +736,7 @@ describe('AppModulesService.setMemberModule', () => {
 
   it('the company owner is refused with NOT_AN_EMPLOYEE and writes nothing', async () => {
     const { service, queries } = make({
-      tx: { member: { id: 'mem-1', role: 'company_admin', status: 'active' } },
+      tx: { member: { id: 'mem-1', is_owner: true, status: 'active' } },
     });
 
     const error = await service
@@ -751,7 +752,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('invited and deactivated people stay configurable', async () => {
     for (const status of ['invited', 'deactivated']) {
       const { service, queries } = make({
-        tx: { member: { id: 'mem-1', role: 'employee', status } },
+        tx: { member: { id: 'mem-1', is_owner: false, status } },
       });
       await expect(
         service.setMemberModule(owner, 'user-1', 'payslips', false),
@@ -767,7 +768,7 @@ describe('AppModulesService.setMemberModule', () => {
   it('a failed audit insert fails the save', async () => {
     const { service } = make({
       tx: {
-        member: { id: 'mem-1', role: 'employee', status: 'active' },
+        member: { id: 'mem-1', is_owner: false, status: 'active' },
         auditRowCount: 0,
       },
     });

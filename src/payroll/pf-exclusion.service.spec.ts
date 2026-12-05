@@ -4,6 +4,12 @@ import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { PayrollPfExclusionService } from './pf-exclusion.service';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('../members/write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+}));
+
 /**
  * The never-member rule: an employee carrying a UAN or PF account number
  * can never be excluded (ever-members are covered at any wage). Absence

@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import {
   ConflictException,
   Injectable,
@@ -120,6 +121,9 @@ export class PayrollOffCycleRepeatCancelService {
           message:
             'This repeat was changed while you were cancelling it. Reload and try again.',
         });
+      }
+      for (const subject of new Set(fresh.rows.map((r) => r.user_id))) {
+        await assertMayEditPay(tx, tenantId, user, subject);
       }
       const locked = await tx.query<{ month: string }>(
         `select month from public.payroll_month_locks

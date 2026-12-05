@@ -90,7 +90,7 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     header: 'Manager',
     aliases: ['Reports to'],
     required: false,
-    rule: "Enter the manager's mobile number or employee ID. The manager must already be in the company or included in this file. Admins cannot have a manager.",
+    rule: "Enter the manager's mobile number or employee ID. The manager must already be in the company or included in this file.",
     example: '9123456780',
     purpose:
       "Used to decide who approves leave and manages the employee's team. If left blank, the company owner is assigned by default.",
@@ -163,7 +163,7 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     key: 'office',
     header: 'Office',
     required: false,
-    rule: "Select an office from your company's list. Only needed for Employees.",
+    rule: "Select an office from your company's list.",
     example: 'Head Office',
     purpose:
       'Helps check whether employees are marking attendance at the correct location.',

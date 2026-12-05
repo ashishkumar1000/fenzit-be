@@ -980,8 +980,11 @@ describe('LeaveService — apply (17-1)', () => {
 
     await service.applyOnBehalf(adminUser(ADMIN), onBehalf, KEY);
 
-    // The walk is skipped entirely: nobody should have been asked.
-    expect(queries.some((q) => q.sql.includes('m.role::text'))).toBe(false);
+    // No approver walk runs: the tree is read once, for the on-behalf gate
+    // only, so nobody was asked.
+    expect(queries.filter((q) => q.sql.includes('m.role::text'))).toHaveLength(
+      1,
+    );
     const event = queries.find((q) =>
       q.sql.includes('insert into public.leave_events'),
     );

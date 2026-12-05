@@ -27,7 +27,7 @@ export const adminUser: RequestUser = {
 export const memberRow = {
   id: MEMBER_A,
   user_id: 'user-1',
-  role: 'employee',
+  is_owner: false,
   status: 'active',
   join_date: '2026-01-01',
   exit_date: null,

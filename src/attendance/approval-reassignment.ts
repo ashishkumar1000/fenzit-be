@@ -4,6 +4,7 @@ import {
   approverRecipients,
   loadApprovalTree,
   resolveApproversWithTree,
+  resolveLeaveRouteWithTree,
   type ApprovalTree,
 } from './approval-routing';
 import {
@@ -73,7 +74,11 @@ export async function readPendingApprovalSnapshots(
     ) {
       continue;
     }
-    const set = resolveApproversWithTree(tree, row.employee_id, row.created_by);
+    const { set } = resolveLeaveRouteWithTree(
+      tree,
+      row.employee_id,
+      row.created_by,
+    );
     result.set(row.id, {
       requestDbId: row.id,
       requestKey: row.request_id,

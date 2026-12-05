@@ -8,6 +8,12 @@ import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { ErrorCode } from '../common/enums/error-code.enum';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('../members/write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+}));
+
 /**
  * EnrolmentsService (15-7). The pg boundary is a fake `tx.query` that
  * dispatches on the SQL's shape (never call order — the requirement does
@@ -466,7 +472,7 @@ describe('EnrolmentsService (story 15-7)', () => {
       // never enrolled), whatever the query shape.
       const members = builders['memberships'][0];
       expect(members.eq).toHaveBeenCalledWith('tenant_id', TENANT);
-      expect(members.eq).toHaveBeenCalledWith('role', Role.EMPLOYEE);
+      expect(members.eq).toHaveBeenCalledWith('is_owner', false);
     });
 
     it('gives a roster row its employee photo link', async () => {
@@ -530,7 +536,7 @@ describe('EnrolmentsService (story 15-7)', () => {
       // never enrolled), whatever the query shape.
       const members = builders['memberships'][0];
       expect(members.eq).toHaveBeenCalledWith('tenant_id', TENANT);
-      expect(members.eq).toHaveBeenCalledWith('role', Role.EMPLOYEE);
+      expect(members.eq).toHaveBeenCalledWith('is_owner', false);
     });
 
     it('reports an employee who has not signed in yet as invited, so the wizard can hold them back', async () => {

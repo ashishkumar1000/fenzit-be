@@ -5,6 +5,12 @@ import { Role } from '../common/enums/role.enum';
 import { SalaryStructuresService } from './salary-structures.service';
 import { StoredLine } from './salary-structures.service';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('../members/write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+}));
+
 /**
  * The structures service talks to three tables (memberships probe,
  * salary_components library, salary_structures read/upsert) plus the audit

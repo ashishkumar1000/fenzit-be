@@ -7,6 +7,12 @@ import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { ErrorCode } from '../common/enums/error-code.enum';
 
+// The 28-20 write guard has its own coverage; these specs pin the old behaviour.
+jest.mock('../members/write-guard', () => ({
+  assertMayEditPay: jest.fn().mockResolvedValue(undefined),
+  assertSubjectWritable: jest.fn().mockResolvedValue(undefined),
+}));
+
 /**
  * 15-2/15-3's chain builders specialised for WeeklyOffsService's call shapes:
  * - today is one rpc (attendance_today) — stubbed per test (AD-7).

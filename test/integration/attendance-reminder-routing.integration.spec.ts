@@ -214,6 +214,11 @@ maybeDescribe(
       await seedTenant(OWNERLESS, `24-5b ownerless ${OWNERLESS.slice(0, 8)}`);
 
       await membership(TENANT, OWNER, 'company_admin');
+      // 28-20: the owner is a flagged member, never just the first admin.
+      await pool.query(
+        'update public.memberships set is_owner = true where tenant_id = $1 and user_id = $2',
+        [TENANT, OWNER],
+      );
       await membership(TENANT, ADMIN2, 'company_admin');
       await membership(TENANT, MANAGER, 'employee', OWNER);
       await membership(TENANT, A, 'employee', MANAGER);
@@ -324,8 +329,9 @@ maybeDescribe(
           [
             { userId: ADMIN2, pendingCount: 1 }, // C fell back to the admin set
             { userId: MANAGER, pendingCount: 2 }, // A and D
-            // B (filed by MANAGER → climbs past the author) AND C (fallback).
-            { userId: OWNER, pendingCount: 2 },
+            // B (filed by MANAGER → climbs past the author), C (fallback) and
+            // ADMIN2's own filing (a tracked admin is decided by the owner, 28-20).
+            { userId: OWNER, pendingCount: 3 },
           ].sort((x, y) => x.userId.localeCompare(y.userId)),
         );
         // Nobody else: the requester is never their own reminder, and ADMIN2's
@@ -353,8 +359,10 @@ maybeDescribe(
         await expect(approvers(TENANT, C, C)).resolves.toEqual(
           [OWNER, ADMIN2].sort(),
         );
-        // An admin's own filing decides itself.
-        await expect(approvers(TENANT, ADMIN2, ADMIN2)).resolves.toEqual([]);
+        // A tracked admin's own filing is decided by the owner (28-20).
+        await expect(approvers(TENANT, ADMIN2, ADMIN2)).resolves.toEqual([
+          OWNER,
+        ]);
         // A deactivated manager is inactive: the walk climbs to the next
         // eligible member above — the owner — as a SINGLE approver (the
         // fallback set only appears when nobody is assigned).

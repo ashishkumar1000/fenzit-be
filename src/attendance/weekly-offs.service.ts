@@ -1,3 +1,4 @@
+import { assertSubjectWritable } from '../members/write-guard';
 import {
   HttpException,
   HttpStatus,
@@ -162,6 +163,8 @@ export class WeeklyOffsService {
     this.assertWorkingDayRemains(dto.days);
     const admin = this.supabaseClientFactory.createAdmin();
 
+    await assertSubjectWritable(admin, tenantId, user, employeeId);
+
     const { error } = await admin.rpc('attendance_set_weekly_off_override', {
       p_tenant_id: tenantId,
       p_employee_id: employeeId,
@@ -187,6 +190,8 @@ export class WeeklyOffsService {
   ): Promise<WeeklyOffOverrideResponse> {
     const tenantId = requireTenant(user);
     const admin = this.supabaseClientFactory.createAdmin();
+
+    await assertSubjectWritable(admin, tenantId, user, employeeId);
 
     const { error } = await admin.rpc('attendance_remove_weekly_off_override', {
       p_tenant_id: tenantId,

@@ -7,7 +7,8 @@ import type { PoolClient } from 'pg';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { insertAuditRows } from '../common/members/audit-rows';
-import { resolveDefaultManager } from '../common/members/default-manager';
+import { nextManagerForReports } from './manager-pointer';
+import { assertMayChangeMember } from './authority-set';
 import { ownerProtectedException } from '../common/members/owner-guard';
 import { readSubtreeMemberIds } from '../common/members/hierarchy';
 import {
@@ -76,6 +77,34 @@ export async function removeInTx(
     await assertAnotherActiveAdmin(tx, tenantId, member.id);
   }
 
+  // Only a manager who can still serve keeps the reports; otherwise they go to
+  // the company's default manager (story 24-8), never a dead pointer, never
+  // inside the leaver's own branch, and probed against a loop.
+  const nextManager = await nextManagerForReports(
+    tx,
+    tenantId,
+    memberUserId,
+    member.manager_id,
+  );
+
+  // Decision G: removing an admin/viewer, or anyone whose removal moves an
+  // admin/viewer's first-admin-above, needs the authority set. The import undo
+  // only removes rows its own run just created, so it is not gated.
+  if (input.via !== 'import_undo') {
+    await assertMayChangeMember(tx, tenantId, caller, memberUserId, (tree) => {
+      const leaver = tree.get(memberUserId.toLowerCase());
+      if (leaver) {
+        leaver.status = 'removed';
+        leaver.managerId = null;
+      }
+      for (const m of tree.values()) {
+        if (m.managerId === memberUserId && m.status !== 'removed') {
+          m.managerId = nextManager;
+        }
+      }
+    });
+  }
+
   // Capture the requesters BEFORE the write: a removal re-parents the
   // reports, so the post-write subtree no longer contains them.
   const diff = !input.skipApprovalDiff;
@@ -90,15 +119,6 @@ export async function removeInTx(
   const snapshots = diff
     ? await captureApprovalSnapshots(tx, tenantId, requesterIds)
     : null;
-
-  // Only a manager who can still serve keeps the reports; otherwise they go to
-  // the company's default manager (story 24-8), never a dead pointer.
-  const nextManager = await nextManagerForReports(
-    tx,
-    tenantId,
-    memberUserId,
-    member.manager_id,
-  );
 
   const reports = await tx.query<{ user_id: string }>(
     `update public.memberships
@@ -306,27 +326,4 @@ export async function assertAnotherActiveAdmin(
       message: 'The company must keep at least one active admin',
     });
   }
-}
-
-/**
- * Where a leaving manager's direct reports go (story 24-8): their own manager
- * while that person still serves, otherwise the company's default manager.
- */
-async function nextManagerForReports(
-  tx: PoolClient,
-  tenantId: string,
-  leavingUserId: string,
-  theirManagerId: string | null,
-): Promise<string | null> {
-  if (theirManagerId && theirManagerId !== leavingUserId) {
-    const managerRes = await tx.query<{ serves: boolean }>(
-      `select (m.status = 'active' and not u.disabled) as serves
-         from public.memberships m
-         join public.users u on u.id = m.user_id
-        where m.user_id = $1 and m.tenant_id = $2`,
-      [theirManagerId, tenantId],
-    );
-    if (managerRes.rows[0]?.serves) return theirManagerId;
-  }
-  return resolveDefaultManager(tx, tenantId, leavingUserId);
 }

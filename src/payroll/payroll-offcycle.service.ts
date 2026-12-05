@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
@@ -87,6 +88,7 @@ export class PayrollOffCycleService {
           `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
           [payrollRunAdvisoryKey(tenantId, dto.month)],
         );
+        await assertMayEditPay(tx, tenantId, user, employee.userId);
         await assertMonthUnlocked(tx, tenantId, dto.month);
         await assertNoRunInProgress(tx, tenantId, dto.month);
         // Only a recovery can break the limit; a positive add never worsens

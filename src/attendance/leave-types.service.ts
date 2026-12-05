@@ -1,3 +1,4 @@
+import { assertSubjectWritable } from '../members/write-guard';
 import {
   ConflictException,
   Injectable,
@@ -271,6 +272,7 @@ export class LeaveTypesService {
       );
       const request = reqRes.rows[0];
       if (!request) throw leaveNotFound();
+      await assertSubjectWritable(tx, tenantId, user, request.employee_id);
 
       // The per-employee write lock (reentrant — the apply path's own lock
       // is already gone by the time an owner re-types).

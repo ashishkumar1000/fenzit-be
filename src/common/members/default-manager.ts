@@ -13,12 +13,14 @@ import type { PoolClient } from 'pg';
  *
  * `excludeUserId` keeps the person who is leaving (being deactivated or
  * removed) out of the answer, so a re-parent never points their reports back
- * at them.
+ * at them. `excludeUserIds` also keeps the leaver's whole branch out (admins now
+ * carry pointers, so a default inside the branch would close a loop).
  */
 export async function resolveDefaultManager(
   tx: PoolClient,
   tenantId: string,
   excludeUserId: string | null = null,
+  excludeUserIds: string[] = [],
 ): Promise<string | null> {
   const { rows } = await tx.query<{ user_id: string }>(
     `select m.user_id
@@ -28,10 +30,16 @@ export async function resolveDefaultManager(
         and m.role = 'company_admin'
         and m.status = 'active'
         and not u.disabled
-        and ($2::uuid is null or m.user_id <> $2)
+        and ($2::uuid is null or m.user_id <> $2)${
+          excludeUserIds.length > 0
+            ? '\n        and m.user_id <> all($3::uuid[])'
+            : ''
+        }
       order by m.is_owner desc, m.created_at, m.user_id
       limit 1`,
-    [tenantId, excludeUserId],
+    excludeUserIds.length > 0
+      ? [tenantId, excludeUserId, excludeUserIds]
+      : [tenantId, excludeUserId],
   );
   return rows[0]?.user_id ?? null;
 }

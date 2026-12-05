@@ -1325,8 +1325,13 @@ describe('LeaveReadService apply preview — the write path\u2019s validation (2
   });
 
   it('the on-behalf preview validates the TARGET employee — never the owner', async () => {
-    previewOk({} as PoolClient, SICK_TYPE);
-    const service = serviceOver({} as PoolClient);
+    // The on-behalf gate reads the approval tree; an empty one means an
+    // employee-style target, so the gate lets the owner through.
+    const tx = {
+      query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    } as unknown as PoolClient;
+    previewOk(tx, SICK_TYPE);
+    const service = serviceOver(tx);
     const dto = new OnBehalfPreviewQueryDto();
     dto.employeeId = EMP;
     dto.startDate = '2026-11-23';

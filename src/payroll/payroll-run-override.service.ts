@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import {
   ConflictException,
   Injectable,
@@ -96,6 +97,7 @@ export class PayrollRunOverrideService {
       });
     }
 
+    await assertMayEditPay(admin, tenantId, user, targetUserId);
     const amount = moneyText(Number(dto.amount));
     const { data: row, error } = await admin
       .from('payroll_run_overrides')

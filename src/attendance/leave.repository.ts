@@ -493,7 +493,7 @@ export async function employeeExistsInTenant(
   const result = await tx.query<{ n: string }>(
     `select count(*)::text as n from public.memberships
      where tenant_id = $1::uuid and user_id = $2::uuid
-       and role = 'employee' and status <> 'removed'`,
+       and not is_owner and status <> 'removed'`,
     [tenantId, employeeId],
   );
   return Number(result.rows[0]?.n ?? 0) > 0;
@@ -514,7 +514,7 @@ export async function assertEmployeeNotDeactivated(
   const result = await tx.query<{ status: string }>(
     `select status from public.memberships
      where tenant_id = $1::uuid and user_id = $2::uuid
-       and role = 'employee' and status <> 'removed'`,
+       and not is_owner and status <> 'removed'`,
     [tenantId, employeeId],
   );
   if (result.rows[0]?.status === 'deactivated') {
@@ -718,7 +718,7 @@ export async function countActiveEmployees(
 ): Promise<number> {
   const result = await tx.query<{ n: string }>(
     `select count(*)::text as n from public.memberships
-     where tenant_id = $1::uuid and role = 'employee' and status = 'active'`,
+     where tenant_id = $1::uuid and not is_owner and status = 'active'`,
     [tenantId],
   );
   return Number(result.rows[0]?.n ?? 0);
@@ -872,7 +872,7 @@ export async function findAvailableColleagues(
   const officeScoped = input.officeId !== null;
   const conditions = [
     'm.tenant_id = $1::uuid',
-    "m.role = 'employee'",
+    'not m.is_owner',
     "m.status = 'active'",
     'm.user_id <> $2::uuid',
   ];

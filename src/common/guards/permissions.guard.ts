@@ -15,6 +15,7 @@ import {
   permissionsFor,
 } from '../permissions/permissions';
 import { RequestUser } from '../interfaces/request-user.interface';
+import { assertTrackedSelf, OWN_PERMISSIONS } from './tracked-self';
 
 /**
  * Deny by default (decision 10). An endpoint is reachable only when it is
@@ -52,10 +53,18 @@ export class PermissionsGuard implements CanActivate {
     // named none can reach this point without one, so check each permission
     // they hold against that rule, in declaration order, and take the first
     // one that fits. The decorator's order must not decide the outcome.
-    const usable = required.find(
-      (p) => held.has(p) && (user.tenantId || PLATFORM_WIDE_PERMISSIONS.has(p)),
-    );
-    if (usable) return true;
+    const fits = (p: Permission) =>
+      held.has(p) && (user.tenantId || PLATFORM_WIDE_PERMISSIONS.has(p));
+    // A held non-own permission wins over an *.own one, so the owner is only
+    // refused when the route offers nothing but self-service.
+    const usable =
+      required.find((p) => fits(p) && !OWN_PERMISSIONS.has(p)) ??
+      required.find(fits);
+    if (usable) {
+      // One gate for every *.own route (plan 28-20): the owner is not tracked.
+      if (OWN_PERMISSIONS.has(usable)) assertTrackedSelf(user);
+      return true;
+    }
 
     if (required.some((p) => held.has(p))) {
       throw this.forbidden('Name the company with the X-Company-Id header');

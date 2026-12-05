@@ -164,7 +164,7 @@ export class MembersController {
   @Can('member.manager')
   @ApiOperation({
     summary:
-      'Set who a member reports to (null clears it). Admins cannot be assigned a manager; the assignment cannot loop or go deeper than 20 levels.',
+      'Set who a member reports to (null clears it). The owner cannot be assigned a manager; the assignment cannot loop or go deeper than 20 levels.',
   })
   @ApiOkResponse({
     description: 'The updated member, with their chain and headcount',

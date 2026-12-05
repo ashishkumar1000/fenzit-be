@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import {
   ConflictException,
   Injectable,
@@ -106,6 +107,7 @@ export class PayrollOffCycleCancelService {
             'This extra payment was changed while you were cancelling it. Reload it and try again.',
         });
       }
+      await assertMayEditPay(tx, tenantId, user, freshRow.user_id);
       await assertMonthUnlocked(tx, tenantId, freshRow.month);
       await assertNoRunInProgress(tx, tenantId, freshRow.month);
       // Cancelling an earning may strand recoveries above the month's pay;

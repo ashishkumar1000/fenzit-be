@@ -1239,6 +1239,9 @@ describe('AuthService', () => {
                   },
             );
           }
+          // The invitee is never the owner (plan 28-20 owner-is-no-report probe).
+          if (sql.includes('and is_owner'))
+            return Promise.resolve({ rows: [], rowCount: 0 });
           // "Reports to": the manager read and the cycle/depth probe.
           if (sql.includes('select m.status, u.disabled')) {
             return Promise.resolve(
@@ -1468,7 +1471,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('refuses an admin invite that also names a manager — 409 MEMBER_IS_ADMIN', async () => {
+    it('accepts an admin invite that names a manager — admins carry a pointer now', async () => {
       supabaseClientFactory.createAdmin.mockReturnValue(
         makeInviteAdmin() as never,
       );
@@ -1477,16 +1480,15 @@ describe('AuthService', () => {
       });
       currentTx = world.tx;
 
-      await expect(
-        service.inviteMember(adminUser, {
-          ...dto,
-          role: 'company_admin',
-          managerId: '550e8400-e29b-41d4-a716-446655440002',
-        }),
-      ).rejects.toMatchObject({
-        status: 409,
-        response: { error_code: 'MEMBER_IS_ADMIN' },
+      await service.inviteMember(adminUser, {
+        ...dto,
+        role: 'company_admin',
+        managerId: '550e8400-e29b-41d4-a716-446655440002',
       });
+
+      expect(world.membershipInserts[0][5]).toBe(
+        '550e8400-e29b-41d4-a716-446655440002',
+      );
     });
 
     it('refuses a manager who is not an active member — 422 MANAGER_NOT_ACTIVE', async () => {

@@ -72,12 +72,12 @@ export class UsersController {
   @ApiOperation({
     summary:
       "Get the current user's access only: role, company id and platform-admin " +
-      'flag. Use this to re-check access on every foreground; GET /users/me ' +
+      'flag and isOwner. Use this to re-check access on every foreground; GET /users/me ' +
       'is the full profile and is heavier.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Role, company id and platform-admin flag',
+    description: 'Role, company id, platform-admin flag and isOwner',
   })
   @ApiResponse({ status: 401, description: 'Missing/invalid JWT' })
   getMyAccess(@CurrentUser() user: RequestUser) {

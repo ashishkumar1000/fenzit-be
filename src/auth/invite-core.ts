@@ -208,26 +208,18 @@ export async function inviteInTx(
 
   // "Reports to" is validated inside the invite transaction, under the same
   // company and phone locks, so a manager cannot change underneath it. The
-  // guards are PATCH's — an admin invitee can never carry a pointer.
+  // guards are PATCH's, and apply to admins and viewers too (plan 28-20: every
+  // non-owner member is tracked and carries a pointer).
   if (dto.managerId !== undefined) {
-    if (role === Role.COMPANY_ADMIN) {
-      throw new ConflictException({
-        error_code: ErrorCode.MEMBER_IS_ADMIN,
-        message:
-          'An admin sits at the top of the team and cannot report to anyone',
-      });
-    }
     await assertManagerAssignable(tx, tenantId, personId, dto.managerId, {
       allowInvited: allowInvitedManager,
     });
   }
   // No manager chosen is not "unassigned" (story 24-8): the invitee lands on
   // the company's default manager, which the lookup already proved active in
-  // this transaction. An admin invitee still sits at the top.
+  // this transaction.
   const managerId =
-    role === Role.COMPANY_ADMIN
-      ? null
-      : (dto.managerId ?? (await resolveDefaultManager(tx, tenantId)));
+    dto.managerId ?? (await resolveDefaultManager(tx, tenantId));
 
   // A previously removed member keeps their code and history: flip the old
   // membership back to invited instead of minting a new one.

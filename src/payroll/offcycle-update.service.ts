@@ -1,3 +1,4 @@
+import { assertMayEditPay } from '../members/write-guard';
 import {
   ConflictException,
   Injectable,
@@ -160,6 +161,10 @@ export class PayrollOffCycleUpdateService {
               'This extra payment was changed while you were editing it. Reload it and try again.',
           });
         }
+        // Both the line's current owner and its new one (a re-target).
+        for (const subject of new Set([employee.userId, freshRow.user_id])) {
+          await assertMayEditPay(tx, tenantId, user, subject);
+        }
         await assertMonthUnlocked(tx, tenantId, month);
         for (const m of months) {
           await assertNoRunInProgress(tx, tenantId, m);
@@ -193,7 +198,7 @@ export class PayrollOffCycleUpdateService {
             const sourceEmployee = await tx.query<{ id: string }>(
               `select id from public.memberships
                 where id = $1::uuid and tenant_id = $2::uuid
-                  and role = 'employee' and status = 'active'`,
+                  and not is_owner and status = 'active'`,
               [freshRow.membership_id, tenantId],
             );
             if (

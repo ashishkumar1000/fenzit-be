@@ -30,7 +30,7 @@ export interface EmployeeRef {
   name: string | null;
   exitDate: string | null;
   /** The facts `runSkipReason` reads — required so every caller passes them. */
-  role: string;
+  isOwner: boolean;
   status: string;
   joinDate: string | null;
 }
@@ -103,7 +103,7 @@ export function toView(
   };
 }
 
-/** Names, user ids and the run facts (role, status, join and exit dates)
+/** Names, user ids and the run facts (owner flag, status, join and exit dates)
  *  for the lines' employees, in one tenant-scoped read. */
 export async function employeeNames(
   admin: ReturnType<SupabaseClientFactory['createAdmin']>,
@@ -120,7 +120,7 @@ export async function employeeNames(
     const { data, error } = await admin
       .from('memberships')
       .select(
-        'id, user_id, role, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
+        'id, user_id, is_owner, status, join_date, exit_date, users!memberships_user_id_fkey(name)',
       )
       .eq('tenant_id', tenantId)
       .in('id', unique.slice(i, i + 100));
@@ -131,7 +131,7 @@ export async function employeeNames(
     for (const row of (data ?? []) as unknown as Array<{
       id: string;
       user_id: string;
-      role: string;
+      is_owner: boolean;
       status: string;
       join_date: string | null;
       exit_date: string | null;
@@ -141,7 +141,7 @@ export async function employeeNames(
         userId: row.user_id,
         name: row.users?.name ?? null,
         exitDate: row.exit_date ?? null,
-        role: row.role,
+        isOwner: row.is_owner === true,
         status: row.status,
         joinDate: row.join_date ?? null,
       });

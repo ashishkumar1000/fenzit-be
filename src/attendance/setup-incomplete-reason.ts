@@ -1,5 +1,4 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { Role } from '../common/enums/role.enum';
 import {
   CompanyMember,
   listCompanyMembers,
@@ -60,7 +59,7 @@ export async function invitedTrackedEmployeeReason(
     const assigned = idsOf(assignments.data);
     const members = await listCompanyMembers(admin, tenantId, {
       withJobSettings: false,
-      role: Role.EMPLOYEE,
+      excludeOwner: true,
     });
     const waiting = members.filter(
       (m) =>

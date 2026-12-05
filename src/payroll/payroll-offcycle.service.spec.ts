@@ -365,7 +365,7 @@ describe('PayrollOffCycleService — staging (23-9)', () => {
   describe('the employee gate names the person (28-7)', () => {
     it.each([
       ['invited', 'employee'],
-      ['active', 'company_admin'],
+      ['invited', 'company_admin'],
       ['removed', 'employee'],
     ])('refuses a %s %s membership by name', async (status, role) => {
       const t = build({

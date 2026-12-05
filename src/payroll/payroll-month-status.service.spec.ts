@@ -91,7 +91,7 @@ function build(
 
   const tx = {
     query: jest.fn((sql: string) => {
-      if (sql.includes('m.is_owner'))
+      if (sql.includes('m.is_owner') && !sql.includes('not m.is_owner'))
         return {
           rows: [
             {

@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ErrorCode } from '../common/enums/error-code.enum';
-import { Role } from '../common/enums/role.enum';
 import {
   insertAuditRows,
   insertCompanyAuditRows,
@@ -181,7 +180,7 @@ export class AppModulesService {
     if (await this.isEnabled(tenantId, userId, key)) return;
     throw new ForbiddenException({
       error_code: ErrorCode.APP_MODULE_DISABLED,
-      message: `Your company owner has turned off ${APP_MODULE_LABEL[key]}. Please contact them if you need access.`,
+      message: `Your company has turned off ${APP_MODULE_LABEL[key]}. Please contact them if you need access.`,
     });
   }
 
@@ -244,7 +243,7 @@ export class AppModulesService {
     const all = await listCompanyMembers(admin, tenantId, {
       includeRemoved: false,
     });
-    const configurable = all.filter((m) => m.role !== Role.COMPANY_ADMIN);
+    const configurable = all.filter((m) => !m.isOwner);
 
     const needle = (query.q ?? '').trim().toLowerCase();
     const digits = needle.replace(/\D/g, '');
@@ -410,10 +409,10 @@ export class AppModulesService {
     await this.pg.withTransaction(async (tx) => {
       const locked = await tx.query<{
         id: string;
-        role: CompanyMember['role'];
+        is_owner: boolean;
         status: CompanyMember['status'];
       }>(
-        `select id, role, status from public.memberships
+        `select id, is_owner, status from public.memberships
           where user_id = $1 and tenant_id = $2 for update`,
         [targetUserId, tenantId],
       );
@@ -423,7 +422,7 @@ export class AppModulesService {
       // set the value before someone joins (or while they are away), and the
       // override simply starts applying when they are active.
       if (!member || member.status === 'removed') throw this.memberNotFound();
-      if (member.role === Role.COMPANY_ADMIN) {
+      if (member.is_owner) {
         throw new BadRequestException({
           error_code: ErrorCode.NOT_AN_EMPLOYEE,
           message: 'You cannot change app access for the company owner.',
@@ -569,19 +568,20 @@ export class AppModulesService {
       counts.set(row.manager_id, (counts.get(row.manager_id) ?? 0) + 1);
     }
     if (counts.size === 0) return [];
-    // Owners are outside the feature, so a company admin who approves people
-    // is not someone the warning may name: their team screen never changes.
+    // Owners are outside the feature, so an owner who approves people is not
+    // someone the warning may name: their team screen never changes. Other
+    // admins are configurable like viewers and stay in the list.
     const { data: roles } = await admin
       .from('memberships')
-      .select('user_id, role')
+      .select('user_id, is_owner')
       .eq('tenant_id', tenantId)
       .eq('status', 'active')
       .in('user_id', [...counts.keys()]);
     for (const row of (roles ?? []) as Array<{
       user_id: string;
-      role: string;
+      is_owner: boolean;
     }>) {
-      if (row.role === 'company_admin') counts.delete(row.user_id);
+      if (row.is_owner) counts.delete(row.user_id);
     }
     if (counts.size === 0) return [];
     const { data: people } = await admin

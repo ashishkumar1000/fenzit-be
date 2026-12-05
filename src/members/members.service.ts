@@ -24,7 +24,9 @@ import {
   readMemberHierarchy,
 } from '../common/members/hierarchy';
 import { assertManagerAssignable } from '../common/members/manager-assignment';
-import { resolveDefaultManager } from '../common/members/default-manager';
+import { defaultPointerFor, nextManagerForReports } from './manager-pointer';
+import { assertMayChangeMember } from './authority-set';
+import { assertMayEditPay, canEditPayFlags } from './write-guard';
 import { insertAuditRows } from '../common/members/audit-rows';
 import {
   approvalRequesters,
@@ -66,6 +68,8 @@ export type MemberView = Omit<CompanyMember, 'avatarKey'> &
   MemberHierarchy & {
     /** Short-lived link to the person's photo, or null when none is set. */
     avatarUrl: string | null;
+    /** Plan 28-20 §6: the caller may change this person's pay (BE authority rule). */
+    canEditPay: boolean;
   };
 
 /** The whole-company counters the console's stat tiles show. They count the
@@ -174,6 +178,19 @@ export class MembersService {
     private readonly pgPool: PgPoolFactory,
   ) {}
 
+  /** `canEditPay` per member, by the same authority rule the pay writes enforce. */
+  private payFlags(
+    caller: RequestUser,
+    members: Array<{ userId: string }>,
+  ): Promise<Map<string, boolean>> {
+    return canEditPayFlags(
+      this.supabaseFactory.createAdmin(),
+      caller.tenantId as string,
+      { userId: caller.userId, platformAdmin: caller.platformAdmin },
+      members.map((m) => m.userId),
+    );
+  }
+
   async list(caller: RequestUser): Promise<MemberView[]> {
     try {
       const tenantId = caller.tenantId as string;
@@ -190,10 +207,12 @@ export class MembersService {
         this.storageService,
         members.map((m) => m.avatarKey),
       );
+      const payFlags = await this.payFlags(caller, members);
       return members.map(({ avatarKey, ...member }) => ({
         ...member,
         ...(hierarchy.get(member.userId) ?? emptyHierarchy()),
         avatarUrl: avatarUrlFor(avatarUrls, avatarKey),
+        canEditPay: payFlags.get(member.userId) ?? false,
       }));
     } catch (error) {
       this.logger.error('Failed to list members:', { error });
@@ -308,10 +327,12 @@ export class MembersService {
         this.storageService,
         slice.map((m) => m.avatarKey),
       );
+      const payFlags = await this.payFlags(caller, slice);
       const data: MemberView[] = slice.map(({ avatarKey, ...member }) => ({
         ...member,
         ...(hierarchy.get(member.userId) ?? emptyHierarchy()),
         avatarUrl: avatarUrlFor(avatarUrls, avatarKey),
+        canEditPay: payFlags.get(member.userId) ?? false,
       }));
 
       return { data, total, page: safePage, pageSize, pages, stats };
@@ -361,11 +382,13 @@ export class MembersService {
       const hierarchy = await this.readHierarchy(caller.tenantId, [
         member.userId,
       ]);
+      const payFlags = await this.payFlags(caller, [member]);
       const { avatarKey, ...rest } = member;
       return {
         ...rest,
         ...(hierarchy.get(member.userId) ?? emptyHierarchy()),
         avatarUrl: avatarUrlFor(avatarUrls, avatarKey),
+        canEditPay: payFlags.get(member.userId) ?? false,
       };
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
@@ -457,6 +480,37 @@ export class MembersService {
           });
         }
       }
+      // A manager who leaves leaves nobody behind (story 24-8): their direct
+      // reports move to the leaver's own manager while that person still
+      // serves, otherwise to the company's default manager (never inside the
+      // leaver's branch, probed against a loop).
+      const nextManager = active
+        ? null
+        : await nextManagerForReports(
+            tx,
+            tenantId,
+            memberUserId,
+            row.manager_id,
+          );
+      // Decision G: deactivate/reinstate of an admin/viewer, and anything that
+      // moves another admin/viewer's first-admin-above, needs the authority set.
+      await assertMayChangeMember(
+        tx,
+        tenantId,
+        caller,
+        memberUserId,
+        (tree) => {
+          const leaver = tree.get(memberUserId.toLowerCase());
+          if (leaver) leaver.status = newStatus;
+          if (!active) {
+            for (const m of tree.values()) {
+              if (m.managerId === memberUserId && m.status !== 'removed') {
+                m.managerId = nextManager;
+              }
+            }
+          }
+        },
+      );
       // Capture the requesters BEFORE the write: a removal re-parents the
       // reports, so the post-write subtree no longer contains them.
       const requesterIds = await approvalRequesters(
@@ -486,12 +540,6 @@ export class MembersService {
       // serves, otherwise to the company's default manager. The subtree's
       // pending requests were captured above, so the re-resolve covers them.
       if (!active) {
-        const nextManager = await nextManagerForReports(
-          tx,
-          tenantId,
-          memberUserId,
-          row.manager_id,
-        );
         const reports = await tx.query<{ user_id: string }>(
           `update public.memberships
               set manager_id = $3, updated_at = now()
@@ -619,6 +667,26 @@ export class MembersService {
         await assertAnotherActiveAdmin(tx, tenantId, member.id);
       }
 
+      // Decision G: a role change of an admin/viewer, or one that moves another
+      // admin/viewer's first-admin-above (a promotion/demotion changes who is
+      // an admin), needs the caller in the affected authority sets.
+      const pointerForGate =
+        member.manager_id === null
+          ? await defaultPointerFor(tx, tenantId, memberUserId)
+          : member.manager_id;
+      await assertMayChangeMember(
+        tx,
+        tenantId,
+        caller,
+        memberUserId,
+        (tree) => {
+          const changed = tree.get(memberUserId.toLowerCase());
+          if (!changed) return;
+          changed.role = nextRole;
+          if (changed.managerId === null) changed.managerId = pointerForGate;
+        },
+      );
+
       // Capture the requesters BEFORE the write: a removal re-parents the
       // reports, so the post-write subtree no longer contains them.
       const requesterIds = await approvalRequesters(
@@ -630,23 +698,24 @@ export class MembersService {
       const { approval: approvalBefore, jobs: jobBefore } =
         await captureApprovalSnapshots(tx, tenantId, requesterIds);
 
-      // D1: an admin sits at the top of the tree, so a promotion clears the
-      // member's own pointer in the same write. Their reports stay under them.
-      const clearsManager =
-        newRole === Role.COMPANY_ADMIN && member.manager_id !== null;
+      // Plan 28-20: admins and viewers carry a pointer like everyone else, so a
+      // role change never clears one. A member with none gets the default
+      // (owner first), never from inside their own branch, probed for a loop.
+      const assignedManager =
+        member.manager_id === null ? pointerForGate : null;
       await tx.query(
         `update public.memberships
             set role = $2,
-                manager_id = case when $3 then null else manager_id end
+                manager_id = coalesce(manager_id, $3::uuid)
           where id = $1`,
-        [member.id, newRole, clearsManager],
+        [member.id, newRole, assignedManager],
       );
 
       const details: Record<string, unknown> = {
         old_role: member.role,
         new_role: newRole,
       };
-      if (clearsManager) details['cleared_manager_id'] = member.manager_id;
+      if (assignedManager) details['assigned_manager_id'] = assignedManager;
       await insertAuditRows(tx, this.logger, {
         actorUserId: caller.userId,
         tenantId,
@@ -814,7 +883,7 @@ export class MembersService {
   /**
    * The owner sets a member's "Reports to". Everything the DDL cannot express
    * happens here, in one transaction under the tenant lock: the target is not
-   * an admin, the manager is an active enabled member of this company, the
+   * the owner, the manager is an active enabled member of this company, the
    * assignment closes no loop, and the branch stays within the 20-level cap.
    * A request with no manager is not "unassigned" — it lands on the company's
    * default manager (story 24-8). Returns the updated member, so the client
@@ -852,9 +921,10 @@ export class MembersService {
         id: string;
         role: string;
         manager_id: string | null;
+        is_owner: boolean;
         disabled: boolean;
       }>(
-        `select m.id, m.role, m.manager_id, u.disabled
+        `select m.id, m.role, m.manager_id, m.is_owner, u.disabled
            from public.memberships m
            join public.users u on u.id = m.user_id
           where m.user_id = $1 and m.tenant_id = $2 and m.status <> 'removed'
@@ -871,23 +941,22 @@ export class MembersService {
           message: 'The person is not a member of this company',
         });
       }
-      // Admins sit at the top of the tree and can never hold a pointer.
-      // Clearing one is pointless but harmless, so only assignment refuses.
-      if (managerId !== null && member.role === 'company_admin') {
+      // Only the owner sits at the top and can never hold a pointer. Clearing
+      // one is pointless but harmless, so only assignment refuses.
+      if (managerId !== null && member.is_owner) {
         throw new ConflictException({
           error_code: ErrorCode.MEMBER_IS_ADMIN,
           message:
-            'An admin sits at the top of the team and cannot report to anyone',
+            'The owner sits at the top of the team and cannot report to anyone',
         });
       }
 
       // "No manager" is not a state (story 24-8): a clear hands the person to
-      // the company's default manager. Admins stay at the top with no pointer.
-      const targetManagerId =
-        member.role === 'company_admin'
-          ? null
-          : (managerId ??
-            (await resolveDefaultManager(tx, tenantId, memberUserId)));
+      // the company's default manager, never from inside their own branch and
+      // probed against a loop. The owner stays at the top with no pointer.
+      const targetManagerId = member.is_owner
+        ? null
+        : (managerId ?? (await defaultPointerFor(tx, tenantId, memberUserId)));
 
       if (managerId !== null) {
         await assertManagerAssignable(tx, tenantId, memberUserId, managerId);
@@ -895,6 +964,19 @@ export class MembersService {
 
       // A no-op assignment writes nothing and audits nothing.
       if (member.manager_id === targetManagerId) return;
+
+      // Decision G: re-pointing an admin/viewer, or anyone whose move changes an
+      // admin/viewer's first-admin-above, needs the authority set.
+      await assertMayChangeMember(
+        tx,
+        tenantId,
+        caller,
+        memberUserId,
+        (tree) => {
+          const moved = tree.get(memberUserId.toLowerCase());
+          if (moved) moved.managerId = targetManagerId;
+        },
+      );
 
       // Capture the requesters BEFORE the write so the before/after diff
       // walks the same set (the walk itself re-derives the current tree).
@@ -1014,6 +1096,9 @@ export class MembersService {
           message: 'The person is not a member of this company',
         });
       }
+      await assertMayEditPay(tx, tenantId, caller, memberUserId, {
+        allowOwner: true,
+      });
       // Rules and changed columns: employment-write.ts holds the one copy.
       const update = buildEmploymentUpdate(row, dto, istTodayIso());
       // A save that changes nothing writes no row and no audit entry.
@@ -1168,28 +1253,4 @@ export class MembersService {
       message: fallback,
     });
   }
-}
-
-/**
- * Where a leaving manager's direct reports go (story 24-8): their own manager
- * while that person still serves, otherwise the company's default manager.
- * Never the person who is leaving.
- */
-async function nextManagerForReports(
-  tx: PoolClient,
-  tenantId: string,
-  leavingUserId: string,
-  theirManagerId: string | null,
-): Promise<string | null> {
-  if (theirManagerId && theirManagerId !== leavingUserId) {
-    const managerRes = await tx.query<{ serves: boolean }>(
-      `select (m.status = 'active' and not u.disabled) as serves
-         from public.memberships m
-         join public.users u on u.id = m.user_id
-        where m.user_id = $1 and m.tenant_id = $2`,
-      [theirManagerId, tenantId],
-    );
-    if (managerRes.rows[0]?.serves) return theirManagerId;
-  }
-  return resolveDefaultManager(tx, tenantId, leavingUserId);
 }

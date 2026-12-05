@@ -656,7 +656,7 @@ export class PayrollRunEngineService {
          users!memberships_user_id_fkey(name)`,
       )
       .eq('tenant_id', tenantId)
-      .eq('role', 'employee')
+      .eq('is_owner', false)
       .eq('status', 'active')
       .order('employee_code', { ascending: true });
     if (populationRes.error) {
