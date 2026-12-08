@@ -70,6 +70,13 @@ export class PayrollRunView {
 
   @ApiProperty({ type: String, nullable: true })
   approvedAt: string | null;
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      "True when the company has locked this run's month. Answered by list and status; a run just queued is always in an unlocked month.",
+  })
+  monthLocked: boolean;
 }
 
 export class PutPayrollRunOverrideDto {

@@ -219,7 +219,11 @@ export class PayrollRunService {
         message: 'No payroll run with that id in your company',
       });
     }
-    return this.toView(data, await this.approverNames([data]));
+    return this.toView(
+      data,
+      await this.approverNames([data]),
+      await this.lockedMonths(tenantId, [data.month]),
+    );
   }
 
   async list(user: RequestUser): Promise<PayrollRunView[]> {
@@ -237,7 +241,33 @@ export class PayrollRunService {
     }
     const rows = (data ?? []) as unknown as RunRow[];
     const names = await this.approverNames(rows);
-    return rows.map((r) => this.toView(r, names));
+    const locked = await this.lockedMonths(
+      tenantId,
+      rows.map((r) => r.month),
+    );
+    return rows.map((r) => this.toView(r, names, locked));
+  }
+
+  /** Which of these months the company has locked (one read, plain table query). */
+  private async lockedMonths(
+    tenantId: string,
+    months: string[],
+  ): Promise<Set<string>> {
+    const distinct = [...new Set(months)];
+    if (distinct.length === 0) return new Set();
+    const { data, error } = await this.supabaseFactory
+      .createAdmin()
+      .from('payroll_month_locks')
+      .select('month')
+      .eq('tenant_id', tenantId)
+      .in('month', distinct);
+    if (error) {
+      this.logger.error('Failed to read the month locks:', { error });
+      throw internalError('Failed to load the payroll runs');
+    }
+    return new Set(
+      ((data ?? []) as Array<{ month: string }>).map((r) => r.month),
+    );
   }
 
   /** One batched lookup for the approvers' names (no N+1 across 50 rows). */
@@ -264,6 +294,7 @@ export class PayrollRunService {
   private toView(
     row: RunRow,
     names: Map<string, string> = new Map(),
+    locked: Set<string> = new Set(),
   ): PayrollRunView {
     return {
       id: row.id,
@@ -278,6 +309,7 @@ export class PayrollRunService {
         ? (names.get(row.approved_by) ?? null)
         : null,
       approvedAt: row.approved_at,
+      monthLocked: locked.has(row.month),
     };
   }
 }
