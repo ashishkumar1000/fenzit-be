@@ -42,7 +42,10 @@ export function makePgDb(url: string, max = 1): Db {
     driver: 'pg',
     async query(text, params = []) {
       const res = await pool.query(text, params);
-      return { rows: res.rows as Record<string, unknown>[], rowCount: res.rowCount ?? 0 };
+      return {
+        rows: res.rows as Record<string, unknown>[],
+        rowCount: res.rowCount ?? 0,
+      };
     },
     async transaction<T>(work: (tx: Db) => Promise<T>): Promise<T> {
       const client = await pool.connect();
@@ -50,7 +53,10 @@ export function makePgDb(url: string, max = 1): Db {
         driver: 'pg',
         query: async (text, params = []) => {
           const res = await client.query(text, params);
-          return { rows: res.rows as Record<string, unknown>[], rowCount: res.rowCount ?? 0 };
+          return {
+            rows: res.rows as Record<string, unknown>[],
+            rowCount: res.rowCount ?? 0,
+          };
         },
         transaction: (innerWork) => innerWork(tx),
         close: async () => undefined,

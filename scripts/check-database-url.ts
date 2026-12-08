@@ -13,7 +13,9 @@ const pool = new Pool({
 });
 
 try {
-  const info = await pool.query('select current_database() as db, current_user as usr');
+  const info = await pool.query(
+    'select current_database() as db, current_user as usr',
+  );
   console.log('CONNECTED as', info.rows[0].usr, 'to db', info.rows[0].db);
 
   const objs = await pool.query(`
@@ -28,7 +30,9 @@ try {
     objs.rows.map((r) => `${r.relname}:${r.relkind}`).join(', ') || 'NONE',
   );
 
-  const view = await pool.query('select count(*)::int as n from public.attendance_access_state');
+  const view = await pool.query(
+    'select count(*)::int as n from public.attendance_access_state',
+  );
   console.log('access view readable, rows:', view.rows[0].n);
 
   const client = await pool.connect();
@@ -43,7 +47,10 @@ try {
       `select public.attendance_today(t.tenant_id)::text as today
        from (select tenant_id from public.attendance_settings limit 1) t`,
     );
-    console.log('attendance_today resolves (tenant tz):', today.rows[0]?.today ?? 'no tenant row');
+    console.log(
+      'attendance_today resolves (tenant tz):',
+      today.rows[0]?.today ?? 'no tenant row',
+    );
   } finally {
     await client.query('rollback');
     client.release();

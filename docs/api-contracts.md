@@ -108,10 +108,10 @@ go-live checklist beside the master-code and email-shortcut removal.
 
 ## Auth Roles
 
-| Role         | Can read                  | Can write                |
-|--------------|---------------------------|--------------------------|
-| `owner`      | All resources in tenant   | Customers, jobs, skills, invitations, company profile |
-| `technician` | Jobs assigned to self, sync | Workflow advance, attachment uploads |
+| Role         | Can read                    | Can write                                             |
+| ------------ | --------------------------- | ----------------------------------------------------- |
+| `owner`      | All resources in tenant     | Customers, jobs, skills, invitations, company profile |
+| `technician` | Jobs assigned to self, sync | Workflow advance, attachment uploads                  |
 
 ## Endpoints
 
@@ -122,6 +122,7 @@ go-live checklist beside the master-code and email-shortcut removal.
 Liveness probe. No JWT required. Not under `/api/v1` prefix.
 
 **Response 200:**
+
 ```json
 { "status": "ok" }
 ```
@@ -140,6 +141,7 @@ above), or skipped for a dev client (see "Dev-client SMS skip").
 Only Indian numbers can sign in by phone. Any other dial code is refused with `422`, before an SMS is sent.
 
 **Responses:**
+
 - `200` — `{ otp_session_id: UUID, expires_at: ISO8601 }` (the code itself is never in the response)
 - `422` — Invalid phone format
 - `429` — Rate limit exceeded (`Retry-After` header carries the window remainder)
@@ -155,6 +157,7 @@ dies at the SMS cutover).
 **Body:** `{ otpSessionId: UUID, otpCode: string }`
 
 **Responses:**
+
 - `200` — `{ token: JWT, user: { userId, tenantId | null, role, name | null } }`
 - `401` — Invalid/expired/locked OTP session
 - `422` — Invalid OTP code format
@@ -175,6 +178,7 @@ denied server-side regardless of what the client subscribes to.
 **Body:** none
 
 **Responses:**
+
 - `200` — `{ token: string (JWT: sub + role: 'authenticated' + exp; iat added automatically), expiresAt: ISO8601 }` (same shape for both roles)
 - `401` — Missing or invalid JWT
 
@@ -204,6 +208,7 @@ Invite a technician by phone number. Creates a `users` row with `status: invited
 `skillIds` are global skills-catalog UUIDs — exactly what `GET /skills` serves. Skills are optional for every role, so an invite may go out with an empty list.
 
 **Responses:**
+
 - `201` — `{ invite_id: UUID }`
 - `403` — Technician JWT
 - `409` — Phone already an active member of this tenant
@@ -224,6 +229,7 @@ for backward compatibility; the app always sends it from the signup profile
 screen.
 
 **Responses:**
+
 - `201` — Company created; `{ token, tenant }`
 - `200` — Company updated (idempotent); `{ token, tenant }`
 - `403` — Technician JWT
@@ -267,8 +273,8 @@ Role-branched profile payload — the app's primary boot call.
   pre-onboarding owner (no tenant) carries the attendance-free default.
 - **Technician:** own skills, own jobs page, own jobCounts — plus the
   `attendance` mirror (15-7/AD-17): `{ attendanceEnabled, attendanceAccess
-  ('none' | 'upcoming' | 'active' | 'history_only'), attendanceStartDate,
-  onboardedAt, pendingLeaveRequests }` for first load, read from the same
+('none' | 'upcoming' | 'active' | 'history_only'), attendanceStartDate,
+onboardedAt, pendingLeaveRequests }` for first load, read from the same
   `attendance_access_state` view as `GET /attendance/me/access`; refetches
   use that light endpoint, not the profile
 - **`attendance.pendingLeaveRequests` (20-1)** — view column (migration
@@ -306,6 +312,7 @@ jobs regardless of the day window; the owner view keeps the pure window. A
 `jobsCursor` minted for one scope is rejected (400) on the other.
 
 **Responses:**
+
 - `200` — Role-specific profile payload
 - `400` — Malformed / wrong-scope cursor
 - `401` — Missing/invalid JWT
@@ -345,6 +352,7 @@ repeat call never moves the recorded instant.
 **Response (200):** `{ "welcomeSeen": true }`
 
 **Responses:**
+
 - `200` — Recorded
 - `401` — Missing/invalid JWT
 - `403` — Not a company owner (employees, viewers, Fenzit staff, no company)
@@ -371,6 +379,7 @@ it runs no database query of its own.
   `tenant: null`.
 
 **Responses:**
+
 - `200` — Access payload above
 - `401` — Missing/invalid JWT
 
@@ -392,6 +401,7 @@ the member record; unknown keys are stripped by the global validation pipe
 rather than saved.
 
 **Responses:**
+
 - `200` — Updated profile payload
 - `400` — `VALIDATION_ERROR`: nothing to change, or personal fields sent by a
   caller with no company
@@ -406,19 +416,20 @@ rather than saved.
 Both are two-phase and identical in shape: the client asks for a presigned PUT,
 uploads straight to R2, then confirms so the backend can check the object.
 
-| Route | Role | Body | Notes |
-|---|---|---|---|
-| `POST /users/me/avatar/upload-url` | any signed-in | `{ mimeType, sizeBytes }` | `image/jpeg` or `image/png`, 2 MB or less |
-| `PUT /users/me/avatar` | any signed-in | `{ key }` | key must sit under `avatars/<userId>/` |
-| `POST /company/logo/upload-url` | `company.manage` | `{ mimeType, sizeBytes }` | key minted under `logos/<tenantId>/` |
-| `PUT /company/logo` | `company.manage` | `{ key }` | conditional on the key it read, so a racing save is not overwritten |
-| `DELETE /company/logo` | `company.manage` | — | clears `logo_key` and deletes the object |
+| Route                              | Role             | Body                      | Notes                                                               |
+| ---------------------------------- | ---------------- | ------------------------- | ------------------------------------------------------------------- |
+| `POST /users/me/avatar/upload-url` | any signed-in    | `{ mimeType, sizeBytes }` | `image/jpeg` or `image/png`, 2 MB or less                           |
+| `PUT /users/me/avatar`             | any signed-in    | `{ key }`                 | key must sit under `avatars/<userId>/`                              |
+| `POST /company/logo/upload-url`    | `company.manage` | `{ mimeType, sizeBytes }` | key minted under `logos/<tenantId>/`                                |
+| `PUT /company/logo`                | `company.manage` | `{ key }`                 | conditional on the key it read, so a racing save is not overwritten |
+| `DELETE /company/logo`             | `company.manage` | —                         | clears `logo_key` and deletes the object                            |
 
 The confirm step re-checks the key prefix (ownership), R2's size and
 content-type metadata, and the file's magic bytes, and **deletes the object on
 any refusal** — a client cannot smuggle a PDF in by declaring `image/png`.
 
 **Responses (both confirms):**
+
 - `200` — Stored; the avatar returns the profile payload, the logo the company
 - `403` — `FORBIDDEN`: key outside the caller's namespace
 - `404` — `RESOURCE_NOT_FOUND`: no such object; upload it first
@@ -449,6 +460,7 @@ businessTypeCodes }`. `companyName` cannot be blank. `stateCode` is derived
 from `gstin` and is never writable.
 
 **Responses:**
+
 - `200` — Updated company summary
 - `400` — `VALIDATION_ERROR`: malformed body
 - `403` — `FORBIDDEN`: not a company admin
@@ -479,6 +491,7 @@ the FE renders (the skill's human-readable name; there is no separate
 display-name field).
 
 **Responses:**
+
 - `401` — Missing/invalid JWT
 - `403` — Role outside owner/technician
 
@@ -498,6 +511,7 @@ column, never merged into the geocoded text; SPEC-customer-map-pin-picker
 CAP-5). All optional fields are stored null when absent.
 
 **Responses:**
+
 - `201` — Customer created
 - `400` — Company not set up
 - `403` — Technician JWT
@@ -511,6 +525,7 @@ Cursor-paginated list & search. Page size **50**.
 **Query:** `cursor?`, `limit=50`, `search?`, `countryCode?`
 
 **Responses:**
+
 - `200` — `{ items: Customer[], nextCursor: string | null }`
 - `400` — Company not set up / malformed cursor
 - `403` — Technician JWT
@@ -520,6 +535,7 @@ Cursor-paginated list & search. Page size **50**.
 Customer profile + paginated job history.
 
 **Responses:**
+
 - `200` — `{ customer: Customer, jobHistory: { data: JobHistoryItem[], nextCursor: string | null, hasMore: boolean } }` — each `JobHistoryItem` carries `id, jobNumber, scheduledStart, status, skillName`
 - `400` — Company not set up / malformed id
 - `403` — Technician JWT
@@ -549,6 +565,7 @@ accepts a single coordinate. An empty body, or one whose keys all strip away,
 response — `phoneNumber`/`countryCode` unchanged).
 
 **Responses:**
+
 - `200` — Customer updated
 - `400` — Company not set up / malformed id / nothing to update (a malformed
   UUID is 400; an unknown or foreign-tenant UUID is 404)
@@ -574,7 +591,7 @@ existing ones:
 - `workflowTemplate: { version, steps } | null` — the stamped template the job
   advances through, as the FK embed. `steps` is the template's step list with
   camelCase fields: `{ key, label, requiresPhoto, requiresSignature,
-  setsStatus, advancesOn }` (`key` stays snake_case — it is the step
+setsStatus, advancesOn }` (`key` stays snake_case — it is the step
   identifier the advance API takes). `null` on the rare degraded re-fetch
   (write succeeded, embed re-fetch failed — the write is never turned into a
   500).
@@ -608,6 +625,7 @@ updatable fields provided". Deploy this backend first; the app must stop
 sending and reading the flags in its Epic 5 change.)
 
 **Responses:**
+
 - `201` — Job created (`status: scheduled`, `currentStep: null`)
 - `400` — Company not set up / `skillId` unknown or inactive in the catalog
 - `404` — Customer or technician not found
@@ -643,6 +661,7 @@ assume every row is scheduled for today.
 `cursor?`
 
 **Responses:**
+
 - `200` — `{ items: Job[], nextCursor: string | null }`
 - `400` — Company not set up / malformed cursor
 - `422` — Validation error
@@ -661,6 +680,7 @@ resolved Places line or null, carried so clients can show it separately from
 the user's own street text — design v2).
 
 **Responses:**
+
 - `200` — Full job detail payload
 - `403` — Technician viewing a job not assigned to them
 - `404` — Job not found (or another tenant)
@@ -672,6 +692,7 @@ Edit, reassign, or cancel a scheduled job.
 **Body:** `{ scheduled_at?, technician_id?, notes?, status? }`
 
 **Responses:**
+
 - `200` — Updated job
 - `403` — Technician JWT
 - `404` — Job or technician not found
@@ -701,6 +722,7 @@ is the frontend's job (Story 4.5).
 **Body:** `{ step: string }`
 
 **Responses:**
+
 - `200` — Updated job
 - `403` — Owner JWT, or technician not assigned to the job
 - `409` — Job is not advanceable in current status
@@ -730,9 +752,10 @@ token via `GET /api/v1/auth/realtime-token`.
 — `mimeType` must be one of `image/jpeg | image/png | image/heic`.
 
 **Responses:**
+
 - `200` — `{ presignedPutUrl: string (presigned R2 PUT; the signature covers
-  the `Content-Type` header), uploadId: UUID, key: string (R2 object key,
-  tenant/job-scoped), expiresAt: ISO8601 (900 s — matches the URL TTL) }`
+the `Content-Type` header), uploadId: UUID, key: string (R2 object key,
+tenant/job-scoped), expiresAt: ISO8601 (900 s — matches the URL TTL) }`
 - `409` — Photo limit reached (5 confirmed photos max per job)
 - `422` — Validation error (unknown mimeType, missing fields)
 
@@ -765,6 +788,7 @@ key-based replay.
 **Body:** `{ sizeBytes: number }` (integer, ≥ 1)
 
 **Responses:**
+
 - `200` — The confirmed attachment (`{ id, type, createdAt }`)
 - `404` — Job or upload not found
 - `409` — Photo limit reached (5 max per job — unconditional, template-independent)
@@ -802,6 +826,7 @@ deep-link target for later attendance/leave events — all current job/report
 rows return them as `null`.
 
 **Responses:**
+
 - `200` — `{ data: [...], nextCursor: string | null, hasMore }`
 - `400` — Malformed or foreign-scope cursor
 - `401` — Missing/invalid JWT
@@ -810,6 +835,7 @@ rows return them as `null`.
 #### `GET /api/v1/notifications/unread-count` `[Bearer JWT]`
 
 **Responses:**
+
 - `200` — `{ unreadCount: number }` (rows with `read_at IS NULL` for the caller)
 
 #### `POST /api/v1/notifications/mark-read` `[Bearer JWT]`
@@ -820,6 +846,7 @@ ids silently no-op.
 **Body:** `{ ids: string[] }` (UUIDs, 1–100 items)
 
 **Responses:**
+
 - `200` — `{ markedCount: number }` (rows actually marked)
 - `401` — Missing/invalid JWT
 - `422` — Validation error (empty ids, non-UUID id, > 100 ids)
@@ -829,6 +856,7 @@ ids silently no-op.
 Marks every unread row of the caller read. Idempotent (repeat → `markedCount: 0`).
 
 **Responses:**
+
 - `200` — `{ markedCount: number }`
 - `401` — Missing/invalid JWT
 
@@ -862,16 +890,17 @@ specific error code, not a generic `422`):
 
 ```json
 {
-  "reportType": "technician_job_activity",   // optional, registry key; defaults to the first report
-  "startDate": "2026-09-01",                 // required, YYYY-MM-DD inclusive
-  "endDate": "2026-09-15",                   // required, YYYY-MM-DD inclusive, not future (IST)
-  "technicianIds": ["<uuid>"]                // optional; absent/empty = all technicians; max 25
+  "reportType": "technician_job_activity", // optional, registry key; defaults to the first report
+  "startDate": "2026-09-01", // required, YYYY-MM-DD inclusive
+  "endDate": "2026-09-15", // required, YYYY-MM-DD inclusive, not future (IST)
+  "technicianIds": ["<uuid>"] // optional; absent/empty = all technicians; max 25
 }
 ```
 
 Sends `x-idempotency-key` (UUID v4) to make retries return the same row.
 
 **Responses:**
+
 - `201` — `{ id, status: 'queued', createdAt }`
 - `400` — `VALIDATION_ERROR` (bad date format / start > end / future end date / non-technician in `technicianIds`), `REPORT_RANGE_TOO_LARGE` (> 92 days), `REPORT_TOO_MANY_TECHNICIANS` (> 25)
 - `401` — Missing/invalid JWT
@@ -888,6 +917,7 @@ technicianCount, status, errorCode, createdAt, completedAt }` —
 `technicianCount` is `null` when the report covers all technicians.
 
 **Responses:**
+
 - `200` — `{ data: [...], nextCursor: string | null, hasMore }`
 - `400` — Malformed or foreign-scope cursor
 - `401` / `403` — as above
@@ -901,6 +931,7 @@ technicianIds }, status, createdAt, completedAt }` plus:
 - `status: 'failed'` → adds `error: { code }` (stable engine error code)
 
 **Responses:**
+
 - `200` — status response (any state)
 - `401` / `403` — as above
 - `404` — Unknown id or other company's report
@@ -917,6 +948,7 @@ re-queue twice; the losing call sees the row no longer failed. Fresh
 `x-idempotency-key` per tap, same rule as create.
 
 **Responses:**
+
 - `201` — `{ id, status: 'queued', createdAt }`
 - `400` — `VALIDATION_ERROR` (caller has no tenant)
 - `401` / `403` — as above
@@ -946,6 +978,7 @@ Resume state. `started=false` until `POST /attendance/setup` is called.
 (`currentStep`/`setupCompletedAt` are null before start/completion).
 
 **Responses:**
+
 - `200` — setup state
 - `400` — `VALIDATION_ERROR` (caller has no tenant)
 - `401` / `403` — as above
@@ -961,6 +994,7 @@ rows. `201` on the first start, `200` when already under way.
 shape as GET, with the status code distinguishing first-start from resume.
 
 **Responses:**
+
 - `201` — wizard started (first time)
 - `200` — wizard already under way (returns current state)
 - `400` — `VALIDATION_ERROR` (caller has no tenant)
@@ -978,6 +1012,7 @@ steps → 422). Once setup is completed the wizard is closed — PATCH returns
 **Body:** `{ currentStep: 'offices' | 'timings' | 'weekly_off' | 'holidays' | 'employees' }`
 
 **Responses:**
+
 - `200` — step saved
 - `400` — `VALIDATION_ERROR` (caller has no tenant)
 - `401` / `403` — as above
@@ -998,6 +1033,7 @@ setup incomplete.
 **Response:** `{ started, currentStep, setupCompletedAt, enabled }`
 
 **Responses:**
+
 - `200` — setup completed
 - `401` / `403` — as above
 - `404` — `ATTENDANCE_SETUP_NOT_STARTED`
@@ -1056,6 +1092,7 @@ List offices. Archived offices are hidden unless `?includeArchived=true`
 **Response:** `Office[]` (empty list is fine, never 404)
 
 **Responses:**
+
 - `200` — offices list
 - `400` — `VALIDATION_ERROR` (caller has no tenant)
 - `401` / `403` — as above
@@ -1068,6 +1105,7 @@ screen's source).
 **Response:** `{ id, name, latitude, longitude, radiusM, archivedAt, rules: OfficeRule[] }`
 
 **Responses:**
+
 - `200` — office detail (archived offices are readable too; their rule
   history stays intact)
 - `400` — `VALIDATION_ERROR` (malformed office id — not a UUID)
@@ -1084,6 +1122,7 @@ lateCutoffMinutes?, fullDayHours?, halfDayHours? }` (defaults: radius 100,
 cut-off 15, hours 8/4)
 
 **Responses:**
+
 - `201` — office created, response carries the seeded rule
 - `401` / `403` — as above
 - `409` — `ATTENDANCE_OFFICE_NAME_TAKEN` (case-insensitive)
@@ -1092,6 +1131,7 @@ cut-off 15, hours 8/4)
 #### `PATCH /api/v1/attendance/offices/:id` `[Bearer JWT, Role: owner]`
 
 One route, two write mechanics (user decision 2026-09-26):
+
 - name/latitude/longitude/radiusM → guarded single-row UPDATE (immediate,
   not effective-dated; an archived office returns 404);
 - startTime/endTime/lateCutoffMinutes/fullDayHours/halfDayHours →
@@ -1101,6 +1141,7 @@ One route, two write mechanics (user decision 2026-09-26):
 **Body:** any of the fields above; at least one required.
 
 **Responses:**
+
 - `200` — updated, response carries the full rules history
 - `400` — `VALIDATION_ERROR` (nothing to update / partial rules set / no tenant / malformed office id)
 - `404` — `ATTENDANCE_OFFICE_NOT_FOUND` (unknown, other tenant's, or archived)
@@ -1115,6 +1156,7 @@ assignments (AD-25). Idempotent: an already-archived office is a no-op
 success (204). Never a hard delete.
 
 **Responses:**
+
 - `204` — archived
 - `400` — `VALIDATION_ERROR` (malformed office id)
 - `401` / `403` — as above
@@ -1132,6 +1174,7 @@ AD-24 preview: who blocks archiving this office — the same
 (empty list = free to archive)
 
 **Responses:**
+
 - `200` — blocker list (possibly empty)
 - `400` — `VALIDATION_ERROR` (malformed office id)
 - `404` — `ATTENDANCE_OFFICE_NOT_FOUND`
@@ -1165,6 +1208,7 @@ are dedupe-key bounded. "Today" comes only from `attendance_today` (AD-7).
 (stored sorted). At least one working day must remain (FR-18): a 7-day
 selection is rejected 422 (`ATTENDANCE_NO_WORKING_DAYS` — pre-DB service
 check, with the RPC's PT422 and the table CHECKs as backstops). An **empty `days` array is legal**:
+
 - on the default PUT it clears future defaults from `effectiveFrom`
   (absence of a covering row = all 7 days working);
 - on an override PUT it means "this employee works all 7 days" (the
@@ -1185,6 +1229,7 @@ picks are made on the fetched rows against `attendance_today`.
 **Response 200:** `{ configured: boolean, default: { days, validFrom, validTo } | null, next: … | null, history: […] }` — `configured` is true once the owner has saved the everyone rule at least once, including "no day off" (which leaves no row); false only for a company that never saved (R-11). `next` and `history` also carry a queued "clear" (no weekly off from a future date) as an entry with `days: []` and `validFrom` = the clear date (R-21); the DB stores no row for it. The stored timestamp `tenants.weekly_off_configured_at` is internal; only the boolean is exposed.
 
 **Responses:**
+
 - `200` — empty state is `{ configured: false, default: null, next: null, history: [] }` (never-configured is a 200, not a 404)
 - `400` — `VALIDATION_ERROR` (owner without a company)
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — `attendance_today` fails loud)
@@ -1200,6 +1245,7 @@ clipped at `effectiveFrom`, the new range is `[effectiveFrom, ∞)`.
 **Body:** `{ days: number[] (1–7, unique, ≤6, empty allowed), effectiveFrom?: 'YYYY-MM-DD' }`
 
 **Responses:**
+
 - `200` — resolved default: `{ configured, default, next, history }` (same shape as GET)
 - `400` — `VALIDATION_ERROR` (no tenant)
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND`
@@ -1215,6 +1261,7 @@ override row are absent — they read the tenant default.
 **Response 200:** `[{ employeeId, employeeName, avatarUrl, current: { days, validFrom, validTo } | null, next: … | null }]`
 
 **Responses:**
+
 - `200` — possibly empty list
 - `400` / `401` / `403` — as above
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — `attendance_today` fails loud)
@@ -1228,6 +1275,7 @@ Saving exactly the same `days` (an empty array included) from a later date that 
 **Body:** `{ days: number[], effectiveFrom?: 'YYYY-MM-DD' }`
 
 **Responses:**
+
 - `200` — `{ employeeId, employeeName, avatarUrl, current, next }`
 - `400` — `VALIDATION_ERROR` (malformed employee id / no tenant)
 - `404` — `ATTENDANCE_EMPLOYEE_NOT_FOUND` (employee not a tenant member) or `ATTENDANCE_TENANT_NOT_FOUND`
@@ -1241,6 +1289,7 @@ override dates keep their override; from `effectiveFrom` the employee
 reads the tenant default. Idempotent (no covering range → no-op).
 
 **Responses:**
+
 - `200` — post-removal state: `{ employeeId, employeeName, avatarUrl, current, next }`
 - `400` / `404` — as above
 - `422` — `VALIDATION_ERROR` (malformed `effectiveFrom` query)
@@ -1252,6 +1301,7 @@ Tenant-scoped holidays, ascending by date; the FE groups upcoming/past.
 **Response 200:** `[{ id, date: 'YYYY-MM-DD', name }]`
 
 **Responses:**
+
 - `200` — possibly empty list
 - `400` / `401` / `403` — as above
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — checked before the list read, the same fail-loud contract as the weekly-off reads)
@@ -1269,6 +1319,7 @@ enrolments covering the date the recipient branch is a guarded no-op
 **Body:** `{ date: 'YYYY-MM-DD', name: string (≤80, trimmed) }`
 
 **Responses:**
+
 - `201` — `{ id, date, name }`
 - `400` — `VALIDATION_ERROR` (no tenant)
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant)
@@ -1289,6 +1340,7 @@ silent.
 **Body (all optional):** `{ name?, description? (null clears), date? (YYYY-MM-DD — 409 when the target date is taken), scope?, officeIds? }`
 
 **Responses:**
+
 - `200` — `{ id, date, name, description, scope, officeIds }`
 - `400` — `VALIDATION_ERROR` (malformed id / no tenant / `officeIds` with scope 'all' / empty `officeIds` with scope 'offices')
 - `404` — `ATTENDANCE_HOLIDAY_NOT_FOUND` (unknown holiday) or `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — the service resolves `attendance_today` first, so these are distinct codes)
@@ -1305,6 +1357,7 @@ tracked employees so a planned day off doesn't vanish silently
 a guarded no-op.
 
 **Responses:**
+
 - `204` — removed
 - `400` — `VALIDATION_ERROR` (malformed id / no tenant)
 - `404` — `ATTENDANCE_HOLIDAY_NOT_FOUND` (unknown holiday) or `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — the service resolves `attendance_today` first, so these are distinct codes)
@@ -1322,6 +1375,7 @@ population as counts.
 **Response 200:** `{ date, affectedEmployees: [{ employeeId, employeeName, avatarUrl }], holiday: {…} | null, approvedLeaveCount, trackedCount, perOffice: [{ officeId, name, staffCount, closed }], unassignedCount }`
 
 **Responses:**
+
 - `200` — the facts above (empty lists when nothing covers the date)
 - `400` — `VALIDATION_ERROR` (no tenant)
 - `404` — `ATTENDANCE_TENANT_NOT_FOUND` (stale/unknown tenant — the service's `resolveTenantToday` fails loud, the dropped RPC's contract kept)
@@ -1389,7 +1443,7 @@ when upcoming; 20260928000001). Every surface below reads those same rows.
 (employee_id, valid daterange, enabled_at)`,
 `attendance_office_assignments (employee_id, office_id, valid)` — both
 AD-8 (`EXCLUDE USING gist` non-overlap, composite FKs onto
-`users(id, tenant_id)` / `attendance_offices(id, tenant_id)`); 
+`users(id, tenant_id)` / `attendance_offices(id, tenant_id)`);
 `attendance_onboarding (employee_id PK, onboarded_at)`; RLS enabled, no
 policies on all three (deny-by-default). Reconciled pre-existing function
 bodies (signatures unchanged): complete-setup **Gate 2 now requires a live
@@ -1409,8 +1463,7 @@ import).
 The roster: one row per technician — `{ employeeId, employeeName, phone, avatarUrl,
 attendanceEnabled, attendanceAccess, attendanceStartDate, attendanceEndedOn,
 enabledAt, onboardedAt, officeId, officeName }` (state from the view; names from
-users). Empty only when the tenant has no technicians (200 `[]`, never
-404) — enrolled or not, EVERY technician gets a row. `attendanceEndedOn`
+users). Empty only when the tenant has no technicians (200 `[]`, never 404) — enrolled or not, EVERY technician gets a row. `attendanceEndedOn`
 carries the me/access history_only-only semantics (19-6).
 
 **Field semantics (read before consuming — misreading these shipped a
@@ -1437,6 +1490,7 @@ co-writing the enrolment and the office assignment in one transaction.
 **Body:** `{ officeId: uuid, startDate?: 'YYYY-MM-DD' }`
 
 **Responses:**
+
 - `200` — the post-write access state
 - `400` — malformed employee id / no tenant / bad date
 - `404` — `ATTENDANCE_EMPLOYEE_NOT_FOUND` (not a tenant member) |
@@ -1663,6 +1717,7 @@ resolve.
 Resolves an autosuggest selection into a full address + coordinates.
 
 **Response 200:**
+
 ```json
 {
   "placeId": "…",
@@ -1673,6 +1728,7 @@ Resolves an autosuggest selection into a full address + coordinates.
   "longitude": 72.8296
 }
 ```
+
 `city`/`pincode` are `null` when the place lacks them (never omitted or
 `''`). A place Google cannot locate surfaces as a 502, never a
 null-coordinate success.
@@ -1689,6 +1745,7 @@ the per-endpoint rate limit bounds abuse).
 **Response 200:** all three fields `null` when the point has no address
 (e.g. open water) — a "not found" point is a success, never a 404; the
 caller falls back to showing the raw coordinates.
+
 ```json
 {
   "formattedAddress": "Andheri West, Mumbai, Maharashtra 400058, India",
@@ -1700,6 +1757,7 @@ caller falls back to showing the raw coordinates.
 Open-water point (no address anywhere near) — the payload the app must
 handle when the owner drops the pin off-shore; the row falls back to the
 raw coordinates:
+
 ```json
 {
   "formattedAddress": null,
@@ -1725,6 +1783,7 @@ Delta sync — returns jobs (assigned to this technician) changed since
 **Body:** `{ last_synced_at: ISO8601 | null }`
 
 **Responses:**
+
 - `200` — `SyncResponseDto` `{ server_time, jobs: Job[], deleted_job_ids: UUID[] }`
 - `403` — Owner JWT not allowed
 - `422` — Invalid `last_synced_at` format
@@ -1747,6 +1806,7 @@ Receives a Cloudflare R2 storage event. Verifies HMAC, processes the event
 **Body:** `StorageEventDto` — `{ objectKey, eventType, occurredAt }`
 
 **Responses:**
+
 - `200` — Event processed
 - `401` — Invalid HMAC
 - `422` — Validation error
@@ -1791,11 +1851,11 @@ recompute from current weekly-off/holiday facts.
   caller answers `409 DUPLICATE_RESOURCE`.
 - `GET …/me/leave?cursor&limit` → own history (cursor scope `leave-me-list`).
 - `GET …/me/leave/:id/preview` → `200 { action: 'cancel', actionDates,
-  keepDates, request }` (empty `actionDates` when nothing is actionable —
+keepDates, request }` (empty `actionDates` when nothing is actionable —
   previews never 409).
 - `POST …/me/leave/:id/cancel` → `200` refreshed view + `cancelledDates`;
   no reason (FR-15). Own retry answers `200`; a conflicting state `409
-  LEAVE_NOT_CANCELLABLE`.
+LEAVE_NOT_CANCELLABLE`.
 
 **Owner routes (`/api/v1/attendance/leave`):**
 
@@ -1806,13 +1866,13 @@ recompute from current weekly-off/holiday facts.
 - `GET …/leave/:id/preview` → revoke split (as above).
 - `POST …/leave/:id/approve` / `POST …/leave/:id/reject` (`{ reason? }` —
   empty valid) → `200` refreshed view; own retry `200`, conflict `409
-  LEAVE_NOT_PENDING`.
+LEAVE_NOT_PENDING`.
 - `POST …/leave/:id/revoke` (`{ reason }` required) → `200` refreshed view
-  + `revokedDates`.
+  - `revokedDates`.
 - `POST …/leave/on-behalf` — `{ employeeId, startDate, endDate?, part?,
-  reason }` + `X-Idempotency-Key` → `201` with every day APPROVED
+reason }` + `X-Idempotency-Key` → `201` with every day APPROVED
   immediately (FR-16); a target outside the tenant answers `404
-  ATTENDANCE_EMPLOYEE_NOT_FOUND` before any other check.
+ATTENDANCE_EMPLOYEE_NOT_FOUND` before any other check.
 
 **The five apply rejections, in report order (first wins):** span/format
 (`LEAVE_INVALID_RANGE`, incl. the 62-day cap) → start-date floor
@@ -1890,14 +1950,14 @@ sums these same rows.
   range, oldest first; `today` is the tenant-local date the read ran under
   (spec-18-3 D2 — clients never derive a device date); `from ≤ to`, span ≤ 62
   days (else `422
-  ATTENDANCE_INVALID_RANGE`); future dates valid input. `DayStatusRow`:
+ATTENDANCE_INVALID_RANGE`); future dates valid input. `DayStatusRow`:
   `{ workDate, status, lateMinutes, isLate, earlyCheckoutMinutes,
-  earlyCheckout, workedMinutes, daysWorked, leaveCredit,
-  workedOnHolidayCredit, isWeeklyOff, holidayName, isWorkingDay,
-  officeId, officeName, checkinAt, checkoutAt,
-  checkinSource: 'gps'|'manual'|null, checkoutSource,
-  checkinDistanceM, checkoutDistanceM, markers,
-  latestCorrection?, leaveRequestId }`; instants are tenant-offset ISO (AD-7); the
+earlyCheckout, workedMinutes, daysWorked, leaveCredit,
+workedOnHolidayCredit, isWeeklyOff, holidayName, isWorkingDay,
+officeId, officeName, checkinAt, checkoutAt,
+checkinSource: 'gps'|'manual'|null, checkoutSource,
+checkinDistanceM, checkoutDistanceM, markers,
+latestCorrection?, leaveRequestId }`; instants are tenant-offset ISO (AD-7); the
   distances (metres, the stored record columns) are surfaced ONLY for
   gps-sourced instants — a times-only correction substitutes manual
   instants while the stored distance describes the original GPS fix, so
@@ -1919,16 +1979,16 @@ sums these same rows.
 - `PUT /attendance/corrections/:employeeId/:workDate` `[owner]` — body:
   exactly one of `{ status: 'present'|'half_day'|'absent', note }` XOR
   `{ checkinAt, checkoutAt?, note }` (a checkout alone → `422
-  VALIDATION_ERROR`; no `X-Idempotency-Key` — AD-6's letter: a replay is
+VALIDATION_ERROR`; no `X-Idempotency-Key` — AD-6's letter: a replay is
   a legitimate re-correction). A malformed `employeeId` (non-UUID) and a
   malformed `workDate` both answer `422 VALIDATION_ERROR` pre-DB — never
   Postgres's raw 400. Gates in order: 404
   employee scope + note hygiene (trim, control chars, 1-500) → `422
-  ATTENDANCE_FUTURE_DATE` (workDate > tenant today) → `422
-  ATTENDANCE_DATE_NOT_TRACKED` → instants anchor the work date (check-in
+ATTENDANCE_FUTURE_DATE` (workDate > tenant today) → `422
+ATTENDANCE_DATE_NOT_TRACKED` → instants anchor the work date (check-in
   exactly; check-out on the date or +1 day; NEITHER instant after DB now
   → `422 ATTENDANCE_INVALID_RANGE`) → upsert + ONE audit row. `200 { workDate,
-  override, correctedAt, actorId }`; `attendance_records` is never touched.
+override, correctedAt, actorId }`; `attendance_records` is never touched.
 - `DELETE /attendance/corrections/:employeeId/:workDate` `[owner]` → soft
   delete → `200 { deleted: boolean }`, `200 { deleted: false }` on an own
   retry; ONE audit row ("Removed correction", new value empty).
@@ -1938,7 +1998,7 @@ sums these same rows.
   `employeeId` → `422 VALIDATION_ERROR`, same as the write routes; the
   `me` read 403s `ATTENDANCE_NOT_TRACKED` when the access state is none)
   → `PaginatedResponse` of `{ id, employeeId, workDate, correctedAt,
-  actorName, note, oldValue, newValue }`. Page bounds: `limit` 1-50
+actorName, note, oldValue, newValue }`. Page bounds: `limit` 1-50
   (default 20); pages order `created_at desc, id desc`; a foreign-scope
   cursor → `400 VALIDATION_ERROR 'Invalid cursor'`. The
   `attendance_correction_audit.seq` identity column is reserved for the
@@ -1983,12 +2043,12 @@ holidays. Approved leave shifts/suppresses; pending leave suppresses
 nothing. Registry entries: `notification-events.ts` (AD-13 — the FE mirror
 is the Epic 19 FE stories' work).
 
-| Event (recipient) | Due instant (tenant wall time) | Payload (camelCase) | Dedupe key (tenant-prefixed) |
-|---|---|---|---|
-| `attendance.reminder_checkin` (employee; wave 1) | Start + Late cut-off (Midpoint + cut-off on an approved first-half leave day; an approved FULL-day leave suppresses) | `{ workDate }` | `<tenantId>:attendance.reminder_checkin:<recipientId>:<workDate>` |
-| `attendance.reminder_checkout` (employee; wave 1) | Expected end + actual late minutes (`late = 0` → Expected end; Midpoint + late on an approved second-half leave day) | `{ workDate, checkinAt }` | `<tenantId>:attendance.reminder_checkout:<recipientId>:<workDate>` |
-| `attendance.reminder_not_checked_in` (owner per office; wave 2) | Start + Late cut-off | `{ officeName, notCheckedInCount, workDate }` | `<tenantId>:attendance.reminder_not_checked_in:<recipientId>:<workDate>:<officeId>` |
-| `leave.pending_reminder` (owner; wave 2) | 10:00 tenant wall time, once per day | `{ pendingCount }` | `<tenantId>:leave.pending_reminder:<recipientId>:<workDate>` |
+| Event (recipient)                                               | Due instant (tenant wall time)                                                                                       | Payload (camelCase)                           | Dedupe key (tenant-prefixed)                                                        |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `attendance.reminder_checkin` (employee; wave 1)                | Start + Late cut-off (Midpoint + cut-off on an approved first-half leave day; an approved FULL-day leave suppresses) | `{ workDate }`                                | `<tenantId>:attendance.reminder_checkin:<recipientId>:<workDate>`                   |
+| `attendance.reminder_checkout` (employee; wave 1)               | Expected end + actual late minutes (`late = 0` → Expected end; Midpoint + late on an approved second-half leave day) | `{ workDate, checkinAt }`                     | `<tenantId>:attendance.reminder_checkout:<recipientId>:<workDate>`                  |
+| `attendance.reminder_not_checked_in` (owner per office; wave 2) | Start + Late cut-off                                                                                                 | `{ officeName, notCheckedInCount, workDate }` | `<tenantId>:attendance.reminder_not_checked_in:<recipientId>:<workDate>:<officeId>` |
+| `leave.pending_reminder` (owner; wave 2)                        | 10:00 tenant wall time, once per day                                                                                 | `{ pendingCount }`                            | `<tenantId>:leave.pending_reminder:<recipientId>:<workDate>`                        |
 
 Reminder recipients are FR-2-tracked and grace-aware (the enable-day grace
 skips the check-in reminder and the summary count); a status-only day

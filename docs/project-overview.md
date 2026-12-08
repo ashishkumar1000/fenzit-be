@@ -22,21 +22,21 @@ workflow templates, generic workflow engine, widened read surfaces).
 
 ## Tech Stack Summary
 
-| Category       | Technology                                | Version  | Justification |
-|----------------|-------------------------------------------|----------|---------------|
-| Runtime        | Bun                                       | 1.4.5+   | Fast startup; required for OTP caching. `bun lint` needs canary. |
-| Framework      | NestJS (Fastify adapter)                  | v11      | Module boundaries, DI, decorators |
-| HTTP           | Fastify                                   | v5       | Lower overhead vs Express; supports `ignoreTrailingSlash` (AR-22) |
-| ORM/DB driver  | `@supabase/supabase-js`                   | ^2.108   | Direct Postgres + PostgREST RPC |
-| Database       | Supabase Postgres                         | managed  | Row-Level Security enforces tenancy |
-| Cache          | `@nestjs/cache-manager`                   | ^3.1.3   | In-memory OTP sessions (AR-8) |
-| Auth           | `@nestjs/jwt` + Supabase JWT secret       | ^11      | Custom-issued JWTs, 7d expiry |
-| Validation     | `class-validator` + `class-transformer`   | latest   | DTO validation, `ValidationPipe` |
-| Config         | `@nestjs/config` + Joi                   | ^4 / ^18 | Joi schema validates `.env` |
-| Object storage | Cloudflare R2 via `@aws-sdk/client-s3`    | ^3.1073  | S3-compatible API, presigned PUTs |
-| API docs       | `@nestjs/swagger`                         | ^11      | Swagger UI at `/api/docs` (non-prod) |
-| Testing        | Jest + ts-jest + supertest                | ^30      | Unit + e2e (see `test/`) |
-| Linting        | Bun `bun lint` + `bun fmt`                | 1.4.6+   | `bunfig.toml` (`[lint]`, `[fmt]`) |
+| Category       | Technology                              | Version  | Justification                                                     |
+| -------------- | --------------------------------------- | -------- | ----------------------------------------------------------------- |
+| Runtime        | Bun                                     | 1.4.5+   | Fast startup; required for OTP caching. `bun lint` needs canary.  |
+| Framework      | NestJS (Fastify adapter)                | v11      | Module boundaries, DI, decorators                                 |
+| HTTP           | Fastify                                 | v5       | Lower overhead vs Express; supports `ignoreTrailingSlash` (AR-22) |
+| ORM/DB driver  | `@supabase/supabase-js`                 | ^2.108   | Direct Postgres + PostgREST RPC                                   |
+| Database       | Supabase Postgres                       | managed  | Row-Level Security enforces tenancy                               |
+| Cache          | `@nestjs/cache-manager`                 | ^3.1.3   | In-memory OTP sessions (AR-8)                                     |
+| Auth           | `@nestjs/jwt` + Supabase JWT secret     | ^11      | Custom-issued JWTs, 7d expiry                                     |
+| Validation     | `class-validator` + `class-transformer` | latest   | DTO validation, `ValidationPipe`                                  |
+| Config         | `@nestjs/config` + Joi                  | ^4 / ^18 | Joi schema validates `.env`                                       |
+| Object storage | Cloudflare R2 via `@aws-sdk/client-s3`  | ^3.1073  | S3-compatible API, presigned PUTs                                 |
+| API docs       | `@nestjs/swagger`                       | ^11      | Swagger UI at `/api/docs` (non-prod)                              |
+| Testing        | Jest + ts-jest + supertest              | ^30      | Unit + e2e (see `test/`)                                          |
+| Linting        | Bun `bun lint` + `bun fmt`              | 1.4.6+   | `bunfig.toml` (`[lint]`, `[fmt]`)                                 |
 
 ## Architecture Type
 
@@ -80,13 +80,13 @@ no module depends on another feature module.
 
 ## External Integration Surface
 
-| Caller              | Mechanism                              | Auth                          |
-|---------------------|----------------------------------------|-------------------------------|
-| Mobile (Owner)      | HTTPS REST `POST/GET/PATCH/DELETE /api/v1/*` | Bearer JWT (7d)         |
-| Mobile (Technician) | Same as Owner but with technician role | Bearer JWT (7d)               |
-| Cloudflare Worker   | `POST /internal/webhooks/storage`      | Shared secret header          |
-| Postgres            | `supabase.rpc()` for atomic operations | RLS via JWT claims            |
-| Cloudflare R2       | Presigned `PUT` URLs (mobile uploads)  | URL signature (time-limited)  |
+| Caller              | Mechanism                                    | Auth                         |
+| ------------------- | -------------------------------------------- | ---------------------------- |
+| Mobile (Owner)      | HTTPS REST `POST/GET/PATCH/DELETE /api/v1/*` | Bearer JWT (7d)              |
+| Mobile (Technician) | Same as Owner but with technician role       | Bearer JWT (7d)              |
+| Cloudflare Worker   | `POST /internal/webhooks/storage`            | Shared secret header         |
+| Postgres            | `supabase.rpc()` for atomic operations       | RLS via JWT claims           |
+| Cloudflare R2       | Presigned `PUT` URLs (mobile uploads)        | URL signature (time-limited) |
 
 ## Generated Documentation
 

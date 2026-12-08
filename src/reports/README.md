@@ -59,7 +59,7 @@ plain Postgres instead:
 - **Claim / lease / recovery:** single guarded UPDATEs in
   `engine/report-claims.ts` — `where id = ? and status = 'queued'` (fresh
   claim) and `where id = ? and status = 'generating' and locked_until <
-  now()` (lease recovery). A single conditional UPDATE is atomic in
+now()` (lease recovery). A single conditional UPDATE is atomic in
   Postgres: exactly one concurrent caller wins. `attempt_count` is bumped
   by each claim (the value comes from the poll read; the guarded UPDATE is
   the serialization point). `REPORT_MAX_ATTEMPTS` (default 3) caps recovery
@@ -157,15 +157,15 @@ data URIs; the footer is a `(currentPage, pageCount) => Content` callback.
 
 ## Env vars
 
-| Var | Default | Purpose |
-| --- | --- | --- |
-| `REPORT_PRESIGN_TTL_SECONDS` | 600 | Presigned URL TTL for the status endpoint |
-| `REPORT_POLL_INTERVAL_SECONDS` | 5 | Worker poll tick |
-| `REPORT_LEASE_SECONDS` | 300 | Claim lease (crash recovery window) |
-| `REPORT_WORKER_CONCURRENCY` | 1 | Renders processed per tick (NFR-1: sequential) |
-| `REPORT_MAX_JOBS` | 5000 | Oversize guard for the fetcher (12-5) |
-| `REPORT_MAX_ATTENDANCE_ROWS` | 25000 | Employee-day oversize guard for the attendance report (21-2) |
-| `REPORT_MAX_ATTEMPTS` | 3 | Recovery re-run cap |
+| Var                            | Default | Purpose                                                      |
+| ------------------------------ | ------- | ------------------------------------------------------------ |
+| `REPORT_PRESIGN_TTL_SECONDS`   | 600     | Presigned URL TTL for the status endpoint                    |
+| `REPORT_POLL_INTERVAL_SECONDS` | 5       | Worker poll tick                                             |
+| `REPORT_LEASE_SECONDS`         | 300     | Claim lease (crash recovery window)                          |
+| `REPORT_WORKER_CONCURRENCY`    | 1       | Renders processed per tick (NFR-1: sequential)               |
+| `REPORT_MAX_JOBS`              | 5000    | Oversize guard for the fetcher (12-5)                        |
+| `REPORT_MAX_ATTENDANCE_ROWS`   | 25000   | Employee-day oversize guard for the attendance report (21-2) |
+| `REPORT_MAX_ATTEMPTS`          | 3       | Recovery re-run cap                                          |
 
 ## Status machine
 

@@ -15,9 +15,10 @@ for (const row of tenants.rows) {
   await pool.query(`delete from public.tenants where id = $1`, [row.id]);
   console.log('deleted tenant', row.id);
 }
-const users = await pool.query(`select id from public.users where name like $1`, [
-  '16-4 probe%',
-]);
+const users = await pool.query(
+  `select id from public.users where name like $1`,
+  ['16-4 probe%'],
+);
 for (const row of users.rows) {
   await pool.query(`delete from public.users where id = $1`, [row.id]);
   console.log('deleted user', row.id);

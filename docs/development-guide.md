@@ -32,49 +32,49 @@ bun run start:dev          # nest start --watch (autoreload)
 
 ## Available Scripts
 
-| Script               | Purpose                                   |
-|----------------------|-------------------------------------------|
-| `bun run start`      | Production-style start (no watch)         |
-| `bun run start:dev`  | Watch mode (recommended for dev)          |
-| `bun run start:debug`| Watch + Node inspector                    |
-| `bun run start:prod` | Run pre-built `dist/src/main`                 |
-| `bun run build`      | Compile TypeScript → `dist/`              |
-| `bun run lint`       | `bun lint`, type-aware, fix mode          |
-| `bun run format`     | `bun fmt`                                 |
-| `bun run test`       | Unit tests (Jest, `*.spec.ts` under `src/`) |
-| `bun run test:cov`   | Coverage report → `coverage/`             |
-| `bun run test:e2e`   | E2E + integration suite (uses `test/jest-e2e.json`) |
+| Script                  | Purpose                                                                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run start`         | Production-style start (no watch)                                                                                                                         |
+| `bun run start:dev`     | Watch mode (recommended for dev)                                                                                                                          |
+| `bun run start:debug`   | Watch + Node inspector                                                                                                                                    |
+| `bun run start:prod`    | Run pre-built `dist/src/main`                                                                                                                             |
+| `bun run build`         | Compile TypeScript → `dist/`                                                                                                                              |
+| `bun run lint`          | `bun lint`, type-aware, fix mode                                                                                                                          |
+| `bun run format`        | `bun fmt`                                                                                                                                                 |
+| `bun run test`          | Unit tests (Jest, `*.spec.ts` under `src/`)                                                                                                               |
+| `bun run test:cov`      | Coverage report → `coverage/`                                                                                                                             |
+| `bun run test:e2e`      | E2E + integration suite (uses `test/jest-e2e.json`)                                                                                                       |
 | `bun run test:e2e:real` | Same suite with real-DB probes — needs real **Node** (not Bun) + `.env` with `SUPABASE_URL`/`SUPABASE_SERVICE_KEY`; env loaded via `node --env-file=.env` |
-| `bun run test:debug` | Node inspector + ts-jest                  |
+| `bun run test:debug`    | Node inspector + ts-jest                                                                                                                                  |
 
 ## Environment Variables
 
 All required, validated by `Joi` schema in `src/app.module.ts`. Missing or
 malformed values fail fast at boot.
 
-| Var                         | Required | Purpose |
-|-----------------------------|----------|---------|
-| `NODE_ENV`                  | yes (defaults `development`) | Toggles Swagger UI |
-| `PORT`                      | yes (defaults `3000`) | Listen port |
-| `SUPABASE_URL`              | yes | Project URL |
-| `SUPABASE_ANON_KEY`         | yes | Public anon key |
-| `SUPABASE_JWT_SECRET`       | yes (≥32 chars) | HMAC secret for JWT signing |
-| `SUPABASE_SERVICE_ROLE_KEY` | yes | Service role key (RLS-bypass for RPCs) |
-| `CLOUDFLARE_R2_*`           | yes | R2 credentials + bucket |
-| `WORKER_WEBHOOK_SECRET`     | yes (≥32 chars) | HMAC for `/internal/webhooks/storage` |
-| `MAX_ATTACHMENT_SIZE_BYTES` | no | Cap on client-reported size (default 50 MB; INT max 2,147,483,647) |
+| Var                         | Required                     | Purpose                                                            |
+| --------------------------- | ---------------------------- | ------------------------------------------------------------------ |
+| `NODE_ENV`                  | yes (defaults `development`) | Toggles Swagger UI                                                 |
+| `PORT`                      | yes (defaults `3000`)        | Listen port                                                        |
+| `SUPABASE_URL`              | yes                          | Project URL                                                        |
+| `SUPABASE_ANON_KEY`         | yes                          | Public anon key                                                    |
+| `SUPABASE_JWT_SECRET`       | yes (≥32 chars)              | HMAC secret for JWT signing                                        |
+| `SUPABASE_SERVICE_ROLE_KEY` | yes                          | Service role key (RLS-bypass for RPCs)                             |
+| `CLOUDFLARE_R2_*`           | yes                          | R2 credentials + bucket                                            |
+| `WORKER_WEBHOOK_SECRET`     | yes (≥32 chars)              | HMAC for `/internal/webhooks/storage`                              |
+| `MAX_ATTACHMENT_SIZE_BYTES` | no                           | Cap on client-reported size (default 50 MB; INT max 2,147,483,647) |
 
 ## Project Layout (where things live)
 
-| Want to...                          | Edit / Read                              |
-|-------------------------------------|------------------------------------------|
-| Add a new endpoint                  | `src/<feature>/<feature>.controller.ts`  |
-| Add a new RPC                       | New migration in `supabase/migrations/`  |
-| Change DTO validation               | `src/<feature>/dto/` + `class-validator` decorators |
-| Add a guard / decorator / filter    | `src/common/`                            |
-| Adjust RLS                           | New migration + update RLS test          |
-| Change auth behavior                | `src/auth/auth.service.ts`               |
-| Add a worker / scheduler            | `src/jobs/` (and the matching RPC)       |
+| Want to...                       | Edit / Read                                         |
+| -------------------------------- | --------------------------------------------------- |
+| Add a new endpoint               | `src/<feature>/<feature>.controller.ts`             |
+| Add a new RPC                    | New migration in `supabase/migrations/`             |
+| Change DTO validation            | `src/<feature>/dto/` + `class-validator` decorators |
+| Add a guard / decorator / filter | `src/common/`                                       |
+| Adjust RLS                       | New migration + update RLS test                     |
+| Change auth behavior             | `src/auth/auth.service.ts`                          |
+| Add a worker / scheduler         | `src/jobs/` (and the matching RPC)                  |
 
 ## Testing
 
@@ -189,13 +189,13 @@ bun run test:e2e -- rls-isolation
 The codebase is **Phase 1 only** — do not deploy as-is. Pre-launch blockers
 (from `fenzit-meta/docs/repos/fenzit-be/bmad-history/implementation-artifacts/deferred-work.md`):
 
-| ID | Issue | File |
-|---|---|---|
-| W1 | Mock OTP — `isValid = true` hardcoded | `src/auth/auth.service.ts` |
-| C1 | `createAdmin()` bypasses RLS in writes | `src/customers/customers.service.ts` (and similar) |
-| AR-10 | `findOrCreateUser` + `inviteTechnician` non-atomic | `src/auth/auth.service.ts` |
-| AR-20 | RLS isolation test always skipped in CI | `test/integration/rls-isolation.integration.spec.ts` |
-| AR-18 | No Dockerfile, no GH Actions, no DO config | repo root |
-| A2 | `sizeBytes` client-trusted | `src/jobs/dto/confirm-attachment.dto.ts` |
-| CR3.6-1 | Idempotency replay returns stale presigned URL | `src/common/interceptors/idempotency.interceptor.ts` |
-| — | Mock OTP delivery (`console.log` only) | `src/auth/mock-otp-delivery.provider.ts` |
+| ID      | Issue                                              | File                                                 |
+| ------- | -------------------------------------------------- | ---------------------------------------------------- |
+| W1      | Mock OTP — `isValid = true` hardcoded              | `src/auth/auth.service.ts`                           |
+| C1      | `createAdmin()` bypasses RLS in writes             | `src/customers/customers.service.ts` (and similar)   |
+| AR-10   | `findOrCreateUser` + `inviteTechnician` non-atomic | `src/auth/auth.service.ts`                           |
+| AR-20   | RLS isolation test always skipped in CI            | `test/integration/rls-isolation.integration.spec.ts` |
+| AR-18   | No Dockerfile, no GH Actions, no DO config         | repo root                                            |
+| A2      | `sizeBytes` client-trusted                         | `src/jobs/dto/confirm-attachment.dto.ts`             |
+| CR3.6-1 | Idempotency replay returns stale presigned URL     | `src/common/interceptors/idempotency.interceptor.ts` |
+| —       | Mock OTP delivery (`console.log` only)             | `src/auth/mock-otp-delivery.provider.ts`             |

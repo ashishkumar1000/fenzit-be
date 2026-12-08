@@ -50,9 +50,9 @@ jobs:
           # Pinned by ID: the earlier name lookup ("fenzit-be-1") matched nothing,
           # because fenzit-be-1 is the hostname, not the service name.
           SERVICE_ID: srv-db8qfnei0phs738lfdi0
-          POLL_SECONDS: "5"
-          DEPLOY_APPEAR_TIMEOUT: "300" # wait for Render to register the commit's deploy
-          WATCH_TIMEOUT: "1200"        # max time watching a deploy in progress
+          POLL_SECONDS: '5'
+          DEPLOY_APPEAR_TIMEOUT: '300' # wait for Render to register the commit's deploy
+          WATCH_TIMEOUT: '1200' # max time watching a deploy in progress
         run: |
           set -euo pipefail
 

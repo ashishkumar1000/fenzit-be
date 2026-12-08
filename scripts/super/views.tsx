@@ -44,53 +44,91 @@ export function ListView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   useInput((input, key) => {
-    if (key.escape) onMenu(rows ? `list “${query}” — ${rows.length} shown` : undefined);
+    if (key.escape)
+      onMenu(rows ? `list “${query}” — ${rows.length} shown` : undefined);
     if (input === 'n' && phase === 'result') {
       setRows(null);
       setError('');
       setPhase('input');
     }
   });
-  const search = useCallback(async (q: string) => {
-    setError('');
-    setQuery(q);
-    setPhase('loading');
-    try {
-      setRows(await listUsers(db, q));
-      setPhase('result');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase('input');
-    }
-  }, [db]);
+  const search = useCallback(
+    async (q: string) => {
+      setError('');
+      setQuery(q);
+      setPhase('loading');
+      try {
+        setRows(await listUsers(db, q));
+        setPhase('result');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase('input');
+      }
+    },
+    [db],
+  );
   if (phase === 'loading') {
-    return <Frame title="LIST" accent={C.green}><Spinner label={`Searching “${query}”…`} /></Frame>;
+    return (
+      <Frame title="LIST" accent={C.green}>
+        <Spinner label={`Searching “${query}”…`} />
+      </Frame>
+    );
   }
   if (phase === 'result' && rows) {
     return (
       <Frame title={`LIST — “${query}”`} accent={C.green} hint={RESULT_HINT}>
         <Panel accent={C.green}>
           <Text dimColor>
-            {'  '}{'PHONE'.padEnd(LIST_COLS.phone)}{'NAME'.padEnd(LIST_COLS.name)}{'COMPANY'.padEnd(LIST_COLS.company)}{'ROLE'.padEnd(LIST_COLS.role)}CREATED
+            {'  '}
+            {'PHONE'.padEnd(LIST_COLS.phone)}
+            {'NAME'.padEnd(LIST_COLS.name)}
+            {'COMPANY'.padEnd(LIST_COLS.company)}
+            {'ROLE'.padEnd(LIST_COLS.role)}CREATED
           </Text>
           {rows.map((r, i) => (
             <Text key={i}>
-              {'  '}{r.phone_number.padEnd(LIST_COLS.phone)}
-              {(r.name ?? '(no name)').padEnd(LIST_COLS.name).slice(0, LIST_COLS.name)}
-              {(r.company_name ?? '-').padEnd(LIST_COLS.company).slice(0, LIST_COLS.company)}
-              {(r.role ? `${r.role}/${r.status}` : '-').padEnd(LIST_COLS.role).slice(0, LIST_COLS.role)}
+              {'  '}
+              {r.phone_number.padEnd(LIST_COLS.phone)}
+              {(r.name ?? '(no name)')
+                .padEnd(LIST_COLS.name)
+                .slice(0, LIST_COLS.name)}
+              {(r.company_name ?? '-')
+                .padEnd(LIST_COLS.company)
+                .slice(0, LIST_COLS.company)}
+              {(r.role ? `${r.role}/${r.status}` : '-')
+                .padEnd(LIST_COLS.role)
+                .slice(0, LIST_COLS.role)}
               <Text dimColor>{fmtDate(r.created_at)}</Text>
-              {r.platform_admin && <Text bold color={C.amber}> STAFF</Text>}
-              {r.disabled && <Text bold color={C.red}> DISABLED</Text>}
+              {r.platform_admin && (
+                <Text bold color={C.amber}>
+                  {' '}
+                  STAFF
+                </Text>
+              )}
+              {r.disabled && (
+                <Text bold color={C.red}>
+                  {' '}
+                  DISABLED
+                </Text>
+              )}
             </Text>
           ))}
         </Panel>
-        <Text dimColor>{rows.length === 0 ? 'No match.' : `${rows.length} shown · newest first`}</Text>
+        <Text dimColor>
+          {rows.length === 0
+            ? 'No match.'
+            : `${rows.length} shown · newest first`}
+        </Text>
       </Frame>
     );
   }
   return (
-    <Frame title="LIST" subtitle="find people by phone or name" accent={C.green} hint={READ_HINT}>
+    <Frame
+      title="LIST"
+      subtitle="find people by phone or name"
+      accent={C.green}
+      hint={READ_HINT}
+    >
       {error && <ErrorLine message={error} />}
       <PhoneInput label="Fragment" onSubmit={(v) => void search(v)} />
     </Frame>
@@ -113,42 +151,72 @@ export function StatsView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
     if (key.escape || input === 'b') onMenu();
   });
   useEffect(() => {
-    statsData(db).then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    statsData(db)
+      .then(setData)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [db]);
   if (error) {
-    return <Frame title="STATS" accent={C.red} hint={READ_HINT}><ErrorLine message={error} /></Frame>;
+    return (
+      <Frame title="STATS" accent={C.red} hint={READ_HINT}>
+        <ErrorLine message={error} />
+      </Frame>
+    );
   }
   if (!data) {
-    return <Frame title="STATS" accent={C.green}><Spinner label="Counting every table…" /></Frame>;
+    return (
+      <Frame title="STATS" accent={C.green}>
+        <Spinner label="Counting every table…" />
+      </Frame>
+    );
   }
   const byKey = new Map(data.map((d) => [d.key, d.value]));
   const max = Math.max(1, ...data.map((d) => d.value));
   const seen = new Set<string>();
   return (
-    <Frame title="STATS" subtitle="every table that matters" accent={C.green} hint={READ_HINT}>
+    <Frame
+      title="STATS"
+      subtitle="every table that matters"
+      accent={C.green}
+      hint={READ_HINT}
+    >
       <Panel accent={C.green}>
         {STAT_SECTIONS.map((sec) => (
           <Box key={sec.label} flexDirection="column" marginBottom={0}>
             <Text>
-              {'  '}<Text bold color={sec.color}>◆ {sec.label}</Text>
+              {'  '}
+              <Text bold color={sec.color}>
+                ◆ {sec.label}
+              </Text>
             </Text>
             {sec.keys.map((k) => {
               seen.add(k);
               return (
                 <Text key={k}>
-                  {'    '}{k.replace(/_/g, ' ').padEnd(16)}<Bar value={byKey.get(k) ?? 0} max={max} color={sec.color} />{' '}
-                  <Text bold>{(byKey.get(k) ?? 0).toLocaleString('en-IN')}</Text>
+                  {'    '}
+                  {k.replace(/_/g, ' ').padEnd(16)}
+                  <Bar
+                    value={byKey.get(k) ?? 0}
+                    max={max}
+                    color={sec.color}
+                  />{' '}
+                  <Text bold>
+                    {(byKey.get(k) ?? 0).toLocaleString('en-IN')}
+                  </Text>
                 </Text>
               );
             })}
           </Box>
         ))}
-        {data.filter((d) => !seen.has(d.key)).map((d) => (
-          <Text key={d.key}>
-            {'  '}{d.key.replace(/_/g, ' ').padEnd(16)}<Bar value={d.value} max={max} color={C.slate} />{' '}
-            <Text bold>{d.value.toLocaleString('en-IN')}</Text>
-          </Text>
-        ))}
+        {data
+          .filter((d) => !seen.has(d.key))
+          .map((d) => (
+            <Text key={d.key}>
+              {'  '}
+              {d.key.replace(/_/g, ' ').padEnd(16)}
+              <Bar value={d.value} max={max} color={C.slate} />{' '}
+              <Text bold>{d.value.toLocaleString('en-IN')}</Text>
+            </Text>
+          ))}
       </Panel>
     </Frame>
   );
@@ -160,7 +228,8 @@ export function TokenView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
   const [target, setTarget] = useState<Target | null>(null);
   const [error, setError] = useState('');
   useInput((input, key) => {
-    if (key.escape) onMenu(target ? `token — minted for ${fmtPhone(target)}` : undefined);
+    if (key.escape)
+      onMenu(target ? `token — minted for ${fmtPhone(target)}` : undefined);
     if (input === 'n' && phase === 'result') {
       setToken('');
       setTarget(null);
@@ -168,26 +237,38 @@ export function TokenView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
       setPhase('input');
     }
   });
-  const mint = useCallback(async (phone: string) => {
-    setError('');
-    setPhase('loading');
-    try {
-      const t = await findByPhone(db, parsePhone(phone));
-      if (!t) throw new Error('No person with that number.');
-      setTarget(t);
-      setToken(mintAccessToken(t));
-      setPhase('result');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase('input');
-    }
-  }, [db]);
+  const mint = useCallback(
+    async (phone: string) => {
+      setError('');
+      setPhase('loading');
+      try {
+        const t = await findByPhone(db, parsePhone(phone));
+        if (!t) throw new Error('No person with that number.');
+        setTarget(t);
+        setToken(mintAccessToken(t));
+        setPhase('result');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase('input');
+      }
+    },
+    [db],
+  );
   if (phase === 'loading') {
-    return <Frame title="TOKEN" accent={C.green}><Spinner label="Minting token…" /></Frame>;
+    return (
+      <Frame title="TOKEN" accent={C.green}>
+        <Spinner label="Minting token…" />
+      </Frame>
+    );
   }
   if (phase === 'result' && target) {
     return (
-      <Frame title="TOKEN" subtitle="app login JWT" accent={C.green} hint={RESULT_HINT}>
+      <Frame
+        title="TOKEN"
+        subtitle="app login JWT"
+        accent={C.green}
+        hint={RESULT_HINT}
+      >
         <Box gap={1}>
           <Text bold>{target.name ?? '(no name)'}</Text>
           <TargetBadges target={target} />
@@ -195,12 +276,20 @@ export function TokenView({ db, onMenu }: { db: Db; onMenu: OnMenu }) {
         <Panel accent={C.green}>
           <Text>{token}</Text>
         </Panel>
-        <StatusMessage variant="success">No expiry — paste into the app&apos;s Authorization header to debug as this person.</StatusMessage>
+        <StatusMessage variant="success">
+          No expiry — paste into the app&apos;s Authorization header to debug as
+          this person.
+        </StatusMessage>
       </Frame>
     );
   }
   return (
-    <Frame title="TOKEN" subtitle="mint an app login JWT (debug as this person)" accent={C.green} hint={READ_HINT}>
+    <Frame
+      title="TOKEN"
+      subtitle="mint an app login JWT (debug as this person)"
+      accent={C.green}
+      hint={READ_HINT}
+    >
       {error && <ErrorLine message={error} />}
       <PhoneInput label="Phone" onSubmit={(v) => void mint(v)} />
     </Frame>

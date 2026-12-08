@@ -16,7 +16,13 @@ const env = Object.fromEntries(
     .filter((l) => l.includes('=') && !l.trim().startsWith('#'))
     .map((l) => {
       const i = l.indexOf('=');
-      return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')];
+      return [
+        l.slice(0, i).trim(),
+        l
+          .slice(i + 1)
+          .trim()
+          .replace(/^["']|["']$/g, ''),
+      ];
     }),
 );
 
@@ -28,29 +34,36 @@ const ctx = {
   supabase,
   tenantId: 'd82d0e0d-f88b-4134-a55a-79d0f9a065dc',
   requestId: 'local-verify',
-  params: { start_date: '2026-09-20', end_date: '2026-09-20', technician_ids: [], office_ids: [] },
+  params: {
+    start_date: '2026-09-20',
+    end_date: '2026-09-20',
+    technician_ids: [],
+    office_ids: [],
+  },
   maxJobs: 5000,
   maxRows: 25000,
   pg: null as never,
 };
 
 async function main(): Promise<void> {
-const t0 = Date.now();
-const data = await fetchTechnicianJobActivityData(ctx);
-console.log(
-  `fetched jobs=${data.jobs.length} technicians=${data.technicians.length} tenant="${data.tenant.companyName}" in ${Date.now() - t0}ms`,
-);
-for (const j of data.jobs) {
+  const t0 = Date.now();
+  const data = await fetchTechnicianJobActivityData(ctx);
   console.log(
-    `  ${j.jobNumber} ${j.status} ${j.customerName} / ${j.skillName} / ${j.technicianId.slice(0, 8)} att=${j.photoCount}+${j.signatureCount}`,
+    `fetched jobs=${data.jobs.length} technicians=${data.technicians.length} tenant="${data.tenant.companyName}" in ${Date.now() - t0}ms`,
   );
-}
+  for (const j of data.jobs) {
+    console.log(
+      `  ${j.jobNumber} ${j.status} ${j.customerName} / ${j.skillName} / ${j.technicianId.slice(0, 8)} att=${j.photoCount}+${j.signatureCount}`,
+    );
+  }
 
-const doc = buildTechnicianJobActivityDocument(data);
-const pdf = await new PdfmakeRenderer().render(doc);
-const out = '12-5-verify.pdf';
-writeFileSync(out, pdf);
-console.log(`bytes=${pdf.length} head=${pdf.subarray(0, 5).toString()} out=${out}`);
+  const doc = buildTechnicianJobActivityDocument(data);
+  const pdf = await new PdfmakeRenderer().render(doc);
+  const out = '12-5-verify.pdf';
+  writeFileSync(out, pdf);
+  console.log(
+    `bytes=${pdf.length} head=${pdf.subarray(0, 5).toString()} out=${out}`,
+  );
 }
 
 void main();

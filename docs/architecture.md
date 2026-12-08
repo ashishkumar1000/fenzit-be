@@ -273,31 +273,31 @@ NOT used). This keeps the API horizontally scalable without sticky sessions.
 Per `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifacts/epics.md` lines 71-115. The high-impact
 rules:
 
-| AR | Title | Status |
-|---:|---|---|
-| AR-1 | NestJS v11 + Fastify + Bun v1.3.13 scaffold | ✅ |
-| AR-2 | **Abstract repository pattern per domain** | ⚠️ **Drifted** — code uses services directly |
-| AR-3 | `SupabaseClientFactory` DEFAULT-scoped singleton | ✅ |
-| AR-4 | Cloudflare R2 (not Supabase Storage) via abstract `StorageRepository` | ⚠️ **Drifted** — code has `StorageService`, not the abstract repo |
-| AR-5 | Direct mobile upload → R2 → Queue → Worker → webhook | ⚠️ **Drifted** — Worker Queue binding commented out; uses both webhook AND client confirm |
-| AR-6 | Cloudflare Worker with `wrangler.toml` retries + DLQ | ⚠️ **Partial** — Queue binding commented (Free plan); config deferred |
-| AR-7 | Custom JWT signed with `SUPABASE_JWT_SECRET`, 7-day expiry | ✅ |
-| AR-8 | OTP sessions in `cache-manager`, bcrypt-hashed | ✅ |
-| AR-9 | Idempotency via `idempotency_log` table, `pg_cron` cleanup | ✅ |
-| AR-10 | Atomic activity log writes via `supabase.rpc()` | ⚠️ **Violated** in `findOrCreateUser` + `inviteTechnician()` |
-| AR-11 | SQL migrations in `supabase/migrations/`, applied via MCP | ✅ |
-| AR-12 | Job number via `job_sequences` counter + `increment_job_counter` RPC | ✅ |
-| AR-13 | Global `JwtAuthGuard` + `RolesGuard` via `APP_GUARD`; `@Public()` | ✅ |
-| AR-14 | `GlobalExceptionFilter` + `ErrorCode` enum, single error shape | ⚠️ **Partial** — `message` array vs string inconsistency |
-| AR-15 | `LoggingInterceptor` via `APP_INTERCEPTOR`, correlation-aware JSON logs (13.1) | ✅ |
-| AR-16 | IST day range utility (`src/common/utils/ist-day-range.util.ts`) | ✅ |
-| AR-17 | `@nestjs/config` + Joi schema validation | ✅ |
-| AR-18 | Dockerfile + GitHub Actions CI + DigitalOcean App Platform | ❌ **Not in repo** — planned for pre-launch |
-| AR-19 | `SmsDeliveryProvider` port; `MockSmsDeliveryProvider` dev/test, `Msg91SmsDeliveryProvider` production | ✅ |
-| AR-20 | RLS cross-tenant isolation test (mandatory, blocks launch) | ⚠️ **Test exists, always skipped in CI** — needs DB infra |
-| AR-21 | `@fastify/multipart` for file upload handling | ❌ **Not used** — code uses presigned PUT only |
-| AR-22 | Trailing-slash Fastify vulnerability mitigation | ✅ (`ignoreTrailingSlash: true` on adapter) |
-| AR-23 | `OtpSessionStore` abstract + `InMemoryOtpSessionStore` | ✅ |
+|    AR | Title                                                                                                 | Status                                                                                    |
+| ----: | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+|  AR-1 | NestJS v11 + Fastify + Bun v1.3.13 scaffold                                                           | ✅                                                                                        |
+|  AR-2 | **Abstract repository pattern per domain**                                                            | ⚠️ **Drifted** — code uses services directly                                              |
+|  AR-3 | `SupabaseClientFactory` DEFAULT-scoped singleton                                                      | ✅                                                                                        |
+|  AR-4 | Cloudflare R2 (not Supabase Storage) via abstract `StorageRepository`                                 | ⚠️ **Drifted** — code has `StorageService`, not the abstract repo                         |
+|  AR-5 | Direct mobile upload → R2 → Queue → Worker → webhook                                                  | ⚠️ **Drifted** — Worker Queue binding commented out; uses both webhook AND client confirm |
+|  AR-6 | Cloudflare Worker with `wrangler.toml` retries + DLQ                                                  | ⚠️ **Partial** — Queue binding commented (Free plan); config deferred                     |
+|  AR-7 | Custom JWT signed with `SUPABASE_JWT_SECRET`, 7-day expiry                                            | ✅                                                                                        |
+|  AR-8 | OTP sessions in `cache-manager`, bcrypt-hashed                                                        | ✅                                                                                        |
+|  AR-9 | Idempotency via `idempotency_log` table, `pg_cron` cleanup                                            | ✅                                                                                        |
+| AR-10 | Atomic activity log writes via `supabase.rpc()`                                                       | ⚠️ **Violated** in `findOrCreateUser` + `inviteTechnician()`                              |
+| AR-11 | SQL migrations in `supabase/migrations/`, applied via MCP                                             | ✅                                                                                        |
+| AR-12 | Job number via `job_sequences` counter + `increment_job_counter` RPC                                  | ✅                                                                                        |
+| AR-13 | Global `JwtAuthGuard` + `RolesGuard` via `APP_GUARD`; `@Public()`                                     | ✅                                                                                        |
+| AR-14 | `GlobalExceptionFilter` + `ErrorCode` enum, single error shape                                        | ⚠️ **Partial** — `message` array vs string inconsistency                                  |
+| AR-15 | `LoggingInterceptor` via `APP_INTERCEPTOR`, correlation-aware JSON logs (13.1)                        | ✅                                                                                        |
+| AR-16 | IST day range utility (`src/common/utils/ist-day-range.util.ts`)                                      | ✅                                                                                        |
+| AR-17 | `@nestjs/config` + Joi schema validation                                                              | ✅                                                                                        |
+| AR-18 | Dockerfile + GitHub Actions CI + DigitalOcean App Platform                                            | ❌ **Not in repo** — planned for pre-launch                                               |
+| AR-19 | `SmsDeliveryProvider` port; `MockSmsDeliveryProvider` dev/test, `Msg91SmsDeliveryProvider` production | ✅                                                                                        |
+| AR-20 | RLS cross-tenant isolation test (mandatory, blocks launch)                                            | ⚠️ **Test exists, always skipped in CI** — needs DB infra                                 |
+| AR-21 | `@fastify/multipart` for file upload handling                                                         | ❌ **Not used** — code uses presigned PUT only                                            |
+| AR-22 | Trailing-slash Fastify vulnerability mitigation                                                       | ✅ (`ignoreTrailingSlash: true` on adapter)                                               |
+| AR-23 | `OtpSessionStore` abstract + `InMemoryOtpSessionStore`                                                | ✅                                                                                        |
 
 > Source: `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifacts/epics.md` lines 71-115.
 
@@ -308,12 +308,12 @@ are delivered; the skill-driven workflow redesign (Epic 4 in the current
 meta-repo plan, Stories 4.1–4.5) re-cut the skills model and the workflow
 engine on top of them:
 
-| Epic | Title                              | Module(s)            | FRs | Status |
-|-----:|------------------------------------|----------------------|-----|--------|
-| 1 | Project Foundation & Authentication | `auth/`, `skills/`, `tenants/`, `common/`, `supabase/` | FR-1..5 | ✅ delivered |
-| 2 | Customer Management                 | `customers/`         | FR-13..15 | ✅ delivered |
-| 3 | Job Lifecycle                      | `jobs/`, `storage/`, `webhooks/` | FR-6..12 | ✅ delivered |
-| 4 | Offline-First Mobile Sync           | `sync/`, plus `idempotency_log` + `pg_cron` cleanup | FR-16..18 | ✅ delivered |
+|         Epic | Title                                   | Module(s)                                                                                                                                | FRs             | Status       |
+| -----------: | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------ |
+|            1 | Project Foundation & Authentication     | `auth/`, `skills/`, `tenants/`, `common/`, `supabase/`                                                                                   | FR-1..5         | ✅ delivered |
+|            2 | Customer Management                     | `customers/`                                                                                                                             | FR-13..15       | ✅ delivered |
+|            3 | Job Lifecycle                           | `jobs/`, `storage/`, `webhooks/`                                                                                                         | FR-6..12        | ✅ delivered |
+|            4 | Offline-First Mobile Sync               | `sync/`, plus `idempotency_log` + `pg_cron` cleanup                                                                                      | FR-16..18       | ✅ delivered |
 | 4 (redesign) | Skill-driven workflow (Stories 4.1–4.5) | `skills/` (global catalog), `jobs/` (skill-tagged + stamped template), `workflow_templates` engine, sync payload + job-history skillName | FR-6..12 re-cut | ✅ delivered |
 
 Story 4.1 moved skills to a global developer-seeded catalog; Story 4.2 cut
@@ -328,26 +328,26 @@ retro yet for the original Epic 3 (job lifecycle), the original Epic 4
 
 ## FR Coverage (all 18 FRs)
 
-| FR | Epic | Implementation file(s) |
-|---|---|---|
-| FR-1 Mock OTP send | 1 | `auth/auth.controller.ts`, `mock-otp-delivery.provider.ts`, `in-memory-otp-session.store.ts` |
-| FR-2 OTP verify + JWT | 1 | `auth/auth.service.ts`, `jwt-auth.guard.ts` |
-| FR-3 Tenant onboarding | 1 | `auth/auth.controller.ts` (POST /company), `rpc setup_tenant_for_owner` |
-| FR-4 Technician invite | 1 | `auth/auth.controller.ts` (POST /invite), `auth.service.ts` |
-| FR-5 JWT + RBAC | 1 | `jwt-auth.guard.ts`, `roles.guard.ts`, `current-user.decorator.ts` |
-| FR-6 Create job | 3 | `jobs.service.ts`, `rpc create_job_with_log` |
-| FR-7 List jobs | 3 | `jobs.controller.ts`, `jobs.service.ts` (cursor + IST day) |
-| FR-8 Job detail | 3 | `jobs.service.ts`, `attachments.service.ts` (presigned GET URLs) |
-| FR-9 Edit/cancel | 3 | `jobs.service.ts`, `rpc update_job_with_log` |
-| FR-10 Workflow advance | 3 | `workflow.service.ts`, `rpc advance_workflow_step`, `IdempotencyInterceptor` |
-| FR-11 Activity log | 3 | All RPCs (Postgres-side, append-only) |
-| FR-12 Attachments | 3 | `attachments.service.ts`, `storage/storage.service.ts`, `webhooks.controller.ts` |
-| FR-13 Create customer | 2 | `customers.controller.ts`, `customers.service.ts` |
-| FR-14 List/search customers | 2 | `customers.controller.ts`, `customers.service.ts` |
-| FR-15 Customer detail | 2 | `customers.controller.ts` (GET /:id) |
-| FR-16 Delta sync | 4 | `sync/sync.controller.ts`, `sync.service.ts`, `idx_jobs_tenant_updated_at` |
-| FR-17 Idempotent replay | 4 | `IdempotencyInterceptor`, `idempotency_log`, `pg_cron` (migration 12) |
-| FR-18 Conflict resolution | 4 | `confirm_attachment` (migration 16), conflict-fix re-issue (migrations 20/21) |
+| FR                          | Epic | Implementation file(s)                                                                       |
+| --------------------------- | ---- | -------------------------------------------------------------------------------------------- |
+| FR-1 Mock OTP send          | 1    | `auth/auth.controller.ts`, `mock-otp-delivery.provider.ts`, `in-memory-otp-session.store.ts` |
+| FR-2 OTP verify + JWT       | 1    | `auth/auth.service.ts`, `jwt-auth.guard.ts`                                                  |
+| FR-3 Tenant onboarding      | 1    | `auth/auth.controller.ts` (POST /company), `rpc setup_tenant_for_owner`                      |
+| FR-4 Technician invite      | 1    | `auth/auth.controller.ts` (POST /invite), `auth.service.ts`                                  |
+| FR-5 JWT + RBAC             | 1    | `jwt-auth.guard.ts`, `roles.guard.ts`, `current-user.decorator.ts`                           |
+| FR-6 Create job             | 3    | `jobs.service.ts`, `rpc create_job_with_log`                                                 |
+| FR-7 List jobs              | 3    | `jobs.controller.ts`, `jobs.service.ts` (cursor + IST day)                                   |
+| FR-8 Job detail             | 3    | `jobs.service.ts`, `attachments.service.ts` (presigned GET URLs)                             |
+| FR-9 Edit/cancel            | 3    | `jobs.service.ts`, `rpc update_job_with_log`                                                 |
+| FR-10 Workflow advance      | 3    | `workflow.service.ts`, `rpc advance_workflow_step`, `IdempotencyInterceptor`                 |
+| FR-11 Activity log          | 3    | All RPCs (Postgres-side, append-only)                                                        |
+| FR-12 Attachments           | 3    | `attachments.service.ts`, `storage/storage.service.ts`, `webhooks.controller.ts`             |
+| FR-13 Create customer       | 2    | `customers.controller.ts`, `customers.service.ts`                                            |
+| FR-14 List/search customers | 2    | `customers.controller.ts`, `customers.service.ts`                                            |
+| FR-15 Customer detail       | 2    | `customers.controller.ts` (GET /:id)                                                         |
+| FR-16 Delta sync            | 4    | `sync/sync.controller.ts`, `sync.service.ts`, `idx_jobs_tenant_updated_at`                   |
+| FR-17 Idempotent replay     | 4    | `IdempotencyInterceptor`, `idempotency_log`, `pg_cron` (migration 12)                        |
+| FR-18 Conflict resolution   | 4    | `confirm_attachment` (migration 16), conflict-fix re-issue (migrations 20/21)                |
 
 ## Known Gaps / Drift (pre-launch blockers)
 

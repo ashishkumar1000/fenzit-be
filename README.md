@@ -9,23 +9,23 @@ attachment uploads, and offline sync for the mobile apps.
 
 > **Status:** Active development. All four planned epics delivered:
 > **Epic 1** (auth/tenancy), **Epic 2** (customers), **Epic 3** (job lifecycle),
-> **Epic 4** (offline sync). Phase 1 only — see *Phase 1 vs Production Status*
+> **Epic 4** (offline sync). Phase 1 only — see _Phase 1 vs Production Status_
 > in [Development Guide](./docs/development-guide.md#phase-1-vs-production-status)
 > for pre-launch blockers.
 
 ## Stack
 
-| Concern | Choice |
-|---|---|
-| Runtime | Bun ≥ 1.4.5 (canary for `bun lint`) |
-| Framework | NestJS v11 on Fastify v5 |
-| Language | TypeScript 5.7 (NodeNext ESM) |
-| Database | Supabase Postgres (RLS on every table) |
-| Cache | `@nestjs/cache-manager` (in-memory, OTP sessions) |
-| Auth | Phone OTP → custom JWT (`@nestjs/jwt`, 7d) |
-| Object storage | Cloudflare R2 (presigned PUT) |
-| API docs | Swagger UI at `/api/docs` (non-prod only) |
-| Tests | Jest + ts-jest + supertest |
+| Concern        | Choice                                            |
+| -------------- | ------------------------------------------------- |
+| Runtime        | Bun ≥ 1.4.5 (canary for `bun lint`)               |
+| Framework      | NestJS v11 on Fastify v5                          |
+| Language       | TypeScript 5.7 (NodeNext ESM)                     |
+| Database       | Supabase Postgres (RLS on every table)            |
+| Cache          | `@nestjs/cache-manager` (in-memory, OTP sessions) |
+| Auth           | Phone OTP → custom JWT (`@nestjs/jwt`, 7d)        |
+| Object storage | Cloudflare R2 (presigned PUT)                     |
+| API docs       | Swagger UI at `/api/docs` (non-prod only)         |
+| Tests          | Jest + ts-jest + supertest                        |
 
 ## Project Documentation
 
@@ -65,20 +65,20 @@ probe at `GET /health`.
 
 ## Scripts
 
-| Script | Purpose |
-|---|---|
-| `bun run start` | Production-style start (no watch) |
-| `bun run start:dev` | Watch mode (recommended for dev) |
-| `bun run start:debug` | Watch + Node inspector |
-| `bun run start:prod` | Run pre-built `dist/src/main` |
-| `bun run build` | Compile TypeScript → `dist/` |
-| `bun run lint` | `bun lint`, type-aware, fix mode; needs a canary Bun |
-| `bun run format` | `bun fmt` |
-| `bun run test` | Unit tests (Jest, `*.spec.ts` under `src/`) |
-| `bun run test:cov` | Coverage report → `coverage/` |
-| `bun run test:e2e` | E2E + integration suite (uses `test/jest-e2e.json`) |
-| `bun run test:e2e -- rls-isolation` | **Hard launch blocker** for any RLS change (AR-20) |
-| `bun run test:e2e:real` | Same suite with the real-DB probes enabled — requires real **Node** (not Bun) + a `.env` with `SUPABASE_URL`/`SUPABASE_SERVICE_KEY`; loads env via `node --env-file=.env`. If your terminal resolves `node` to Bun, run `nvm use` first (the script guards and tells you). |
+| Script                              | Purpose                                                                                                                                                                                                                                                                    |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run start`                     | Production-style start (no watch)                                                                                                                                                                                                                                          |
+| `bun run start:dev`                 | Watch mode (recommended for dev)                                                                                                                                                                                                                                           |
+| `bun run start:debug`               | Watch + Node inspector                                                                                                                                                                                                                                                     |
+| `bun run start:prod`                | Run pre-built `dist/src/main`                                                                                                                                                                                                                                              |
+| `bun run build`                     | Compile TypeScript → `dist/`                                                                                                                                                                                                                                               |
+| `bun run lint`                      | `bun lint`, type-aware, fix mode; needs a canary Bun                                                                                                                                                                                                                       |
+| `bun run format`                    | `bun fmt`                                                                                                                                                                                                                                                                  |
+| `bun run test`                      | Unit tests (Jest, `*.spec.ts` under `src/`)                                                                                                                                                                                                                                |
+| `bun run test:cov`                  | Coverage report → `coverage/`                                                                                                                                                                                                                                              |
+| `bun run test:e2e`                  | E2E + integration suite (uses `test/jest-e2e.json`)                                                                                                                                                                                                                        |
+| `bun run test:e2e -- rls-isolation` | **Hard launch blocker** for any RLS change (AR-20)                                                                                                                                                                                                                         |
+| `bun run test:e2e:real`             | Same suite with the real-DB probes enabled — requires real **Node** (not Bun) + a `.env` with `SUPABASE_URL`/`SUPABASE_SERVICE_KEY`; loads env via `node --env-file=.env`. If your terminal resolves `node` to Bun, run `nvm use` first (the script guards and tells you). |
 
 ## Project Structure
 
@@ -116,14 +116,14 @@ These come from `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifact
   cleaned by `pg_cron` after 24 hours.
 - **AR-10** — Multi-step mutations go through `supabase.rpc()`. **Never** two
   sequential `supabase.from()` calls for what must be atomic.
-  *(Violations exist in `findOrCreateUser` + `inviteTechnician` — pre-existing,
-  see deferred-work.md.)*
+  _(Violations exist in `findOrCreateUser` + `inviteTechnician` — pre-existing,
+  see deferred-work.md.)_
 - **AR-13** — `JwtAuthGuard` + `RolesGuard` are global; `@Public()` bypasses.
 - **AR-17** — All required env vars validated at boot via Joi; missing values
   crash the process with a descriptive error.
 - **AR-20** — `test/integration/rls-isolation.integration.spec.ts` must pass
   before any merge that touches RLS, RPCs, or any tenant-scoped table.
-  *(Always skipped in CI today — see deferred-work.md infra gap.)*
+  _(Always skipped in CI today — see deferred-work.md infra gap.)_
 - **AR-22** — Fastify `ignoreTrailingSlash` is on so POST/PUT bodies survive
   path normalization (a 301 would drop them).
 - **No `@fastify/multipart`** — uploads are presigned PUT to R2 only.
@@ -138,17 +138,17 @@ Full rationale: `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifact
 
 All required, validated at boot by `Joi` (see `src/app.module.ts`).
 
-| Var | Required | Purpose |
-|---|---|---|
-| `NODE_ENV` | yes (default `development`) | Toggles Swagger UI |
-| `PORT` | yes (default `3000`) | Listen port |
-| `SUPABASE_URL` | yes | Project URL |
-| `SUPABASE_ANON_KEY` | yes | Public anon key |
-| `SUPABASE_JWT_SECRET` | yes (≥32 chars) | HMAC secret for JWT signing |
-| `SUPABASE_SERVICE_ROLE_KEY` | yes | Service role key (RLS-bypass for RPCs) |
-| `CLOUDFLARE_R2_ACCOUNT_ID` / `_ACCESS_KEY` / `_SECRET_KEY` / `_BUCKET` | yes | R2 credentials |
-| `WORKER_WEBHOOK_SECRET` | yes (≥32 chars) | HMAC for `/internal/webhooks/storage` |
-| `MAX_ATTACHMENT_SIZE_BYTES` | no | Cap on client-reported size (default 50 MB) |
+| Var                                                                    | Required                    | Purpose                                     |
+| ---------------------------------------------------------------------- | --------------------------- | ------------------------------------------- |
+| `NODE_ENV`                                                             | yes (default `development`) | Toggles Swagger UI                          |
+| `PORT`                                                                 | yes (default `3000`)        | Listen port                                 |
+| `SUPABASE_URL`                                                         | yes                         | Project URL                                 |
+| `SUPABASE_ANON_KEY`                                                    | yes                         | Public anon key                             |
+| `SUPABASE_JWT_SECRET`                                                  | yes (≥32 chars)             | HMAC secret for JWT signing                 |
+| `SUPABASE_SERVICE_ROLE_KEY`                                            | yes                         | Service role key (RLS-bypass for RPCs)      |
+| `CLOUDFLARE_R2_ACCOUNT_ID` / `_ACCESS_KEY` / `_SECRET_KEY` / `_BUCKET` | yes                         | R2 credentials                              |
+| `WORKER_WEBHOOK_SECRET`                                                | yes (≥32 chars)             | HMAC for `/internal/webhooks/storage`       |
+| `MAX_ATTACHMENT_SIZE_BYTES`                                            | no                          | Cap on client-reported size (default 50 MB) |
 
 ## Deploy Status on GitHub
 

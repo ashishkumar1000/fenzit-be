@@ -40,14 +40,14 @@ Field-service management backend for Indian HVAC/pest-control technician dispatc
 
 ## Architecture Quick Reference
 
-| Concern | Decision |
-|---|---|
-| OTP sessions | In-memory cache (`@nestjs/cache-manager`), NOT a DB table |
+| Concern                | Decision                                                        |
+| ---------------------- | --------------------------------------------------------------- |
+| OTP sessions           | In-memory cache (`@nestjs/cache-manager`), NOT a DB table       |
 | Activity log atomicity | `supabase.rpc()` — never two sequential `supabase.from()` calls |
-| SupabaseClientFactory | DEFAULT-scoped singleton; call `factory.create(jwt)` per-method |
-| Roles | `owner` and `technician` only (Phase 1) |
-| JWT library | `@nestjs/jwt` — do not use `jose` or `jsonwebtoken` directly |
-| File uploads | `@fastify/multipart` NOT used — presigned PUT URLs only |
+| SupabaseClientFactory  | DEFAULT-scoped singleton; call `factory.create(jwt)` per-method |
+| Roles                  | `owner` and `technician` only (Phase 1)                         |
+| JWT library            | `@nestjs/jwt` — do not use `jose` or `jsonwebtoken` directly    |
+| File uploads           | `@fastify/multipart` NOT used — presigned PUT URLs only         |
 
 Full architecture: `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifacts/architecture.md`
 Full epic/story breakdown: `fenzit-meta/docs/repos/fenzit-be/bmad-history/planning-artifacts/epics.md`

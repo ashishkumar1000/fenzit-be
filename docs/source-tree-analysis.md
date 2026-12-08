@@ -133,21 +133,21 @@ fenzit-be/
 
 ## Entry Points
 
-| Entry Point            | Purpose                              |
-|------------------------|--------------------------------------|
-| `src/main.ts`          | Process bootstrap, Fastify adapter, global prefix `/api/v1`, Swagger at `/api/docs` (non-prod) |
-| `src/app.module.ts`    | Root DI module; registers global guards/filters/interceptors |
-| `src/health/health.controller.ts` | Public health probe at `/health` |
-| `supabase/migrations/` | Database schema + RLS + atomic RPCs |
+| Entry Point                       | Purpose                                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/main.ts`                     | Process bootstrap, Fastify adapter, global prefix `/api/v1`, Swagger at `/api/docs` (non-prod) |
+| `src/app.module.ts`               | Root DI module; registers global guards/filters/interceptors                                   |
+| `src/health/health.controller.ts` | Public health probe at `/health`                                                               |
+| `supabase/migrations/`            | Database schema + RLS + atomic RPCs                                                            |
 
 ## Critical Folder Quick Reference
 
-| Folder                            | What lives here                           | Rule |
-|-----------------------------------|-------------------------------------------|------|
-| `src/common/`                     | Cross-cutting decorators/guards/filters   | Never import from feature modules — only the other way |
-| `src/supabase/`                   | JWT-scoped Supabase client factory        | All other modules depend on this |
-| `supabase/migrations/`            | Atomic DDL + RPC functions                | Never run ad-hoc SQL outside a migration (project-context.md) |
-| `test/integration/rls-isolation.integration.spec.ts` | Multi-tenant RLS test | MUST pass before merge (AR-20) |
+| Folder                                               | What lives here                         | Rule                                                          |
+| ---------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------- |
+| `src/common/`                                        | Cross-cutting decorators/guards/filters | Never import from feature modules — only the other way        |
+| `src/supabase/`                                      | JWT-scoped Supabase client factory      | All other modules depend on this                              |
+| `supabase/migrations/`                               | Atomic DDL + RPC functions              | Never run ad-hoc SQL outside a migration (project-context.md) |
+| `test/integration/rls-isolation.integration.spec.ts` | Multi-tenant RLS test                   | MUST pass before merge (AR-20)                                |
 
 ## Multi-Part?
 

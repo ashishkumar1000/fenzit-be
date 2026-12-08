@@ -18,7 +18,12 @@ export interface Target {
   platformAdmin: boolean;
   disabled: boolean;
   /** Live membership (status <> 'removed'), if any. */
-  membership: { tenantId: string; role: string; status: string; companyName: string } | null;
+  membership: {
+    tenantId: string;
+    role: string;
+    status: string;
+    companyName: string;
+  } | null;
   /** 'staff' | 'owner' | 'technician' | 'standalone' — drives what each command may do. */
   kind: 'staff' | 'owner' | 'technician' | 'standalone';
   createdAt: Date | string | null;
@@ -33,7 +38,8 @@ export function fmtDate(v: Date | string | null | undefined): string {
 export function fmtDateTime(v: Date | string | null | undefined): string {
   if (v === null || v === undefined) return '—';
   const d = v instanceof Date ? v : new Date(v);
-  if (Number.isNaN(d.getTime())) return typeof v === 'string' ? v.slice(0, 16) : '—';
+  if (Number.isNaN(d.getTime()))
+    return typeof v === 'string' ? v.slice(0, 16) : '—';
   return d.toISOString().slice(0, 16).replace('T', ' ');
 }
 
@@ -46,20 +52,28 @@ export function projectRef(): string {
 export function envOrThrow(): void {
   for (const key of ['DATABASE_URL', 'SUPABASE_URL']) {
     if (!process.env[key]) {
-      console.error(`Missing ${key} in env — run from fenzit-be with its .env present.`);
+      console.error(
+        `Missing ${key} in env — run from fenzit-be with its .env present.`,
+      );
       process.exit(1);
     }
   }
 }
 
 /** Accepts 9876543210, 919876543210 and +91 98765 43210. India-only, like web login. */
-export function parsePhone(input: string): { countryCode: string; phoneNumber: string } {
+export function parsePhone(input: string): {
+  countryCode: string;
+  phoneNumber: string;
+} {
   const digits = input.replace(/[\s()+-]/g, '');
-  if (/^\d{10}$/.test(digits)) return { countryCode: '+91', phoneNumber: digits };
+  if (/^\d{10}$/.test(digits))
+    return { countryCode: '+91', phoneNumber: digits };
   if (/^91\d{10}$/.test(digits)) {
     return { countryCode: '+91', phoneNumber: digits.slice(2) };
   }
-  throw new Error(`Not a 10-digit Indian number (with optional 91 prefix): "${input}"`);
+  throw new Error(
+    `Not a 10-digit Indian number (with optional 91 prefix): "${input}"`,
+  );
 }
 
 export async function findByPhone(
@@ -110,7 +124,12 @@ export async function findByPhone(
     platformAdmin: u.platform_admin,
     disabled: u.disabled,
     membership: m
-      ? { tenantId: m.tenant_id, role: m.role, status: m.status, companyName: m.company_name }
+      ? {
+          tenantId: m.tenant_id,
+          role: m.role,
+          status: m.status,
+          companyName: m.company_name,
+        }
       : null,
     kind,
     email: u.email,
@@ -118,7 +137,10 @@ export async function findByPhone(
   };
 }
 
-export async function memberIdsOfTenant(client: Db, tenantId: string): Promise<string[]> {
+export async function memberIdsOfTenant(
+  client: Db,
+  tenantId: string,
+): Promise<string[]> {
   const { rows } = await client.query(
     `select user_id from public.memberships where tenant_id = $1 and status <> 'removed'`,
     [tenantId],
@@ -144,8 +166,13 @@ export async function writeAudit(
 }
 
 export function describe(t: Target): string {
-  const company = t.membership ? ` · ${t.membership.companyName} (${t.membership.role})` : '';
-  const flags = [t.platformAdmin ? 'STAFF' : null, t.disabled ? 'DISABLED' : null]
+  const company = t.membership
+    ? ` · ${t.membership.companyName} (${t.membership.role})`
+    : '';
+  const flags = [
+    t.platformAdmin ? 'STAFF' : null,
+    t.disabled ? 'DISABLED' : null,
+  ]
     .filter(Boolean)
     .join(' · ');
   return `${t.name ?? '(no name)'} +${t.countryCode.replace('+', '')}${t.phoneNumber} [${t.kind}]${company}${flags ? ' · ' + flags : ''}`;
@@ -158,54 +185,129 @@ export interface WhoisReport {
   target: Target;
   /** Login identities in auth — null when the auth schema is not readable here. */
   logins: number | null;
-  counts: { jobs: number; skills: number; auditRows: number; membershipsAll: number; notifications: number };
+  counts: {
+    jobs: number;
+    skills: number;
+    auditRows: number;
+    membershipsAll: number;
+    notifications: number;
+  };
   memberships: Array<{
-    company: string; role: string; status: string; employeeCode: string | null;
-    invitedBy: string | null; joined: Date | string | null; isFounder: boolean;
+    company: string;
+    role: string;
+    status: string;
+    employeeCode: string | null;
+    invitedBy: string | null;
+    joined: Date | string | null;
+    isFounder: boolean;
   }>;
-  offices: Array<{ name: string; address: string | null; radius: number | null; valid: string | null }>;
+  offices: Array<{
+    name: string;
+    address: string | null;
+    radius: number | null;
+    valid: string | null;
+  }>;
   jobs: Array<{
-    jobNumber: string; status: string; priority: string | null; scheduledStart: Date | string | null;
-    currentStep: string | null; completedAt: Date | string | null; serviceLocation: string | null;
-    photos: number; customer: string | null; skill: string | null;
+    jobNumber: string;
+    status: string;
+    priority: string | null;
+    scheduledStart: Date | string | null;
+    currentStep: string | null;
+    completedAt: Date | string | null;
+    serviceLocation: string | null;
+    photos: number;
+    customer: string | null;
+    skill: string | null;
   }>;
   attendance: {
     recent: Array<{
-      workDate: Date | string; checkin: Date | string | null; checkout: Date | string | null;
-      checkinDistance: number | null; checkoutDistance: number | null; mocked: boolean;
+      workDate: Date | string;
+      checkin: Date | string | null;
+      checkout: Date | string | null;
+      checkinDistance: number | null;
+      checkoutDistance: number | null;
+      mocked: boolean;
     }>;
     attempts: Array<{
-      kind: string; outcome: string; provider: string | null; distance: number | null;
-      mocked: boolean; createdAt: Date | string;
+      kind: string;
+      outcome: string;
+      provider: string | null;
+      distance: number | null;
+      mocked: boolean;
+      createdAt: Date | string;
     }>;
-    attemptsCount: number; corrections: number; overrides: number; overridesAuthored: number;
-    weeklyOff: number; enrolments: number;
+    attemptsCount: number;
+    corrections: number;
+    overrides: number;
+    overridesAuthored: number;
+    weeklyOff: number;
+    enrolments: number;
   };
-  leave: Array<{ start: Date | string; end: Date | string; part: string; reason: string | null; lastState: string | null }>;
+  leave: Array<{
+    start: Date | string;
+    end: Date | string;
+    part: string;
+    reason: string | null;
+    lastState: string | null;
+  }>;
   leaveDays: Array<{ date: Date | string; state: string }>;
-  leaveEvents: Array<{ cause: string; actor: string | null; reason: string | null; dates: string | null; createdAt: Date | string }>;
+  leaveEvents: Array<{
+    cause: string;
+    actor: string | null;
+    reason: string | null;
+    dates: string | null;
+    createdAt: Date | string;
+  }>;
   skills: string[];
   invites: {
-    sent: Array<{ name: string | null; phone: string; company: string; role: string; status: string }>;
+    sent: Array<{
+      name: string | null;
+      phone: string;
+      company: string;
+      role: string;
+      status: string;
+    }>;
     invitedBy: string | null;
   };
-  authored: { corrections: Array<{ workDate: Date | string; employee: string | null; note: string | null }> };
+  authored: {
+    corrections: Array<{
+      workDate: Date | string;
+      employee: string | null;
+      note: string | null;
+    }>;
+  };
   notifications: Array<{
-    event: string; summary: string | null; read: Date | string | null;
-    pushed: Date | string | null; createdAt: Date | string;
+    event: string;
+    summary: string | null;
+    read: Date | string | null;
+    pushed: Date | string | null;
+    createdAt: Date | string;
   }>;
   audit: Array<{ action: string; isActor: boolean; createdAt: Date | string }>;
-  activity: Array<{ event: string; jobNumber: string | null; createdAt: Date | string }>;
+  activity: Array<{
+    event: string;
+    jobNumber: string | null;
+    createdAt: Date | string;
+  }>;
   reports: Array<{ type: string; status: string; createdAt: Date | string }>;
   company: {
-    name: string; members: number; customers: number; jobs: number; attendanceRows: number;
-    address: string | null; state: string | null; timezone: string | null; isFounder: boolean;
-    gstin: string | null; upi: string | null;
+    name: string;
+    members: number;
+    customers: number;
+    jobs: number;
+    attendanceRows: number;
+    address: string | null;
+    state: string | null;
+    timezone: string | null;
+    isFounder: boolean;
+    gstin: string | null;
+    upi: string | null;
   } | null;
 }
 
 const num = (v: unknown): number => Number(v ?? 0);
-const date = (v: unknown): Date | string | null => (v == null ? null : (v as Date | string));
+const date = (v: unknown): Date | string | null =>
+  v == null ? null : (v as Date | string);
 
 /** One-line human summary of a notification payload — the known useful keys,
  *  in the order a person would read them. */
@@ -213,13 +315,26 @@ function payloadSummary(p: unknown): string | null {
   if (p === null || p === undefined || typeof p !== 'object') return null;
   const o = p as Record<string, unknown>;
   const parts: string[] = [];
-  for (const k of ['employeeName', 'officeName', 'leaveDate', 'workDate', 'startDate', 'endDate', 'workingDays', 'pendingCount', 'notCheckedInCount']) {
+  for (const k of [
+    'employeeName',
+    'officeName',
+    'leaveDate',
+    'workDate',
+    'startDate',
+    'endDate',
+    'workingDays',
+    'pendingCount',
+    'notCheckedInCount',
+  ]) {
     if (o[k] !== undefined && o[k] !== null) parts.push(String(o[k]));
   }
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> {
+export async function whoisReport(
+  db: Db,
+  target: Target,
+): Promise<WhoisReport> {
   const id = target.id;
   const phone = `${target.countryCode}${target.phoneNumber}`;
   // Sections that merely enrich the dossier degrade to empty on schema drift;
@@ -227,14 +342,31 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
   const soft = (p: Promise<{ rows: Record<string, unknown>[] }>) =>
     p.catch((e: unknown) => {
       const code = (e as { code?: string } | null)?.code;
-      if (code === '42P01' || code === '42703') return { rows: [] as Record<string, unknown>[] };
+      if (code === '42P01' || code === '42703')
+        return { rows: [] as Record<string, unknown>[] };
       throw e;
     });
 
   const [
-    countsRes, loginsRes, memsRes, officesRes, jobsRes, attRecentRes, attCountsRes,
-    attemptsRes, leaveRes, leaveDaysRes, leaveEventsRes, skillsRes, invitesRes,
-    authoredRes, notifRes, auditRes, actRes, repRes, companyRes,
+    countsRes,
+    loginsRes,
+    memsRes,
+    officesRes,
+    jobsRes,
+    attRecentRes,
+    attCountsRes,
+    attemptsRes,
+    leaveRes,
+    leaveDaysRes,
+    leaveEventsRes,
+    skillsRes,
+    invitesRes,
+    authoredRes,
+    notifRes,
+    auditRes,
+    actRes,
+    repRes,
+    companyRes,
   ] = await Promise.all([
     db.query(
       `select (select count(*) from public.jobs where technician_id = $1) as jobs,
@@ -244,28 +376,35 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
               (select count(*) from public.notifications where user_id = $1) as notifications`,
       [id],
     ),
-    db.query(
-      `select count(*)::int as n
+    db
+      .query(
+        `select count(*)::int as n
          from auth.identities i join auth.users au on au.id = i.user_id
         where au.phone = $1`,
-      [phone],
-    ).catch(() => ({ rows: [{ n: null }] as Record<string, unknown>[] })),
-    soft(db.query(
-      `select m.role, m.status, m.employee_code, m.created_at, t.company_name, t.created_by,
+        [phone],
+      )
+      .catch(() => ({ rows: [{ n: null }] as Record<string, unknown>[] })),
+    soft(
+      db.query(
+        `select m.role, m.status, m.employee_code, m.created_at, t.company_name, t.created_by,
               (select u.name from public.users u where u.id = m.invited_by) as invited_by_name
          from public.memberships m join public.tenants t on t.id = m.tenant_id
         where m.user_id = $1 order by m.created_at`,
-      [id],
-    )),
-    soft(db.query(
-      `select o.name, o.formatted_address, o.radius_m, oa.valid::text as valid
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select o.name, o.formatted_address, o.radius_m, oa.valid::text as valid
          from public.attendance_office_assignments oa
          join public.attendance_offices o on o.id = oa.office_id
         where oa.employee_id = $1 order by o.name`,
-      [id],
-    )),
-    soft(db.query(
-      `select j.job_number, j.status, j.priority, j.scheduled_start, j.current_step,
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select j.job_number, j.status, j.priority, j.scheduled_start, j.current_step,
               j.completed_at, j.service_location,
               (select count(*) from public.attachments where job_id = j.id) as photos,
               c.name as customer, s.name as skill
@@ -274,102 +413,131 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
          left join public.skills s on s.id = j.skill_id
         where j.technician_id = $1
         order by j.created_at desc limit 8`,
-      [id],
-    )),
-    soft(db.query(
-      `select work_date, checkin_at, checkout_at, checkin_mocked as mocked,
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select work_date, checkin_at, checkout_at, checkin_mocked as mocked,
               checkin_distance_m, checkout_distance_m
          from public.attendance_records where employee_id = $1
         order by work_date desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select (select count(*) from public.attendance_attempts where employee_id = $1) as attempts,
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select (select count(*) from public.attendance_attempts where employee_id = $1) as attempts,
               (select count(*) from public.attendance_corrections where employee_id = $1 or actor_id = $1) as corrections,
               (select count(*) from public.attendance_day_overrides where employee_id = $1 or created_by = $1) as overrides,
               (select count(*) from public.attendance_day_overrides where created_by = $1) as overrides_authored,
               (select count(*) from public.attendance_weekly_off_overrides where employee_id = $1) as weekly_off,
               (select count(*) from public.attendance_enrolments where employee_id = $1) as enrolments`,
-      [id],
-    )),
-    soft(db.query(
-      `select kind, outcome, provider, distance_m, mocked, created_at
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select kind, outcome, provider, distance_m, mocked, created_at
          from public.attendance_attempts where employee_id = $1
         order by created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select lr.start_date, lr.end_date, lr.part, lr.reason,
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select lr.start_date, lr.end_date, lr.part, lr.reason,
               (select lrd.state from public.leave_request_days lrd
                 where lrd.leave_request_id = lr.id order by lrd.leave_date desc limit 1) as last_state
          from public.leave_requests lr where lr.employee_id = $1
         order by lr.created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select leave_date, state from public.leave_request_days
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select leave_date, state from public.leave_request_days
         where employee_id = $1 order by leave_date desc limit 10`,
-      [id],
-    )),
-    soft(db.query(
-      `select le.cause, le.reason, le.affected_dates::text as dates, le.created_at,
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select le.cause, le.reason, le.affected_dates::text as dates, le.created_at,
               u.name as actor
          from public.leave_events le left join public.users u on u.id = le.actor_id
         where le.employee_id = $1 order by le.created_at desc limit 8`,
-      [id],
-    )),
-    soft(db.query(
-      `select s.name from public.user_skills us join public.skills s on s.id = us.skill_id
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select s.name from public.user_skills us join public.skills s on s.id = us.skill_id
         where us.user_id = $1 order by s.name`,
-      [id],
-    )),
-    soft(db.query(
-      `select u.name, u.phone_number, t.company_name, m.role, m.status
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select u.name, u.phone_number, t.company_name, m.role, m.status
          from public.memberships m
          join public.users u on u.id = m.user_id
          join public.tenants t on t.id = m.tenant_id
         where m.invited_by = $1 order by m.created_at desc limit 8`,
-      [id],
-    )),
-    soft(db.query(
-      `select c.work_date, e.name as employee, c.note
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select c.work_date, e.name as employee, c.note
          from public.attendance_corrections c left join public.users e on e.id = c.employee_id
         where c.actor_id = $1 order by c.created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select event_type, payload, read_at, pushed_at, created_at from public.notifications
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select event_type, payload, read_at, pushed_at, created_at from public.notifications
         where user_id = $1 order by created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select action, (actor_user_id = $1) as is_actor, created_at from public.audit_log
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select action, (actor_user_id = $1) as is_actor, created_at from public.audit_log
         where actor_user_id = $1 or target_user_id = $1 order by created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select a.event_type, j.job_number, a.created_at
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select a.event_type, j.job_number, a.created_at
          from public.activity_logs a left join public.jobs j on j.id = a.job_id
         where a.actor_id = $1 or a.job_id in (select id from public.jobs where technician_id = $1)
         order by a.created_at desc limit 5`,
-      [id],
-    )),
-    soft(db.query(
-      `select report_type, status, created_at from public.report_requests
+        [id],
+      ),
+    ),
+    soft(
+      db.query(
+        `select report_type, status, created_at from public.report_requests
         where requested_by = $1 order by created_at desc limit 5`,
-      [id],
-    )),
+        [id],
+      ),
+    ),
     target.membership
-      ? soft(db.query(
-        `select (t.created_by = $2) as is_founder, t.address, t.state_code, t.timezone,
+      ? soft(
+          db.query(
+            `select (t.created_by = $2) as is_founder, t.address, t.state_code, t.timezone,
                 t.gstin, t.upi_vpa,
                 (select count(*) from public.customers where tenant_id = t.id) as customers,
                 (select count(*) from public.jobs where tenant_id = t.id) as jobs,
                 (select count(*) from public.memberships where tenant_id = t.id) as members,
                 (select count(*) from public.attendance_records where tenant_id = t.id) as attendance_rows
            from public.tenants t where t.id = $1`,
-        [target.membership.tenantId, id],
-      ))
+            [target.membership.tenantId, id],
+          ),
+        )
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
   ]);
   const c = countsRes.rows[0];
@@ -412,7 +580,8 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
       scheduledStart: date(j.scheduled_start),
       currentStep: j.current_step == null ? null : String(j.current_step),
       completedAt: date(j.completed_at),
-      serviceLocation: j.service_location == null ? null : String(j.service_location),
+      serviceLocation:
+        j.service_location == null ? null : String(j.service_location),
       photos: num(j.photos),
       customer: j.customer == null ? null : String(j.customer),
       skill: j.skill == null ? null : String(j.skill),
@@ -422,8 +591,10 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
         workDate: r.work_date as Date | string,
         checkin: date(r.checkin_at),
         checkout: date(r.checkout_at),
-        checkinDistance: r.checkin_distance_m == null ? null : num(r.checkin_distance_m),
-        checkoutDistance: r.checkout_distance_m == null ? null : num(r.checkout_distance_m),
+        checkinDistance:
+          r.checkin_distance_m == null ? null : num(r.checkin_distance_m),
+        checkoutDistance:
+          r.checkout_distance_m == null ? null : num(r.checkout_distance_m),
         mocked: Boolean(r.mocked),
       })),
       attempts: attemptsRes.rows.map((a) => ({
@@ -469,7 +640,10 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
         status: String(i.status),
       })),
       invitedBy: memsRes.rows.find((m) => m.invited_by_name != null)
-        ? String(memsRes.rows.find((m) => m.invited_by_name != null)!.invited_by_name)
+        ? String(
+            memsRes.rows.find((m) => m.invited_by_name != null)!
+              .invited_by_name,
+          )
         : null,
     },
     authored: {
@@ -487,7 +661,9 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
       createdAt: n.created_at as Date | string,
     })),
     audit: auditRes.rows.map((a) => ({
-      action: String(a.action), isActor: Boolean(a.is_actor), createdAt: a.created_at as Date | string,
+      action: String(a.action),
+      isActor: Boolean(a.is_actor),
+      createdAt: a.created_at as Date | string,
     })),
     activity: actRes.rows.map((a) => ({
       event: String(a.event_type),
@@ -495,23 +671,26 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
       createdAt: a.created_at as Date | string,
     })),
     reports: repRes.rows.map((r) => ({
-      type: String(r.report_type), status: String(r.status), createdAt: r.created_at as Date | string,
+      type: String(r.report_type),
+      status: String(r.status),
+      createdAt: r.created_at as Date | string,
     })),
-    company: target.membership && tr
-      ? {
-        name: target.membership.companyName,
-        members: num(tr.members),
-        customers: num(tr.customers),
-        jobs: num(tr.jobs),
-        attendanceRows: num(tr.attendance_rows),
-        address: tr.address == null ? null : String(tr.address),
-        state: tr.state_code == null ? null : String(tr.state_code),
-        timezone: tr.timezone == null ? null : String(tr.timezone),
-        isFounder: Boolean(tr.is_founder),
-        gstin: tr.gstin == null ? null : String(tr.gstin),
-        upi: tr.upi_vpa == null ? null : String(tr.upi_vpa),
-      }
-      : null,
+    company:
+      target.membership && tr
+        ? {
+            name: target.membership.companyName,
+            members: num(tr.members),
+            customers: num(tr.customers),
+            jobs: num(tr.jobs),
+            attendanceRows: num(tr.attendance_rows),
+            address: tr.address == null ? null : String(tr.address),
+            state: tr.state_code == null ? null : String(tr.state_code),
+            timezone: tr.timezone == null ? null : String(tr.timezone),
+            isFounder: Boolean(tr.is_founder),
+            gstin: tr.gstin == null ? null : String(tr.gstin),
+            upi: tr.upi_vpa == null ? null : String(tr.upi_vpa),
+          }
+        : null,
   };
 }
 
@@ -519,7 +698,10 @@ export async function whoisReport(db: Db, target: Target): Promise<WhoisReport> 
  *  whois tables, derived from the same report. */
 export async function whoisLines(db: Db, target: Target): Promise<string[]> {
   const r = await whoisReport(db, target);
-  const hours = (a: { checkin: Date | string | null; checkout: Date | string | null }): string => {
+  const hours = (a: {
+    checkin: Date | string | null;
+    checkout: Date | string | null;
+  }): string => {
     if (!a.checkin || !a.checkout) return 'OPEN';
     const ms = new Date(a.checkout).getTime() - new Date(a.checkin).getTime();
     if (!Number.isFinite(ms) || ms < 0) return '?';
@@ -534,44 +716,105 @@ export async function whoisLines(db: Db, target: Target): Promise<string[]> {
     lines.push(`  ${title}:`);
     for (const row of rows) lines.push(`    ${row}`);
   };
-  section('memberships', r.memberships.map((m) =>
-    `${m.company} · ${m.role} · ${m.status}${m.employeeCode ? ` · ${m.employeeCode}` : ''}${m.isFounder ? ' · founder' : ''}${m.invitedBy ? ` · invited by ${m.invitedBy}` : ''} · joined ${fmtDateTime(m.joined)}`));
-  section('invites sent', r.invites.sent.map((i) =>
-    `${i.name ?? '(no name)'} · +91${i.phone} · ${i.company} · ${i.role} · ${i.status}`));
-  section('offices', r.offices.map((o) =>
-    `${o.name}${o.address ? ` · ${o.address}` : ''}${o.radius ? ` · ${o.radius}m` : ''}${o.valid ? ` · valid ${o.valid}` : ''}`));
-  section('jobs (as technician)', r.jobs.map((j) =>
-    `${j.jobNumber} · ${j.status}${j.priority === 'urgent' ? ' · URGENT' : ''}${j.currentStep ? ` · step ${j.currentStep}` : ''} · ${fmtDateTime(j.scheduledStart)}${j.photos ? ` · ${j.photos} photo(s)` : ''}${j.customer ? ` · ${j.customer}` : ''}${j.skill ? ` · ${j.skill}` : ''}`));
+  section(
+    'memberships',
+    r.memberships.map(
+      (m) =>
+        `${m.company} · ${m.role} · ${m.status}${m.employeeCode ? ` · ${m.employeeCode}` : ''}${m.isFounder ? ' · founder' : ''}${m.invitedBy ? ` · invited by ${m.invitedBy}` : ''} · joined ${fmtDateTime(m.joined)}`,
+    ),
+  );
+  section(
+    'invites sent',
+    r.invites.sent.map(
+      (i) =>
+        `${i.name ?? '(no name)'} · +91${i.phone} · ${i.company} · ${i.role} · ${i.status}`,
+    ),
+  );
+  section(
+    'offices',
+    r.offices.map(
+      (o) =>
+        `${o.name}${o.address ? ` · ${o.address}` : ''}${o.radius ? ` · ${o.radius}m` : ''}${o.valid ? ` · valid ${o.valid}` : ''}`,
+    ),
+  );
+  section(
+    'jobs (as technician)',
+    r.jobs.map(
+      (j) =>
+        `${j.jobNumber} · ${j.status}${j.priority === 'urgent' ? ' · URGENT' : ''}${j.currentStep ? ` · step ${j.currentStep}` : ''} · ${fmtDateTime(j.scheduledStart)}${j.photos ? ` · ${j.photos} photo(s)` : ''}${j.customer ? ` · ${j.customer}` : ''}${j.skill ? ` · ${j.skill}` : ''}`,
+    ),
+  );
   if (r.attendance.recent.length > 0 || r.attendance.attemptsCount > 0) {
     section('attendance', [
-      ...r.attendance.recent.map((a) =>
-        `${fmtDate(a.workDate)} · in ${fmtDateTime(a.checkin)} · out ${fmtDateTime(a.checkout)} · ${hours(a)}${a.checkinDistance !== null ? ` · ${a.checkinDistance}m` : ''}${a.mocked ? ' · MOCKED' : ''}`),
-      ...r.attendance.attempts.map((a) =>
-        `${a.kind} · ${a.outcome}${a.provider ? ` · ${a.provider}` : ''}${a.distance !== null ? ` · ${a.distance}m` : ''}${a.mocked ? ' · MOCKED' : ''} · ${fmtDateTime(a.createdAt)}`),
+      ...r.attendance.recent.map(
+        (a) =>
+          `${fmtDate(a.workDate)} · in ${fmtDateTime(a.checkin)} · out ${fmtDateTime(a.checkout)} · ${hours(a)}${a.checkinDistance !== null ? ` · ${a.checkinDistance}m` : ''}${a.mocked ? ' · MOCKED' : ''}`,
+      ),
+      ...r.attendance.attempts.map(
+        (a) =>
+          `${a.kind} · ${a.outcome}${a.provider ? ` · ${a.provider}` : ''}${a.distance !== null ? ` · ${a.distance}m` : ''}${a.mocked ? ' · MOCKED' : ''} · ${fmtDateTime(a.createdAt)}`,
+      ),
       `counts: attempts ${r.attendance.attemptsCount} · corrections ${r.attendance.corrections} · overrides ${r.attendance.overrides} (authored ${r.attendance.overridesAuthored}) · weekly-off ${r.attendance.weeklyOff} · enrolments ${r.attendance.enrolments}`,
     ]);
   }
-  section('authored moderations', r.authored.corrections.map((c) =>
-    `${fmtDate(c.workDate)} · ${c.employee ?? '?'} · ${c.note ?? ''}`));
+  section(
+    'authored moderations',
+    r.authored.corrections.map(
+      (c) => `${fmtDate(c.workDate)} · ${c.employee ?? '?'} · ${c.note ?? ''}`,
+    ),
+  );
   section('leave', [
-    ...r.leave.map((l) =>
-      `${fmtDate(l.start)} → ${fmtDate(l.end)} · ${l.part}${l.lastState ? ` · ${l.lastState}` : ''}${l.reason ? ` · ${l.reason}` : ''}`),
+    ...r.leave.map(
+      (l) =>
+        `${fmtDate(l.start)} → ${fmtDate(l.end)} · ${l.part}${l.lastState ? ` · ${l.lastState}` : ''}${l.reason ? ` · ${l.reason}` : ''}`,
+    ),
     ...r.leaveDays.map((d) => `day ${fmtDate(d.date)} · ${d.state}`),
-    ...r.leaveEvents.map((e) =>
-      `${e.cause}${e.actor ? ` · ${e.actor}` : ''}${e.reason ? ` · ${e.reason}` : ''}${e.dates ? ` · ${e.dates}` : ''} · ${fmtDateTime(e.createdAt)}`),
+    ...r.leaveEvents.map(
+      (e) =>
+        `${e.cause}${e.actor ? ` · ${e.actor}` : ''}${e.reason ? ` · ${e.reason}` : ''}${e.dates ? ` · ${e.dates}` : ''} · ${fmtDateTime(e.createdAt)}`,
+    ),
   ]);
   if (r.skills.length > 0) section('skills', [r.skills.join(', ')]);
-  section('activity (recent)', r.activity.map((a) =>
-    `${a.event}${a.jobNumber ? ` · ${a.jobNumber}` : ''} · ${fmtDateTime(a.createdAt)}`));
-  section('audit (recent)', r.audit.map((a) =>
-    `${a.action} · ${a.isActor ? 'actor' : 'target'} · ${fmtDateTime(a.createdAt)}`));
-  section('notifications (recent)', r.notifications.map((n) =>
-    `${n.event}${n.summary ? ` · ${n.summary}` : ''} · ${n.read ? 'read' : 'unread'} · ${fmtDateTime(n.createdAt)}`));
-  section('reports', r.reports.map((rep) =>
-    `${rep.type} · ${rep.status} · ${fmtDateTime(rep.createdAt)}`));
+  section(
+    'activity (recent)',
+    r.activity.map(
+      (a) =>
+        `${a.event}${a.jobNumber ? ` · ${a.jobNumber}` : ''} · ${fmtDateTime(a.createdAt)}`,
+    ),
+  );
+  section(
+    'audit (recent)',
+    r.audit.map(
+      (a) =>
+        `${a.action} · ${a.isActor ? 'actor' : 'target'} · ${fmtDateTime(a.createdAt)}`,
+    ),
+  );
+  section(
+    'notifications (recent)',
+    r.notifications.map(
+      (n) =>
+        `${n.event}${n.summary ? ` · ${n.summary}` : ''} · ${n.read ? 'read' : 'unread'} · ${fmtDateTime(n.createdAt)}`,
+    ),
+  );
+  section(
+    'reports',
+    r.reports.map(
+      (rep) => `${rep.type} · ${rep.status} · ${fmtDateTime(rep.createdAt)}`,
+    ),
+  );
   if (r.company) {
-    lines.push(`  company "${r.company.name}": ${r.company.members} people · ${r.company.customers} customers · ${r.company.jobs} jobs · ${r.company.attendanceRows} attendance rows${r.company.isFounder ? ' · founded by this person' : ''}`);
-    const loc = [r.company.address, r.company.state, r.company.timezone, r.company.gstin ? `GSTIN ✓` : null, r.company.upi ? `UPI ✓` : null].filter(Boolean).join(' · ');
+    lines.push(
+      `  company "${r.company.name}": ${r.company.members} people · ${r.company.customers} customers · ${r.company.jobs} jobs · ${r.company.attendanceRows} attendance rows${r.company.isFounder ? ' · founded by this person' : ''}`,
+    );
+    const loc = [
+      r.company.address,
+      r.company.state,
+      r.company.timezone,
+      r.company.gstin ? `GSTIN ✓` : null,
+      r.company.upi ? `UPI ✓` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     if (loc) lines.push(`  company location: ${loc}`);
   }
   return lines;
@@ -630,5 +873,7 @@ export async function statsData(db: Db): Promise<StatDatum[]> {
 }
 
 export async function statsLines(db: Db): Promise<string[]> {
-  return (await statsData(db)).map((d) => `  ${d.key.padEnd(16)}${d.value.toLocaleString('en-IN')}`);
+  return (await statsData(db)).map(
+    (d) => `  ${d.key.padEnd(16)}${d.value.toLocaleString('en-IN')}`,
+  );
 }

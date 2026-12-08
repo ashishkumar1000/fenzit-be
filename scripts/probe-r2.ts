@@ -81,7 +81,9 @@ async function run() {
     body: TINY_JPEG,
   });
   if (!uploadRes.ok) {
-    throw new Error(`Presigned upload failed: HTTP ${uploadRes.status} — ${await uploadRes.text()}`);
+    throw new Error(
+      `Presigned upload failed: HTTP ${uploadRes.status} — ${await uploadRes.text()}`,
+    );
   }
   console.log(`   ✓ Presigned upload succeeded (HTTP ${uploadRes.status})\n`);
 
@@ -92,13 +94,21 @@ async function run() {
   );
   const foundDirect = list.Contents?.some((o) => o.Key === PROBE_KEY);
   const foundPresigned = list.Contents?.some((o) => o.Key === PRESIGNED_KEY);
-  console.log(`   ✓ Direct-upload object visible: ${foundDirect ? 'yes' : 'NO'}`);
-  console.log(`   ✓ Presigned-upload object visible: ${foundPresigned ? 'yes' : 'NO'}\n`);
+  console.log(
+    `   ✓ Direct-upload object visible: ${foundDirect ? 'yes' : 'NO'}`,
+  );
+  console.log(
+    `   ✓ Presigned-upload object visible: ${foundPresigned ? 'yes' : 'NO'}\n`,
+  );
 
   // 6. Cleanup both objects
   console.log('6. Cleanup (DeleteObject × 2)...');
-  await client.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: PROBE_KEY }));
-  await client.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: PRESIGNED_KEY }));
+  await client.send(
+    new DeleteObjectCommand({ Bucket: BUCKET, Key: PROBE_KEY }),
+  );
+  await client.send(
+    new DeleteObjectCommand({ Bucket: BUCKET, Key: PRESIGNED_KEY }),
+  );
   console.log('   ✓ Both probe objects deleted\n');
 
   console.log('✅ All R2 checks passed. Story 3.6 can proceed.');

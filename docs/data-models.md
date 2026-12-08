@@ -10,61 +10,61 @@ Security (RLS)** enabled.
 appended (never edit history) and **must** be applied via the Supabase MCP
 (see `project-context.md`).
 
-| #   | File                                            | Purpose |
-|----:|-------------------------------------------------|---------|
-| 01  | `20260619000001_create_users_table.sql`         | `users` table + RLS |
-| 02  | `20260619000002_fix_users_insert_policy.sql`    | Tighten insert policy |
-| 03  | `20260619185741_create_tenants_and_rpc.sql`     | `tenants` table + `setup_tenant_for_owner` RPC |
-| 04  | `20260620000001_add_skill_type_to_users.sql`    | Add `skill_type` to users |
-| 05  | `20260620000002_split_phone_add_country_codes.sql` | Split phone → `(country_code, phone_number)`; create `country_codes` |
-| 06  | `20260620000003_multi_tenant_phone_uniqueness.sql` | Phone uniqueness scoped per tenant |
-| 07  | `20260620000004_tenant_skills.sql`              | `tenant_skills` table |
-| 08  | `20260621000001_create_customers_table.sql`     | `customers` table + RLS |
-| 09  | `20260621000002_create_jobs.sql`                | `jobs` + `activity_logs` tables |
-| 10  | `20260621000003_rpc_create_job_with_log.sql`    | `increment_job_counter`, `create_job_with_log` |
-| 11  | `20260621000004_rpc_update_job_with_log.sql`    | `update_job_with_log` |
-| 12  | `20260621000005_create_idempotency_log.sql`     | `idempotency_log` (24h dedup) |
-| 13  | `20260621000006_rpc_advance_workflow_step.sql`  | `advance_workflow_step` |
-| 14  | `20260621000007_create_attachment_uploads.sql`  | `attachment_uploads` (R2 presign) |
-| 15  | `20260621000008_create_attachments.sql`         | `attachments` (confirmed) |
-| 16  | `20260621000009_rpc_confirm_attachment.sql`     | `confirm_attachment` |
-| 17  | `20260621000010_attachments_signature_unique.sql` | Unique checksum on attachments |
-| 18  | `20260621000011_delta_sync_index.sql`           | `idx_jobs_tenant_updated_at` covering index |
-| 19  | `20260621000012_pg_cron_idempotency_cleanup.sql`| `pg_cron` job — purge `idempotency_log` older than 24h |
-| 20  | `20260621000013_rpc_confirm_attachment_conflict.sql` | Server-side conflict resolution (Epic 4 Story 4.3) |
-| 21  | `20260621000014_rpc_confirm_attachment_conflict_fix.sql` | Bugfix for above |
-| 22  | `20260903000001_jobs_customer_history_index.sql` | Index for customer job-history lookup |
-| 23  | `20260903000002_add_jobs_completed_at.sql`      | Add `completed_at` to jobs |
-| 24  | `20260903000003_rpc_advance_workflow_step_completed_at.sql` | Advance RPC sets `completed_at` |
-| 25  | `20260905000001_add_jobs_require_completion_signature.sql` | Add `require_completion_signature` to jobs |
-| 26  | `20260905000002_rpc_create_job_with_log_signature.sql` | Create-job RPC accepts signature flag |
-| 27  | `20260905000003_rpc_update_job_with_log_flags.sql` | Update-job RPC accepts flags |
-| 28  | `20260905000004_drop_stale_rpc_overloads.sql`   | Drop stale RPC overloads |
-| 29  | `20260905000005_add_customer_structured_address.sql` | Structured address on customers (Epic 1) |
-| 30  | `20260909000001_enable_rls_users_country_codes.sql` | RLS on `users`, `country_codes` (Epic 3) |
-| 31  | `20260909000002_notifications_table.sql`        | `notifications` table (Epic 3) |
-| 32  | `20260909000003_rpc_notify_owner_on_advance.sql` | Advance RPC notifies owner (Epic 3) |
-| 33  | `20260909000004_notifications_cleanup.sql`      | pg_cron — purge old notifications (Epic 3) |
-| 34  | `20260910000001_create_global_skills.sql`       | Global `skills` catalog, sort_order-pinned seeds + RLS (Epic 4) |
-| 35  | `20260911000001_tenant_skills_cutover.sql`      | Cutover: `user_skills.skill_id` → `skills`, tenant-isolated RLS on `user_skills`, drop `tenant_skills` + `tenants.service_categories`, slim `setup_tenant_for_owner` (Epic 4 Story 4.2) |
-| 36  | `20260911000002_workflow_templates_skill_tagged_jobs.sql` | `workflow_templates` table + 6 v1 seeds, `jobs.skill_id`/`workflow_template_id`/`workflow_template_version`, drop `jobs.service_type` + CHECK, re-issue `create_job_with_log` with `p_skill_id` (Epic 4 Story 4.3) |
-| 37  | `20260911000003_generic_workflow_engine.sql` | Drop `jobs.require_completion_photo/signature`, re-issue create/update RPCs without flag params, re-issue `confirm_attachment` with template-driven auto-advance, `workflow_steps_valid()` + steps shape CHECK (Epic 4 Story 4.4) |
-| 38  | `20260911000004_confirm_auto_advance_no_template_log.sql` | Re-issue `confirm_attachment`: RAISE LOG on the no-template-row auto-advance skip (Story 4.4 review patch — body otherwise identical to 37) |
-| 39  | `20260913000000_add_capture_location_on_steps.sql` | Add job-level `capture_location_on_steps` toggle (Story 7-1; later dropped by 42) |
-| 40  | `20260913000001_workflow_steps_requires_location.sql` | Optional per-step `requires_location` in the steps shape + validator (Story 7-2) |
-| 41  | `20260913000002_advance_workflow_step_location_params.sql` | Advance RPC accepts optional location params merged into `activity_logs.metadata` (Story 7-3) |
-| 42  | `20260913000003_remove_capture_location_on_steps.sql` | Drop the job-level toggle — template steps are the single source of truth (Story 7-9 follow-up) |
-| 43  | `20260913000004_add_requires_location_to_all_steps.sql` | Backfill `requires_location: true` on all existing template steps |
-| 44  | `20260913000005_drop_stale_advance_workflow_step_overloads.sql` | Drop pre-location `advance_workflow_step` overloads |
-| 45  | `20260920000001_expand_skill_catalog_28.sql` | Cutover to the 28-skill catalog + `skills.description` + one v1 template per skill (wipes jobs/user_skills/templates — pre-launch) |
-| 46  | `20260920000002_add_skill_icons.sql` | `skills.icon` — lucide icon names, resolved app-side |
-| 47  | `20260920000003_add_skill_constraints.sql` | CHECKs: non-blank `description`, kebab-case `icon` |
-| 48  | `20260920000004_create_report_requests.sql` | `report_requests` table + RLS + worker indexes (Epic 12 Story 12-1) |
-| 49  | `20260920000005_rpc_claim_report_request.sql` | `claim_report_request` — queued→generating lease claim, service-role-only EXECUTE (Epic 12 Story 12-1) |
-| 50  | `20260920000006_rpc_create_report_request.sql` | `create_report_request` — atomic in-flight-cap insert RPC (superseded by 51, kept as history) |
-| 51  | `20260920000007_reports_drop_rpcs_in_flight_trigger.sql` | Drops both report RPCs (de-stored-procedure pass) + `report_requests_in_flight_guard` BEFORE INSERT trigger — advisory xact lock per tenant, caps queued+generating at 3 (PT429) (Epic 12 Story 12-2) |
-| 52  | `20260920000008_notifications_job_id_nullable.sql` | `notifications.job_id` NOT NULL → nullable — report terminal notifications point at a report, not a job (Epic 12 Story 12-3) |
-| 53  | `20261016000002_add_customer_address_details.sql` | `customers.address_details VARCHAR(255)` nullable — user-entered flat/building/floor/landmark detail, its own column (SPEC-customer-map-pin-picker CAP-5) |
+|   # | File                                                            | Purpose                                                                                                                                                                                                                           |
+| --: | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  01 | `20260619000001_create_users_table.sql`                         | `users` table + RLS                                                                                                                                                                                                               |
+|  02 | `20260619000002_fix_users_insert_policy.sql`                    | Tighten insert policy                                                                                                                                                                                                             |
+|  03 | `20260619185741_create_tenants_and_rpc.sql`                     | `tenants` table + `setup_tenant_for_owner` RPC                                                                                                                                                                                    |
+|  04 | `20260620000001_add_skill_type_to_users.sql`                    | Add `skill_type` to users                                                                                                                                                                                                         |
+|  05 | `20260620000002_split_phone_add_country_codes.sql`              | Split phone → `(country_code, phone_number)`; create `country_codes`                                                                                                                                                              |
+|  06 | `20260620000003_multi_tenant_phone_uniqueness.sql`              | Phone uniqueness scoped per tenant                                                                                                                                                                                                |
+|  07 | `20260620000004_tenant_skills.sql`                              | `tenant_skills` table                                                                                                                                                                                                             |
+|  08 | `20260621000001_create_customers_table.sql`                     | `customers` table + RLS                                                                                                                                                                                                           |
+|  09 | `20260621000002_create_jobs.sql`                                | `jobs` + `activity_logs` tables                                                                                                                                                                                                   |
+|  10 | `20260621000003_rpc_create_job_with_log.sql`                    | `increment_job_counter`, `create_job_with_log`                                                                                                                                                                                    |
+|  11 | `20260621000004_rpc_update_job_with_log.sql`                    | `update_job_with_log`                                                                                                                                                                                                             |
+|  12 | `20260621000005_create_idempotency_log.sql`                     | `idempotency_log` (24h dedup)                                                                                                                                                                                                     |
+|  13 | `20260621000006_rpc_advance_workflow_step.sql`                  | `advance_workflow_step`                                                                                                                                                                                                           |
+|  14 | `20260621000007_create_attachment_uploads.sql`                  | `attachment_uploads` (R2 presign)                                                                                                                                                                                                 |
+|  15 | `20260621000008_create_attachments.sql`                         | `attachments` (confirmed)                                                                                                                                                                                                         |
+|  16 | `20260621000009_rpc_confirm_attachment.sql`                     | `confirm_attachment`                                                                                                                                                                                                              |
+|  17 | `20260621000010_attachments_signature_unique.sql`               | Unique checksum on attachments                                                                                                                                                                                                    |
+|  18 | `20260621000011_delta_sync_index.sql`                           | `idx_jobs_tenant_updated_at` covering index                                                                                                                                                                                       |
+|  19 | `20260621000012_pg_cron_idempotency_cleanup.sql`                | `pg_cron` job — purge `idempotency_log` older than 24h                                                                                                                                                                            |
+|  20 | `20260621000013_rpc_confirm_attachment_conflict.sql`            | Server-side conflict resolution (Epic 4 Story 4.3)                                                                                                                                                                                |
+|  21 | `20260621000014_rpc_confirm_attachment_conflict_fix.sql`        | Bugfix for above                                                                                                                                                                                                                  |
+|  22 | `20260903000001_jobs_customer_history_index.sql`                | Index for customer job-history lookup                                                                                                                                                                                             |
+|  23 | `20260903000002_add_jobs_completed_at.sql`                      | Add `completed_at` to jobs                                                                                                                                                                                                        |
+|  24 | `20260903000003_rpc_advance_workflow_step_completed_at.sql`     | Advance RPC sets `completed_at`                                                                                                                                                                                                   |
+|  25 | `20260905000001_add_jobs_require_completion_signature.sql`      | Add `require_completion_signature` to jobs                                                                                                                                                                                        |
+|  26 | `20260905000002_rpc_create_job_with_log_signature.sql`          | Create-job RPC accepts signature flag                                                                                                                                                                                             |
+|  27 | `20260905000003_rpc_update_job_with_log_flags.sql`              | Update-job RPC accepts flags                                                                                                                                                                                                      |
+|  28 | `20260905000004_drop_stale_rpc_overloads.sql`                   | Drop stale RPC overloads                                                                                                                                                                                                          |
+|  29 | `20260905000005_add_customer_structured_address.sql`            | Structured address on customers (Epic 1)                                                                                                                                                                                          |
+|  30 | `20260909000001_enable_rls_users_country_codes.sql`             | RLS on `users`, `country_codes` (Epic 3)                                                                                                                                                                                          |
+|  31 | `20260909000002_notifications_table.sql`                        | `notifications` table (Epic 3)                                                                                                                                                                                                    |
+|  32 | `20260909000003_rpc_notify_owner_on_advance.sql`                | Advance RPC notifies owner (Epic 3)                                                                                                                                                                                               |
+|  33 | `20260909000004_notifications_cleanup.sql`                      | pg_cron — purge old notifications (Epic 3)                                                                                                                                                                                        |
+|  34 | `20260910000001_create_global_skills.sql`                       | Global `skills` catalog, sort_order-pinned seeds + RLS (Epic 4)                                                                                                                                                                   |
+|  35 | `20260911000001_tenant_skills_cutover.sql`                      | Cutover: `user_skills.skill_id` → `skills`, tenant-isolated RLS on `user_skills`, drop `tenant_skills` + `tenants.service_categories`, slim `setup_tenant_for_owner` (Epic 4 Story 4.2)                                           |
+|  36 | `20260911000002_workflow_templates_skill_tagged_jobs.sql`       | `workflow_templates` table + 6 v1 seeds, `jobs.skill_id`/`workflow_template_id`/`workflow_template_version`, drop `jobs.service_type` + CHECK, re-issue `create_job_with_log` with `p_skill_id` (Epic 4 Story 4.3)                |
+|  37 | `20260911000003_generic_workflow_engine.sql`                    | Drop `jobs.require_completion_photo/signature`, re-issue create/update RPCs without flag params, re-issue `confirm_attachment` with template-driven auto-advance, `workflow_steps_valid()` + steps shape CHECK (Epic 4 Story 4.4) |
+|  38 | `20260911000004_confirm_auto_advance_no_template_log.sql`       | Re-issue `confirm_attachment`: RAISE LOG on the no-template-row auto-advance skip (Story 4.4 review patch — body otherwise identical to 37)                                                                                       |
+|  39 | `20260913000000_add_capture_location_on_steps.sql`              | Add job-level `capture_location_on_steps` toggle (Story 7-1; later dropped by 42)                                                                                                                                                 |
+|  40 | `20260913000001_workflow_steps_requires_location.sql`           | Optional per-step `requires_location` in the steps shape + validator (Story 7-2)                                                                                                                                                  |
+|  41 | `20260913000002_advance_workflow_step_location_params.sql`      | Advance RPC accepts optional location params merged into `activity_logs.metadata` (Story 7-3)                                                                                                                                     |
+|  42 | `20260913000003_remove_capture_location_on_steps.sql`           | Drop the job-level toggle — template steps are the single source of truth (Story 7-9 follow-up)                                                                                                                                   |
+|  43 | `20260913000004_add_requires_location_to_all_steps.sql`         | Backfill `requires_location: true` on all existing template steps                                                                                                                                                                 |
+|  44 | `20260913000005_drop_stale_advance_workflow_step_overloads.sql` | Drop pre-location `advance_workflow_step` overloads                                                                                                                                                                               |
+|  45 | `20260920000001_expand_skill_catalog_28.sql`                    | Cutover to the 28-skill catalog + `skills.description` + one v1 template per skill (wipes jobs/user_skills/templates — pre-launch)                                                                                                |
+|  46 | `20260920000002_add_skill_icons.sql`                            | `skills.icon` — lucide icon names, resolved app-side                                                                                                                                                                              |
+|  47 | `20260920000003_add_skill_constraints.sql`                      | CHECKs: non-blank `description`, kebab-case `icon`                                                                                                                                                                                |
+|  48 | `20260920000004_create_report_requests.sql`                     | `report_requests` table + RLS + worker indexes (Epic 12 Story 12-1)                                                                                                                                                               |
+|  49 | `20260920000005_rpc_claim_report_request.sql`                   | `claim_report_request` — queued→generating lease claim, service-role-only EXECUTE (Epic 12 Story 12-1)                                                                                                                            |
+|  50 | `20260920000006_rpc_create_report_request.sql`                  | `create_report_request` — atomic in-flight-cap insert RPC (superseded by 51, kept as history)                                                                                                                                     |
+|  51 | `20260920000007_reports_drop_rpcs_in_flight_trigger.sql`        | Drops both report RPCs (de-stored-procedure pass) + `report_requests_in_flight_guard` BEFORE INSERT trigger — advisory xact lock per tenant, caps queued+generating at 3 (PT429) (Epic 12 Story 12-2)                             |
+|  52 | `20260920000008_notifications_job_id_nullable.sql`              | `notifications.job_id` NOT NULL → nullable — report terminal notifications point at a report, not a job (Epic 12 Story 12-3)                                                                                                      |
+|  53 | `20261016000002_add_customer_address_details.sql`               | `customers.address_details VARCHAR(255)` nullable — user-entered flat/building/floor/landmark detail, its own column (SPEC-customer-map-pin-picker CAP-5)                                                                         |
 
 ## Tables
 
@@ -85,6 +85,7 @@ updated_at  TIMESTAMPTZ (auto via trigger)
 ```
 
 **RLS:**
+
 - `SELECT`: own row OR same-tenant rows
 - `UPDATE`: own row only
 - `INSERT`: denied for clients (only service role / RPCs)
@@ -307,14 +308,14 @@ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()  -- inert: always equals created_a
 
 Seed rows (fixed UUIDs — Stories 4.2/4.3 reference these):
 
-| sort_order | name           | id                                     |
-|-----------:|----------------|----------------------------------------|
-| 1          | Plumbing       | d89d67f7-c0fe-42f8-9f76-c1660c98ce97   |
-| 2          | Electrical     | 77d9450a-f9a4-4992-a82a-cdf27063e9e9   |
-| 3          | AC Service     | 65f33480-b37e-47e2-a4a0-0155b156cc7a   |
-| 4          | AC Installation | 95f021b0-a973-45fc-b73f-db0dc5afd4a0   |
-| 5          | Pest Control   | 71cc840c-3663-489e-bbf2-867d92c46619   |
-| 6          | Cleaning       | 72f67596-fec7-4ae8-a6f1-fceabaef0d7d   |
+| sort_order | name            | id                                   |
+| ---------: | --------------- | ------------------------------------ |
+|          1 | Plumbing        | d89d67f7-c0fe-42f8-9f76-c1660c98ce97 |
+|          2 | Electrical      | 77d9450a-f9a4-4992-a82a-cdf27063e9e9 |
+|          3 | AC Service      | 65f33480-b37e-47e2-a4a0-0155b156cc7a |
+|          4 | AC Installation | 95f021b0-a973-45fc-b73f-db0dc5afd4a0 |
+|          5 | Pest Control    | 71cc840c-3663-489e-bbf2-867d92c46619 |
+|          6 | Cleaning        | 72f67596-fec7-4ae8-a6f1-fceabaef0d7d |
 
 ### `workflow_templates`
 
@@ -347,14 +348,14 @@ flags, `sets_status ∈ ('in_progress','completed') | null` and
 the only legal advance is the first not-yet-completed step (Story 4.4). Fixed
 template seed UUIDs:
 
-| skill          | template id (v1)                       |
-|----------------|----------------------------------------|
-| Plumbing       | 6f1a2b3c-4d5e-4f6a-8b7c-1d2e3f4a5b6c   |
-| Electrical     | 7f2b3c4d-5e6f-4a7b-8c8d-2e3f4a5b6c7d   |
-| AC Service     | 8a3c4d5e-6f7a-4b8c-9d9e-3f4a5b6c7d8e   |
-| AC Installation | 9b4d5e6f-7a8b-4c9d-8e8f-4a5b6c7d8e9f  |
-| Pest Control   | ac5e6f7a-8b9c-4dae-8f9a-5b6c7d8e9f0a   |
-| Cleaning       | bd6f7a8b-9cad-4ebf-8aab-6c7d8e9f0a1b   |
+| skill           | template id (v1)                     |
+| --------------- | ------------------------------------ |
+| Plumbing        | 6f1a2b3c-4d5e-4f6a-8b7c-1d2e3f4a5b6c |
+| Electrical      | 7f2b3c4d-5e6f-4a7b-8c8d-2e3f4a5b6c7d |
+| AC Service      | 8a3c4d5e-6f7a-4b8c-9d9e-3f4a5b6c7d8e |
+| AC Installation | 9b4d5e6f-7a8b-4c9d-8e8f-4a5b6c7d8e9f |
+| Pest Control    | ac5e6f7a-8b9c-4dae-8f9a-5b6c7d8e9f0a |
+| Cleaning        | bd6f7a8b-9cad-4ebf-8aab-6c7d8e9f0a1b |
 
 Operational rule: **every new skill seed must ship its template row in the same
 migration.** A skill without any template row makes `create_job_with_log` raise
@@ -409,14 +410,14 @@ These are called via `supabase.rpc()` from the application layer. Each runs in
 a single Postgres transaction — **never** split into multiple sequential
 `supabase.from()` calls (see AR-10).
 
-| RPC                              | Purpose |
-|----------------------------------|---------|
-| `setup_tenant_for_owner(...)`    | Idempotent upsert of tenant + sets `users.tenant_id` atomically |
-| `create_job_with_log(...)`       | Increments `job_sequences` + inserts `jobs` (stamping the skill's latest `workflow_templates` version) + inserts `activity_logs` row — one txn |
-| `update_job_with_log(...)`       | Updates `jobs` + inserts `activity_logs` row — one txn |
-| `advance_workflow_step(...)`     | Compare-and-set on `current_step` (PT409 on mismatch/terminal), appends `step_<key>` log, notifies owner — one txn |
-| `confirm_attachment(...)`        | Inserts `attachments` row from `attachment_uploads` (conflict resolution), then — if the first photo landed on the template's `advances_on: 'photo_confirm'` step with `current_step` at its predecessor — delegates to `advance_workflow_step` (PT409 swallowed + logged: the attachment always commits) — one txn |
-| `increment_job_counter(...)`     | Sub-RPC: race-safe per-tenant/per-year counter |
+| RPC                           | Purpose                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup_tenant_for_owner(...)` | Idempotent upsert of tenant + sets `users.tenant_id` atomically                                                                                                                                                                                                                                                     |
+| `create_job_with_log(...)`    | Increments `job_sequences` + inserts `jobs` (stamping the skill's latest `workflow_templates` version) + inserts `activity_logs` row — one txn                                                                                                                                                                      |
+| `update_job_with_log(...)`    | Updates `jobs` + inserts `activity_logs` row — one txn                                                                                                                                                                                                                                                              |
+| `advance_workflow_step(...)`  | Compare-and-set on `current_step` (PT409 on mismatch/terminal), appends `step_<key>` log, notifies owner — one txn                                                                                                                                                                                                  |
+| `confirm_attachment(...)`     | Inserts `attachments` row from `attachment_uploads` (conflict resolution), then — if the first photo landed on the template's `advances_on: 'photo_confirm'` step with `current_step` at its predecessor — delegates to `advance_workflow_step` (PT409 swallowed + logged: the attachment always commits) — one txn |
+| `increment_job_counter(...)`  | Sub-RPC: race-safe per-tenant/per-year counter                                                                                                                                                                                                                                                                      |
 
 (Epic 12's reports module deliberately adds **no** RPCs — the 2026-09-20
 de-stored-procedure pass re-implemented the atomic in-flight cap as a BEFORE
@@ -441,15 +442,15 @@ over `supabase.rpc()`.)
 
 ## Key Indexes
 
-| Index                                          | Purpose |
-|------------------------------------------------|---------|
-| `users(phone)`                                 | Phone lookup (OTP verify) |
-| `users(tenant_id)`                             | Tenant membership lookup |
-| `customers(tenant_id, country_code, phone_number)` UNIQUE | One customer per phone per tenant |
-| `idx_jobs_tenant_updated_at` (covering)        | Delta sync query (Story 4.1) |
-| `report_requests(tenant_id, created_at desc)`  | History list keyset pagination (Epic 12) |
-| `report_requests(created_at) WHERE status='queued'` | Worker poll (partial — stays tiny) |
-| `report_requests(locked_until) WHERE status='generating'` | Lease-expiry crash-recovery scan |
+| Index                                                     | Purpose                                  |
+| --------------------------------------------------------- | ---------------------------------------- |
+| `users(phone)`                                            | Phone lookup (OTP verify)                |
+| `users(tenant_id)`                                        | Tenant membership lookup                 |
+| `customers(tenant_id, country_code, phone_number)` UNIQUE | One customer per phone per tenant        |
+| `idx_jobs_tenant_updated_at` (covering)                   | Delta sync query (Story 4.1)             |
+| `report_requests(tenant_id, created_at desc)`             | History list keyset pagination (Epic 12) |
+| `report_requests(created_at) WHERE status='queued'`       | Worker poll (partial — stays tiny)       |
+| `report_requests(locked_until) WHERE status='generating'` | Lease-expiry crash-recovery scan         |
 
 ## How to Add a New Table
 

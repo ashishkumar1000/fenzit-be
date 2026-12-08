@@ -31,7 +31,9 @@ const pool = new Pool({
 let step = 0;
 function ok(label: string, detail?: string) {
   step += 1;
-  console.log(`${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`);
+  console.log(
+    `${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`,
+  );
 }
 function fail(label: string, err: unknown): never {
   console.error(`${String(step + 1).padStart(2, '0')}. ✗ ${label}`);
@@ -54,7 +56,10 @@ async function call(
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const json = (await res.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
   if (res.status >= 400) {
     fail(`${label} → HTTP ${res.status}`, json);
   }
@@ -65,8 +70,7 @@ async function call(
 /** The owner roster arrives as a bare JSON array. */
 function techRow(roster: Record<string, unknown>): Record<string, unknown> {
   const rows = (Array.isArray(roster) ? roster : roster.data) as
-    | Array<Record<string, unknown>>
-    | undefined;
+    Array<Record<string, unknown>> | undefined;
   const row = rows?.find((r) => r.employeeId === TECH);
   if (!row) fail('roster row for probe tech not found', roster);
   return row;
@@ -89,7 +93,10 @@ async function main() {
      values ($1, $2, '15-9 view-anchor probe', 'KA')`,
     [TENANT, OWNER],
   );
-  await must(`update public.users set tenant_id = $1 where id = $2`, [TENANT, OWNER]);
+  await must(`update public.users set tenant_id = $1 where id = $2`, [
+    TENANT,
+    OWNER,
+  ]);
   await must(
     `insert into public.users (id, tenant_id, role, status, country_code, phone_number, name)
      values ($1, $2, 'technician', 'active', '+91', $3, '15-9 probe tech')`,
@@ -106,9 +113,14 @@ async function main() {
     [TENANT],
   );
 
-  const todayRow = await must(`select public.attendance_today($1)::text as t`, [TENANT]);
+  const todayRow = await must(`select public.attendance_today($1)::text as t`, [
+    TENANT,
+  ]);
   const today = todayRow.rows[0].t as string;
-  const past = await must(`select (public.attendance_today($1) - 3)::text as d`, [TENANT]);
+  const past = await must(
+    `select (public.attendance_today($1) - 3)::text as d`,
+    [TENANT],
+  );
   const pastStart = past.rows[0].d as string;
 
   // The shape the API cannot create (past dates are clamped): a BACKDATED
@@ -138,12 +150,25 @@ async function main() {
   ok(`backdated period seeded: [${pastStart},∞) at office B (today=${today})`);
 
   const secret = process.env['SUPABASE_JWT_SECRET']!;
-  const ownerJwt = jwt.sign({ sub: OWNER, tenantId: TENANT, role: 'owner' }, secret);
+  const ownerJwt = jwt.sign(
+    { sub: OWNER, tenantId: TENANT, role: 'owner' },
+    secret,
+  );
 
   // ── the journey ──
-  const pre = techRow(await call('GET roster (pre-reassign)', 'GET', '/attendance/enrolments', ownerJwt));
-  if (pre.officeId !== OFFICE_B) fail('pre-reassign office should be B', pre.officeId);
-  ok(`roster reads office B (the backdated period's office), start ${pre.attendanceStartDate}`);
+  const pre = techRow(
+    await call(
+      'GET roster (pre-reassign)',
+      'GET',
+      '/attendance/enrolments',
+      ownerJwt,
+    ),
+  );
+  if (pre.officeId !== OFFICE_B)
+    fail('pre-reassign office should be B', pre.officeId);
+  ok(
+    `roster reads office B (the backdated period's office), start ${pre.attendanceStartDate}`,
+  );
 
   const put1 = await call(
     'PUT reassign → office C effective today',
@@ -152,13 +177,27 @@ async function main() {
     ownerJwt,
     { officeId: OFFICE_C, effectiveFrom: today },
   );
-  if (put1.officeId !== OFFICE_C) fail('write response should already carry office C (today anchor)', put1);
+  if (put1.officeId !== OFFICE_C)
+    fail('write response should already carry office C (today anchor)', put1);
   ok('write response carries the NEW office (post-write access state)');
 
-  const post = techRow(await call('GET roster (post-reassign)', 'GET', '/attendance/enrolments', ownerJwt));
+  const post = techRow(
+    await call(
+      'GET roster (post-reassign)',
+      'GET',
+      '/attendance/enrolments',
+      ownerJwt,
+    ),
+  );
   // THE regression assertion: the shipped view returned office B here forever.
-  if (post.officeId !== OFFICE_C) fail('REGRESSION: roster still reads the OLD office after reassign', post.officeId);
-  ok('roster reads office C after reassign (today anchor) — the shipped view failed this step');
+  if (post.officeId !== OFFICE_C)
+    fail(
+      'REGRESSION: roster still reads the OLD office after reassign',
+      post.officeId,
+    );
+  ok(
+    'roster reads office C after reassign (today anchor) — the shipped view failed this step',
+  );
 
   await call(
     `PUT scheduled move → office B effective ${FUTURE_START}`,
@@ -167,9 +206,22 @@ async function main() {
     ownerJwt,
     { officeId: OFFICE_B, effectiveFrom: FUTURE_START },
   );
-  const scheduled = techRow(await call('GET roster (scheduled move)', 'GET', '/attendance/enrolments', ownerJwt));
-  if (scheduled.officeId !== OFFICE_C) fail('scheduled future move must stay invisible until it takes effect', scheduled.officeId);
-  ok('scheduled future move is invisible to reads (still office C) — FR-6 "Thane from 1 Nov" semantics');
+  const scheduled = techRow(
+    await call(
+      'GET roster (scheduled move)',
+      'GET',
+      '/attendance/enrolments',
+      ownerJwt,
+    ),
+  );
+  if (scheduled.officeId !== OFFICE_C)
+    fail(
+      'scheduled future move must stay invisible until it takes effect',
+      scheduled.officeId,
+    );
+  ok(
+    'scheduled future move is invisible to reads (still office C) — FR-6 "Thane from 1 Nov" semantics',
+  );
 
   console.log(`\nALL ${step} PROBE STEPS GREEN`);
 }
@@ -186,20 +238,45 @@ main()
     const tx = await pool.connect();
     try {
       await tx.query('begin');
-      await tx.query(`delete from public.notifications where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_office_assignments where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_enrolments where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_onboarding where employee_id in (select id from public.users where tenant_id = $1)`, [TENANT]);
-      await tx.query(`delete from public.attendance_setup_progress where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_settings where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_offices where tenant_id = $1`, [TENANT]);
+      await tx.query(`delete from public.notifications where tenant_id = $1`, [
+        TENANT,
+      ]);
+      await tx.query(
+        `delete from public.attendance_office_assignments where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_enrolments where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_onboarding where employee_id in (select id from public.users where tenant_id = $1)`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_setup_progress where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_settings where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_offices where tenant_id = $1`,
+        [TENANT],
+      );
       await tx.query(`delete from public.tenants where id = $1`, [TENANT]);
-      await tx.query(`delete from public.users where id = any($1::uuid[])`, [[OWNER, TECH]]);
+      await tx.query(`delete from public.users where id = any($1::uuid[])`, [
+        [OWNER, TECH],
+      ]);
       await tx.query('commit');
       console.log('cleanup complete (throwaway tenant removed)');
     } catch (err) {
       await tx.query('rollback');
-      console.error(`CLEANUP ERROR — tenant ${TENANT} may need manual removal`, err);
+      console.error(
+        `CLEANUP ERROR — tenant ${TENANT} may need manual removal`,
+        err,
+      );
     } finally {
       tx.release();
       await pool.end();

@@ -33,7 +33,9 @@ const pool = new Pool({
 let step = 0;
 function ok(label: string, detail?: string) {
   step += 1;
-  console.log(`${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`);
+  console.log(
+    `${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`,
+  );
 }
 function fail(label: string, err: unknown): never {
   console.error(`${String(step + 1).padStart(2, '0')}. ✗ ${label}`);
@@ -51,13 +53,20 @@ async function call(
     method,
     headers: { authorization: `Bearer ${token}` },
   });
-  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const json = (await res.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
   ok(`${label} → ${res.status}`, json ? JSON.stringify(json) : undefined);
   return { status: res.status, json: json ?? {} };
 }
 
 /** The one-transaction fixture rule: paired writes only, autocommit trips the coverage guard. */
-async function inTx(fn: (tx: { query: (sql: string, params?: unknown[]) => Promise<unknown> }) => Promise<void>) {
+async function inTx(
+  fn: (tx: {
+    query: (sql: string, params?: unknown[]) => Promise<unknown>;
+  }) => Promise<void>,
+) {
   const tx = await pool.connect();
   try {
     await tx.query('begin');
@@ -78,7 +87,9 @@ async function inTx(fn: (tx: { query: (sql: string, params?: unknown[]) => Promi
 }
 
 async function sqlToday(tenantId: string): Promise<string> {
-  const r = await pool.query(`select public.attendance_today($1)::text as t`, [tenantId]);
+  const r = await pool.query(`select public.attendance_today($1)::text as t`, [
+    tenantId,
+  ]);
   return r.rows[0].t as string;
 }
 
@@ -99,7 +110,10 @@ async function main() {
      values ($1, $2, '16-4 summary today probe', 'KA', 'Asia/Kolkata')`,
     [TENANT, OWNER],
   );
-  await pool.query(`update public.users set tenant_id = $1 where id = $2`, [TENANT, OWNER]);
+  await pool.query(`update public.users set tenant_id = $1 where id = $2`, [
+    TENANT,
+    OWNER,
+  ]);
   for (const [id, name, phoneSuffix] of [
     [TECH, '16-4 probe tech', '2'],
     [UPCOMING, '16-4 probe upcoming', '3'],
@@ -153,17 +167,34 @@ async function main() {
   });
 
   const secret = process.env['SUPABASE_JWT_SECRET']!;
-  const ownerJwt = jwt.sign({ sub: OWNER, tenantId: TENANT, role: 'owner' }, secret);
-  const techJwt = jwt.sign({ sub: TECH, tenantId: TENANT, role: 'technician' }, secret);
-  const upcomingJwt = jwt.sign({ sub: UPCOMING, tenantId: TENANT, role: 'technician' }, secret);
-  const noneJwt = jwt.sign({ sub: NONE_TECH, tenantId: TENANT, role: 'technician' }, secret);
+  const ownerJwt = jwt.sign(
+    { sub: OWNER, tenantId: TENANT, role: 'owner' },
+    secret,
+  );
+  const techJwt = jwt.sign(
+    { sub: TECH, tenantId: TENANT, role: 'technician' },
+    secret,
+  );
+  const upcomingJwt = jwt.sign(
+    { sub: UPCOMING, tenantId: TENANT, role: 'technician' },
+    secret,
+  );
+  const noneJwt = jwt.sign(
+    { sub: NONE_TECH, tenantId: TENANT, role: 'technician' },
+    secret,
+  );
 
   const probeToday = await sqlToday(TENANT);
   ok(`fixtures seeded (today=${probeToday}, rule 09:30–18:00 cut-off 15)`);
 
   // 01 — plain working day: facts true working day, pin present, record null.
   {
-    const { json } = await call('01 active summary (no record)', 'GET', '/attendance/me/summary', techJwt);
+    const { json } = await call(
+      '01 active summary (no record)',
+      'GET',
+      '/attendance/me/summary',
+      techJwt,
+    );
     const today0 = json['today'] as Record<string, unknown> | null;
     if (
       !today0 ||
@@ -175,7 +206,10 @@ async function main() {
     ) {
       fail('01 today facts wrong', today0);
     }
-    if (json['officeLatitude'] !== 19.076 || json['officeLongitude'] !== 72.8777) {
+    if (
+      json['officeLatitude'] !== 19.076 ||
+      json['officeLongitude'] !== 72.8777
+    ) {
       fail('01 office pin wrong', json);
     }
     if (json['todayRecord'] !== null) fail('01 todayRecord must be null', json);
@@ -188,13 +222,25 @@ async function main() {
     [TENANT, probeToday],
   );
   {
-    const { json } = await call('02 summary with holiday', 'GET', '/attendance/me/summary', techJwt);
+    const { json } = await call(
+      '02 summary with holiday',
+      'GET',
+      '/attendance/me/summary',
+      techJwt,
+    );
     const t = json['today'] as Record<string, unknown>;
-    if (t['isHoliday'] !== true || t['holidayName'] !== 'Probe Holiday' || t['isWorkingDay'] !== false) {
+    if (
+      t['isHoliday'] !== true ||
+      t['holidayName'] !== 'Probe Holiday' ||
+      t['isWorkingDay'] !== false
+    ) {
       fail('02 holiday facts wrong', t);
     }
   }
-  await pool.query(`delete from public.holidays where tenant_id = $1 and holiday_date = $2`, [TENANT, probeToday]);
+  await pool.query(
+    `delete from public.holidays where tenant_id = $1 and holiday_date = $2`,
+    [TENANT, probeToday],
+  );
   ok('02 holiday flipped the facts; removed');
 
   // 03 — weekly-off override covering today.
@@ -206,11 +252,20 @@ async function main() {
     );
   });
   {
-    const { json } = await call('03 summary with weekly-off override', 'GET', '/attendance/me/summary', techJwt);
+    const { json } = await call(
+      '03 summary with weekly-off override',
+      'GET',
+      '/attendance/me/summary',
+      techJwt,
+    );
     const t = json['today'] as Record<string, unknown>;
-    if (t['isWeeklyOff'] !== true || t['isWorkingDay'] !== false) fail('03 weekly-off facts wrong', t);
+    if (t['isWeeklyOff'] !== true || t['isWorkingDay'] !== false)
+      fail('03 weekly-off facts wrong', t);
   }
-  await pool.query(`delete from public.attendance_weekly_off_overrides where tenant_id = $1`, [TENANT]);
+  await pool.query(
+    `delete from public.attendance_weekly_off_overrides where tenant_id = $1`,
+    [TENANT],
+  );
   ok('03 weekly-off override flipped the facts; removed');
 
   // 04 — open record (check-in 10:22 IST, rule 09:30+15 → late 37).
@@ -234,12 +289,20 @@ async function main() {
     [TENANT, TECH, probeToday, OFFICE, attempt],
   );
   {
-    const { json } = await call('04 summary with open record', 'GET', '/attendance/me/summary', techJwt);
+    const { json } = await call(
+      '04 summary with open record',
+      'GET',
+      '/attendance/me/summary',
+      techJwt,
+    );
     const rec = json['todayRecord'] as Record<string, unknown> | null;
     if (!rec) fail('04 todayRecord missing', json);
-    if (rec!['checkoutAt'] !== null || rec!['workedMinutes'] !== null) fail('04 open record must have null checkout/worked', rec);
-    if (rec!['lateMinutes'] !== 37 || rec!['isLate'] !== true) fail('04 late grade wrong (expect 37/true)', rec);
-    if (!String(rec!['checkinAt']).endsWith('+05:30')) fail('04 instant must carry the tenant offset', rec);
+    if (rec!['checkoutAt'] !== null || rec!['workedMinutes'] !== null)
+      fail('04 open record must have null checkout/worked', rec);
+    if (rec!['lateMinutes'] !== 37 || rec!['isLate'] !== true)
+      fail('04 late grade wrong (expect 37/true)', rec);
+    if (!String(rec!['checkinAt']).endsWith('+05:30'))
+      fail('04 instant must carry the tenant offset', rec);
   }
   ok('04 open record graded (late 37, +05:30 offset)');
 
@@ -260,7 +323,12 @@ async function main() {
     [TENANT, probeToday, checkoutAttempt],
   );
   {
-    const { json } = await call('05 summary with closed record', 'GET', '/attendance/me/summary', techJwt);
+    const { json } = await call(
+      '05 summary with closed record',
+      'GET',
+      '/attendance/me/summary',
+      techJwt,
+    );
     const rec = json['todayRecord'] as Record<string, unknown>;
     if (rec['workedMinutes'] !== 463 || rec['earlyCheckout'] !== false) {
       fail('05 closed record wrong (expect 463/false)', rec);
@@ -270,33 +338,54 @@ async function main() {
 
   // 06 — upcoming answers nulls (facts + record).
   {
-    const { json } = await call('06 upcoming summary', 'GET', '/attendance/me/summary', upcomingJwt);
-    if (json['today'] !== null || json['todayRecord'] !== null) fail('06 upcoming must answer null today/todayRecord', json);
+    const { json } = await call(
+      '06 upcoming summary',
+      'GET',
+      '/attendance/me/summary',
+      upcomingJwt,
+    );
+    if (json['today'] !== null || json['todayRecord'] !== null)
+      fail('06 upcoming must answer null today/todayRecord', json);
   }
   ok('06 upcoming: today/todayRecord null');
 
   // 07 — none answers the honest empty.
   {
-    const { json } = await call('07 none summary', 'GET', '/attendance/me/summary', noneJwt);
-    if (json['today'] !== null || json['todayRecord'] !== null || json['officeLatitude'] !== null) {
+    const { json } = await call(
+      '07 none summary',
+      'GET',
+      '/attendance/me/summary',
+      noneJwt,
+    );
+    if (
+      json['today'] !== null ||
+      json['todayRecord'] !== null ||
+      json['officeLatitude'] !== null
+    ) {
       fail('07 none must answer the honest empty', json);
     }
   }
   ok('07 none: honest empty incl. the four new nulls');
 
   // 08 — owner 403.
-  await call('08 owner summary (must 403)', 'GET', '/attendance/me/summary', ownerJwt)
-    .then(({ status }) => {
-      if (status !== 403) fail('08 expected 403', status);
-    });
+  await call(
+    '08 owner summary (must 403)',
+    'GET',
+    '/attendance/me/summary',
+    ownerJwt,
+  ).then(({ status }) => {
+    if (status !== 403) fail('08 expected 403', status);
+  });
   ok('08 owner 403 as expected');
 
   // ── cleanup ──
   await pool.query(`delete from public.tenants where id = $1`, [TENANT]);
-  await pool.query(`delete from public.users where id in ($1, $2)`, [OWNER, NONE_TECH]).catch(async () => {
-    // none-tech has no tenant FK — cascade handles it; keep cleanup simple.
-    await pool.query(`delete from public.users where id = $1`, [OWNER]);
-  });
+  await pool
+    .query(`delete from public.users where id in ($1, $2)`, [OWNER, NONE_TECH])
+    .catch(async () => {
+      // none-tech has no tenant FK — cascade handles it; keep cleanup simple.
+      await pool.query(`delete from public.users where id = $1`, [OWNER]);
+    });
   ok('cleanup done (tenant cascade)');
   console.log(`\nALL ${step} PROBES GREEN`);
 }

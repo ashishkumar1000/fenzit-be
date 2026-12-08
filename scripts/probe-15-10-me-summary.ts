@@ -31,7 +31,9 @@ const pool = new Pool({
 let step = 0;
 function ok(label: string, detail?: string) {
   step += 1;
-  console.log(`${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`);
+  console.log(
+    `${String(step).padStart(2, '0')}. ✓ ${label}${detail ? ` — ${detail}` : ''}`,
+  );
 }
 function fail(label: string, err: unknown): never {
   console.error(`${String(step + 1).padStart(2, '0')}. ✗ ${label}`);
@@ -54,7 +56,10 @@ async function call(
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const json = (await res.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
   ok(`${label} → ${res.status}`, json ? JSON.stringify(json) : undefined);
   return { status: res.status, json: json ?? {} };
 }
@@ -66,15 +71,25 @@ async function expectStatus(
   token: string,
   expected: number,
 ): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}` },
+  });
   if (res.status !== expected) {
-    fail(`${label} → expected ${expected}, got ${res.status}`, await res.text().catch(() => ''));
+    fail(
+      `${label} → expected ${expected}, got ${res.status}`,
+      await res.text().catch(() => ''),
+    );
   }
   ok(`${label} → ${res.status} (as expected)`);
 }
 
 /** The one-transaction fixture rule: paired writes only, autocommit trips the coverage guard. */
-async function inTx(fn: (tx: { query: (sql: string, params?: unknown[]) => Promise<unknown> }) => Promise<void>) {
+async function inTx(
+  fn: (tx: {
+    query: (sql: string, params?: unknown[]) => Promise<unknown>;
+  }) => Promise<void>,
+) {
   const tx = await pool.connect();
   try {
     await tx.query('begin');
@@ -95,7 +110,9 @@ async function inTx(fn: (tx: { query: (sql: string, params?: unknown[]) => Promi
 }
 
 async function sqlToday(tenantId: string): Promise<string> {
-  const r = await pool.query(`select public.attendance_today($1)::text as t`, [tenantId]);
+  const r = await pool.query(`select public.attendance_today($1)::text as t`, [
+    tenantId,
+  ]);
   return r.rows[0].t as string;
 }
 
@@ -111,7 +128,10 @@ async function main() {
      values ($1, $2, '15-10 me-summary probe', 'KA')`,
     [TENANT, OWNER],
   );
-  await pool.query(`update public.users set tenant_id = $1 where id = $2`, [TENANT, OWNER]);
+  await pool.query(`update public.users set tenant_id = $1 where id = $2`, [
+    TENANT,
+    OWNER,
+  ]);
   await pool.query(
     `insert into public.users (id, tenant_id, role, status, country_code, phone_number, name)
      values ($1, $2, 'technician', 'active', '+91', $3, '15-10 probe tech')`,
@@ -159,33 +179,92 @@ async function main() {
       [TENANT, TECH, OFFICE, futureStart],
     );
   });
-  ok(`fixtures seeded: future period [${futureStart},∞), rule 09:30–18:00 cut-off 15, default WO [7] (today=${today})`);
+  ok(
+    `fixtures seeded: future period [${futureStart},∞), rule 09:30–18:00 cut-off 15, default WO [7] (today=${today})`,
+  );
 
   const secret = process.env['SUPABASE_JWT_SECRET']!;
-  const ownerJwt = jwt.sign({ sub: OWNER, tenantId: TENANT, role: 'owner' }, secret);
-  const techJwt = jwt.sign({ sub: TECH, tenantId: TENANT, role: 'technician' }, secret);
+  const ownerJwt = jwt.sign(
+    { sub: OWNER, tenantId: TENANT, role: 'owner' },
+    secret,
+  );
+  const techJwt = jwt.sign(
+    { sub: TECH, tenantId: TENANT, role: 'technician' },
+    secret,
+  );
 
   // ── the journey ──
-  const access1 = await call('GET me/access (upcoming)', 'GET', '/attendance/me/access', techJwt);
-  if (access1.json.attendanceAccess !== 'upcoming') fail('access should be upcoming', access1.json);
+  const access1 = await call(
+    'GET me/access (upcoming)',
+    'GET',
+    '/attendance/me/access',
+    techJwt,
+  );
+  if (access1.json.attendanceAccess !== 'upcoming')
+    fail('access should be upcoming', access1.json);
 
-  const sum1 = await call('GET me/summary (upcoming)', 'GET', '/attendance/me/summary', techJwt);
+  const sum1 = await call(
+    'GET me/summary (upcoming)',
+    'GET',
+    '/attendance/me/summary',
+    techJwt,
+  );
   const s1 = sum1.json;
-  if (s1.officeId !== OFFICE || s1.startTime !== '09:30' || s1.endTime !== '18:00' || s1.lateCutOffMinutes !== 15) {
-    fail('upcoming summary should carry the probe office + rule (HH:mm times)', s1);
+  if (
+    s1.officeId !== OFFICE ||
+    s1.startTime !== '09:30' ||
+    s1.endTime !== '18:00' ||
+    s1.lateCutOffMinutes !== 15
+  ) {
+    fail(
+      'upcoming summary should carry the probe office + rule (HH:mm times)',
+      s1,
+    );
   }
-  if (JSON.stringify(s1.weeklyOffDays) !== '[7]') fail('upcoming summary weekly offs should be the tenant default [7]', s1);
-  ok('upcoming summary: office + rule + tenant-default weekly offs, times HH:mm');
+  if (JSON.stringify(s1.weeklyOffDays) !== '[7]')
+    fail('upcoming summary weekly offs should be the tenant default [7]', s1);
+  ok(
+    'upcoming summary: office + rule + tenant-default weekly offs, times HH:mm',
+  );
 
-  await expectStatus('GET me/summary as OWNER', 'GET', '/attendance/me/summary', ownerJwt, 403);
+  await expectStatus(
+    'GET me/summary as OWNER',
+    'GET',
+    '/attendance/me/summary',
+    ownerJwt,
+    403,
+  );
 
   // None: cancelling the future start removes the rows outright (AD-8).
-  await call('DELETE future start (owner)', 'DELETE', `/attendance/enrolments/${TECH}`, ownerJwt);
-  const access2 = await call('GET me/access (none)', 'GET', '/attendance/me/access', techJwt);
-  if (access2.json.attendanceAccess !== 'none') fail('access should be none after cancelling the future start', access2.json);
-  const sum2 = await call('GET me/summary (none → honest empty)', 'GET', '/attendance/me/summary', techJwt);
+  await call(
+    'DELETE future start (owner)',
+    'DELETE',
+    `/attendance/enrolments/${TECH}`,
+    ownerJwt,
+  );
+  const access2 = await call(
+    'GET me/access (none)',
+    'GET',
+    '/attendance/me/access',
+    techJwt,
+  );
+  if (access2.json.attendanceAccess !== 'none')
+    fail(
+      'access should be none after cancelling the future start',
+      access2.json,
+    );
+  const sum2 = await call(
+    'GET me/summary (none → honest empty)',
+    'GET',
+    '/attendance/me/summary',
+    techJwt,
+  );
   const s2 = sum2.json;
-  if (s2.officeId !== null || s2.startTime !== null || JSON.stringify(s2.weeklyOffDays) !== '[]') {
+  if (
+    s2.officeId !== null ||
+    s2.startTime !== null ||
+    JSON.stringify(s2.weeklyOffDays) !== '[]'
+  ) {
     fail('none summary should be honestly empty', s2);
   }
   ok('none answers honestly empty (no fabricated office)');
@@ -203,10 +282,22 @@ async function main() {
       [TENANT, TECH, OFFICE, today],
     );
   });
-  const access3 = await call('GET me/access (active)', 'GET', '/attendance/me/access', techJwt);
-  if (access3.json.attendanceAccess !== 'active') fail('access should be active', access3.json);
-  const sum3 = await call('GET me/summary (active)', 'GET', '/attendance/me/summary', techJwt);
-  if (sum3.json.officeId !== OFFICE || sum3.json.startTime !== '09:30') fail('active summary should carry office + rule', sum3.json);
+  const access3 = await call(
+    'GET me/access (active)',
+    'GET',
+    '/attendance/me/access',
+    techJwt,
+  );
+  if (access3.json.attendanceAccess !== 'active')
+    fail('access should be active', access3.json);
+  const sum3 = await call(
+    'GET me/summary (active)',
+    'GET',
+    '/attendance/me/summary',
+    techJwt,
+  );
+  if (sum3.json.officeId !== OFFICE || sum3.json.startTime !== '09:30')
+    fail('active summary should carry office + rule', sum3.json);
   ok('active summary: same office + rule via the view-anchored read');
 
   // Override REPLACES the default (AD-22).
@@ -215,13 +306,28 @@ async function main() {
      values ($1, $2, daterange($3::date, null, '[)'), array[1])`,
     [TENANT, TECH, today],
   );
-  const sum4 = await call('GET me/summary (override [1])', 'GET', '/attendance/me/summary', techJwt);
-  if (JSON.stringify(sum4.json.weeklyOffDays) !== '[1]') fail('override [1] should REPLACE the default [7]', sum4.json);
+  const sum4 = await call(
+    'GET me/summary (override [1])',
+    'GET',
+    '/attendance/me/summary',
+    techJwt,
+  );
+  if (JSON.stringify(sum4.json.weeklyOffDays) !== '[1]')
+    fail('override [1] should REPLACE the default [7]', sum4.json);
   ok('employee override replaces the tenant default');
 
-  await pool.query(`delete from public.attendance_weekly_off_overrides where tenant_id = $1`, [TENANT]);
-  const sum5 = await call('GET me/summary (default resumes)', 'GET', '/attendance/me/summary', techJwt);
-  if (JSON.stringify(sum5.json.weeklyOffDays) !== '[7]') fail('removing the override should restore the default [7]', sum5.json);
+  await pool.query(
+    `delete from public.attendance_weekly_off_overrides where tenant_id = $1`,
+    [TENANT],
+  );
+  const sum5 = await call(
+    'GET me/summary (default resumes)',
+    'GET',
+    '/attendance/me/summary',
+    techJwt,
+  );
+  if (JSON.stringify(sum5.json.weeklyOffDays) !== '[7]')
+    fail('removing the override should restore the default [7]', sum5.json);
   ok('removing the override restores the tenant default');
 
   console.log(`\nALL ${step} PROBE STEPS GREEN`);
@@ -238,23 +344,60 @@ main()
     const tx = await pool.connect();
     try {
       await tx.query('begin');
-      await tx.query(`delete from public.notifications where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_office_assignments where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_enrolments where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_weekly_off_overrides where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_weekly_off_defaults where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_office_rules where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_onboarding where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_offices where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_setup_progress where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.attendance_settings where tenant_id = $1`, [TENANT]);
-      await tx.query(`delete from public.users where tenant_id = $1 or id = $2 or id = $3`, [TENANT, OWNER, TECH]);
+      await tx.query(`delete from public.notifications where tenant_id = $1`, [
+        TENANT,
+      ]);
+      await tx.query(
+        `delete from public.attendance_office_assignments where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_enrolments where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_weekly_off_overrides where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_weekly_off_defaults where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_office_rules where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_onboarding where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_offices where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_setup_progress where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.attendance_settings where tenant_id = $1`,
+        [TENANT],
+      );
+      await tx.query(
+        `delete from public.users where tenant_id = $1 or id = $2 or id = $3`,
+        [TENANT, OWNER, TECH],
+      );
       await tx.query(`delete from public.tenants where id = $1`, [TENANT]);
       await tx.query('commit');
       console.log('cleanup committed (throwaway tenant removed)');
     } catch (err) {
       await tx.query('rollback');
-      console.error('CLEANUP FAILED — throwaway tenant', TENANT, 'left behind', err);
+      console.error(
+        'CLEANUP FAILED — throwaway tenant',
+        TENANT,
+        'left behind',
+        err,
+      );
     } finally {
       tx.release();
       await pool.end();

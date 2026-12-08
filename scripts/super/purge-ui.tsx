@@ -72,10 +72,16 @@ export function PurgeApp(props: PurgeUiProps) {
     if (key.ctrl && input === 'c') {
       if (phase === 'confirm') setPhase('cancelled');
       if (phase === 'running') setWaitNote(true);
-      if (phase !== 'confirm' && phase !== 'running' && props.onFinished) props.onFinished(receiptNote());
+      if (phase !== 'confirm' && phase !== 'running' && props.onFinished)
+        props.onFinished(receiptNote());
       return;
     }
-    if (props.onFinished && phase !== 'confirm' && phase !== 'running' && key.escape) {
+    if (
+      props.onFinished &&
+      phase !== 'confirm' &&
+      phase !== 'running' &&
+      key.escape
+    ) {
       props.onFinished(receiptNote());
       return;
     }
@@ -113,31 +119,64 @@ export function PurgeApp(props: PurgeUiProps) {
   if (phase === 'confirm') {
     return (
       <Box flexDirection="column" gap={1} paddingX={1}>
-        <Box borderStyle="round" borderColor={C.red} flexDirection="column" paddingX={1} gap={0}>
-          <Text bold color={C.red}>super · purge — this permanently deletes data</Text>
+        <Box
+          borderStyle="round"
+          borderColor={C.red}
+          flexDirection="column"
+          paddingX={1}
+          gap={0}
+        >
+          <Text bold color={C.red}>
+            super · purge — this permanently deletes data
+          </Text>
           <Text> </Text>
           <Text bold>{props.targetLine}</Text>
           <Text color={C.amber}>{props.scopeLine}</Text>
-          {props.counts.filter((c) => c.n > 0).map((c) => (
-            <Text key={c.table}>
-              {'  '}{c.table.padEnd(34)}<Bar value={c.n} max={maxCount} color={C.amber} width={14} />{' '}
-              <Text bold>{enIN(c.n)}</Text>
-            </Text>
-          ))}
+          {props.counts
+            .filter((c) => c.n > 0)
+            .map((c) => (
+              <Text key={c.table}>
+                {'  '}
+                {c.table.padEnd(34)}
+                <Bar
+                  value={c.n}
+                  max={maxCount}
+                  color={C.amber}
+                  width={14}
+                />{' '}
+                <Text bold>{enIN(c.n)}</Text>
+              </Text>
+            ))}
           {props.missingTables.length > 0 && (
-            <Text dimColor>  (not present in this database, skipped: {props.missingTables.join(', ')})</Text>
+            <Text dimColor>
+              {' '}
+              (not present in this database, skipped:{' '}
+              {props.missingTables.join(', ')})
+            </Text>
           )}
-          <Text bold color={C.amber}>  total rows: {enIN(props.total)}</Text>
+          <Text bold color={C.amber}>
+            {' '}
+            total rows: {enIN(props.total)}
+          </Text>
           <Text> </Text>
           <Text backgroundColor={C.amber} color="#0A0A0A" bold>
-            {' '}⚠ DESTRUCTIVE — backup goes to tmp/ first · LOGINS + REPORTING LINKS NEVER RESTORABLE{' '}
+            {' '}
+            ⚠ DESTRUCTIVE — backup goes to tmp/ first · LOGINS + REPORTING LINKS
+            NEVER RESTORABLE{' '}
           </Text>
           <Text> </Text>
           <Box>
             <Text bold>Delete? </Text>
-            <ConfirmInput defaultChoice="cancel" onConfirm={() => setPhase('running')} onCancel={() => setPhase('cancelled')} />
+            <ConfirmInput
+              defaultChoice="cancel"
+              onConfirm={() => setPhase('running')}
+              onCancel={() => setPhase('cancelled')}
+            />
           </Box>
-          <Text dimColor>  esc or n — cancel · nothing has been touched yet</Text>
+          <Text dimColor>
+            {' '}
+            esc or n — cancel · nothing has been touched yet
+          </Text>
         </Box>
       </Box>
     );
@@ -151,19 +190,33 @@ export function PurgeApp(props: PurgeUiProps) {
           <Spinner label={PHASE_LABELS[workPhase]} />
         ) : (
           <Box flexDirection="column" gap={1}>
-            <Spinner label={`Deleting ${enIN(props.total)} rows across ${expectedTables} tables…`} />
+            <Spinner
+              label={`Deleting ${enIN(props.total)} rows across ${expectedTables} tables…`}
+            />
             <Box gap={1}>
-              <ProgressBar value={expectedTables > 0 ? (doneTables / expectedTables) * 100 : 0} />
-              <Text dimColor>{doneTables}/{expectedTables} tables</Text>
+              <ProgressBar
+                value={
+                  expectedTables > 0 ? (doneTables / expectedTables) * 100 : 0
+                }
+              />
+              <Text dimColor>
+                {doneTables}/{expectedTables} tables
+              </Text>
             </Box>
             <Box flexDirection="column" paddingLeft={2}>
               {steps.map((s, i) => (
-                <Text key={`${s.table}:${i}`} dimColor>✓ {s.table}: {enIN(s.n)}</Text>
+                <Text key={`${s.table}:${i}`} dimColor>
+                  ✓ {s.table}: {enIN(s.n)}
+                </Text>
               ))}
             </Box>
           </Box>
         )}
-        {waitNote && <Text dimColor>Running — this finishes or rolls back as one unit. Please wait.</Text>}
+        {waitNote && (
+          <Text dimColor>
+            Running — this finishes or rolls back as one unit. Please wait.
+          </Text>
+        )}
       </Box>
     );
   }
@@ -171,12 +224,24 @@ export function PurgeApp(props: PurgeUiProps) {
   if (phase === 'done' && receipt) {
     return (
       <Box flexDirection="column" gap={1} paddingX={1}>
-        <Box borderStyle="round" borderColor={C.green} flexDirection="column" paddingX={1}>
+        <Box
+          borderStyle="round"
+          borderColor={C.green}
+          flexDirection="column"
+          paddingX={1}
+        >
           <StatusMessage variant="success">
-            Deleted {enIN(receipt.deletedRows)} rows. Logins removed: {enIN(receipt.loginsRemoved)} ({enIN(receipt.loginsSkipped)} {receipt.loginsSkipped === 1 ? 'was' : 'were'} already gone).
+            Deleted {enIN(receipt.deletedRows)} rows. Logins removed:{' '}
+            {enIN(receipt.loginsRemoved)} ({enIN(receipt.loginsSkipped)}{' '}
+            {receipt.loginsSkipped === 1 ? 'was' : 'were'} already gone).
           </StatusMessage>
-          <Text>Backup: {receipt.backupPath} ({enIN(receipt.backupRows)} rows)</Text>
-          <Text dimColor>Bring it back with: super restore {receipt.backupPath.split('/').pop()}</Text>
+          <Text>
+            Backup: {receipt.backupPath} ({enIN(receipt.backupRows)} rows)
+          </Text>
+          <Text dimColor>
+            Bring it back with: super restore{' '}
+            {receipt.backupPath.split('/').pop()}
+          </Text>
           {props.onFinished && <Text dimColor>esc — menu</Text>}
         </Box>
       </Box>
@@ -195,10 +260,20 @@ export function PurgeApp(props: PurgeUiProps) {
   // failed
   return (
     <Box flexDirection="column" gap={1} paddingX={1}>
-      <Box borderStyle="round" borderColor={C.red} flexDirection="column" paddingX={1}>
-        <Text color={C.red} bold>✗ FAILED — the database rolled back, so no rows were deleted.</Text>
+      <Box
+        borderStyle="round"
+        borderColor={C.red}
+        flexDirection="column"
+        paddingX={1}
+      >
+        <Text color={C.red} bold>
+          ✗ FAILED — the database rolled back, so no rows were deleted.
+        </Text>
         {failedAt !== 'backup' && (
-          <Text>Logins were already removed; rerun the same command to finish (it skips what is done).</Text>
+          <Text>
+            Logins were already removed; rerun the same command to finish (it
+            skips what is done).
+          </Text>
         )}
         <Text dimColor>{rawError}</Text>
         {props.onFinished && <Text dimColor>esc — menu</Text>}

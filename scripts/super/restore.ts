@@ -44,7 +44,8 @@ export interface BackupInfo {
 }
 
 export function listBackups(): BackupInfo[] {
-  if (!statSync(BACKUP_DIR, { throwIfNoEntry: false })?.isDirectory()) return [];
+  if (!statSync(BACKUP_DIR, { throwIfNoEntry: false })?.isDirectory())
+    return [];
   const out: BackupInfo[] = [];
   for (const f of readdirSync(BACKUP_DIR)) {
     if (!f.startsWith('purge-backup-') || !f.endsWith('.json')) continue;
@@ -57,7 +58,8 @@ export function listBackups(): BackupInfo[] {
     }
     try {
       const parsed = JSON.parse(readFileSync(full, 'utf8')) as Backup;
-      const rows = parsed.sections?.reduce((n, s) => n + (s.rows?.length ?? 0), 0) ?? 0;
+      const rows =
+        parsed.sections?.reduce((n, s) => n + (s.rows?.length ?? 0), 0) ?? 0;
       out.push({
         file: f,
         mtime,
@@ -72,7 +74,20 @@ export function listBackups(): BackupInfo[] {
 }
 
 export function formatBackupDate(d: Date): string {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
   return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -89,11 +104,16 @@ export interface RestorePreview {
 export function resolveBackupPath(fileArg: string): string {
   const file = fileArg.includes('/')
     ? fileArg
-    : path.join(BACKUP_DIR, fileArg.endsWith('.json') ? fileArg : `${fileArg}.json`);
+    : path.join(
+        BACKUP_DIR,
+        fileArg.endsWith('.json') ? fileArg : `${fileArg}.json`,
+      );
   // Restores only ever read what purge wrote into tmp/ — anything else is a
   // foreign file and must be moved into tmp/ first.
   if (path.dirname(path.resolve(file)) !== path.resolve(BACKUP_DIR)) {
-    throw new Error(`Backups must live in ${BACKUP_DIR}/ — move the file there first: ${file}`);
+    throw new Error(
+      `Backups must live in ${BACKUP_DIR}/ — move the file there first: ${file}`,
+    );
   }
   return file;
 }
@@ -104,7 +124,10 @@ export function resolveBackupPath(fileArg: string): string {
  *  json/jsonb columns are flagged so their params are cast and re-encoded:
  *  pg hands jsonb back as a parsed JS value, and a bare JSON scalar (e.g.
  *  the string `09:00`) re-inserted as text is not valid JSON syntax. */
-async function insertableColumns(db: Db, table: string): Promise<Map<string, string>> {
+async function insertableColumns(
+  db: Db,
+  table: string,
+): Promise<Map<string, string>> {
   const { rows } = await db.query(
     `select column_name, data_type, is_generated, identity_generation
       from information_schema.columns
@@ -112,7 +135,12 @@ async function insertableColumns(db: Db, table: string): Promise<Map<string, str
     [table],
   );
   const out = new Map<string, string>();
-  for (const r of rows as Array<{ column_name: string; data_type: string; is_generated: string; identity_generation: string | null }>) {
+  for (const r of rows as Array<{
+    column_name: string;
+    data_type: string;
+    is_generated: string;
+    identity_generation: string | null;
+  }>) {
     if (r.is_generated === 'ALWAYS') continue;
     if (r.identity_generation === 'ALWAYS') continue;
     out.set(r.column_name, r.data_type);
@@ -120,19 +148,25 @@ async function insertableColumns(db: Db, table: string): Promise<Map<string, str
   return out;
 }
 
-const isJsonCol = (dataType: string | undefined): boolean => dataType === 'json' || dataType === 'jsonb';
+const isJsonCol = (dataType: string | undefined): boolean =>
+  dataType === 'json' || dataType === 'jsonb';
 
 /** Table names from the backup JSON are interpolated into SQL — only plain
  *  identifiers are ever accepted. Column names are filtered against the live
  *  schema, so they are already constrained. */
 function assertPlainTable(table: string): void {
   if (!/^[a-z_][a-z0-9_]*$/.test(table)) {
-    throw new Error(`Backup names a table that is not a plain identifier: "${table}"`);
+    throw new Error(
+      `Backup names a table that is not a plain identifier: "${table}"`,
+    );
   }
 }
 
 /** Reads the backup and checks every row against the live schema — no writes. */
-export async function previewRestore(db: Db, fileArg: string): Promise<RestorePreview> {
+export async function previewRestore(
+  db: Db,
+  fileArg: string,
+): Promise<RestorePreview> {
   const file = resolveBackupPath(fileArg);
   let backup: Backup;
   try {
@@ -149,9 +183,14 @@ export async function previewRestore(db: Db, fileArg: string): Promise<RestorePr
     assertPlainTable(section.table);
     const cols = await insertableColumns(db, section.table);
     const keys = new Set<string>();
-    for (const row of section.rows ?? []) for (const k of Object.keys(row)) keys.add(k);
+    for (const row of section.rows ?? [])
+      for (const k of Object.keys(row)) keys.add(k);
     const missingColumns = [...keys].filter((k) => !cols.has(k));
-    planned.push({ table: section.table, rows: section.rows?.length ?? 0, missingColumns });
+    planned.push({
+      table: section.table,
+      rows: section.rows?.length ?? 0,
+      missingColumns,
+    });
     total += section.rows?.length ?? 0;
   }
   const meta = backup.meta ?? {};
@@ -169,17 +208,25 @@ export async function previewRestore(db: Db, fileArg: string): Promise<RestorePr
 export function printPreview(preview: RestorePreview): void {
   console.log(`project ${projectRef()} · restore from ${preview.file}`);
   if (preview.targetLine) {
-    console.log(`Backed up from: ${preview.targetLine}${preview.scopeLine ? ` — ${preview.scopeLine}` : ''}`);
+    console.log(
+      `Backed up from: ${preview.targetLine}${preview.scopeLine ? ` — ${preview.scopeLine}` : ''}`,
+    );
   }
   if (preview.crossProject) {
-    console.log(preview.fromProject
-      ? `Backup is from project ${preview.fromProject}; you are on ${projectRef()}. Stop and check before --apply.`
-      : `Backup has no origin project recorded (hand-edited or legacy) — stop and check before --apply.`);
+    console.log(
+      preview.fromProject
+        ? `Backup is from project ${preview.fromProject}; you are on ${projectRef()}. Stop and check before --apply.`
+        : `Backup has no origin project recorded (hand-edited or legacy) — stop and check before --apply.`,
+    );
   }
   for (const p of preview.planned) {
-    console.log(`  ${p.table}: ${p.rows} row(s)${p.missingColumns.length ? ` (skipped columns: ${p.missingColumns.join(', ')})` : ''}`);
+    console.log(
+      `  ${p.table}: ${p.rows} row(s)${p.missingColumns.length ? ` (skipped columns: ${p.missingColumns.join(', ')})` : ''}`,
+    );
   }
-  console.log(`  total: ${preview.total} row(s), parents inserted first, existing rows skipped.`);
+  console.log(
+    `  total: ${preview.total} row(s), parents inserted first, existing rows skipped.`,
+  );
 }
 
 /** Inserts every backup row, parents first, one transaction, ON CONFLICT DO
@@ -191,7 +238,12 @@ export function printPreview(preview: RestorePreview): void {
 export async function applyRestore(
   db: Db,
   fileArg: string,
-): Promise<{ inserted: number; total: number; backupDeleted: boolean; backupPath: string }> {
+): Promise<{
+  inserted: number;
+  total: number;
+  backupDeleted: boolean;
+  backupPath: string;
+}> {
   const preview = await previewRestore(db, fileArg);
   const backup = JSON.parse(readFileSync(preview.file, 'utf8')) as Backup;
   const sections = [...(backup.sections ?? [])].reverse();
@@ -208,26 +260,40 @@ export async function applyRestore(
       const cols = await insertableColumns(tx, section.table);
       for (const row of section.rows ?? []) {
         let keys = Object.keys(row).filter((k) => cols.has(k));
-        const holdsManager = section.table === MEMBERSHIPS && row['manager_id'] != null && row['id'] != null && keys.includes('manager_id');
+        const holdsManager =
+          section.table === MEMBERSHIPS &&
+          row['manager_id'] != null &&
+          row['id'] != null &&
+          keys.includes('manager_id');
         if (holdsManager) keys = keys.filter((k) => k !== 'manager_id');
         if (keys.length === 0) continue;
-        const placeholders = keys.map((k, i) => (isJsonCol(cols.get(k)) ? `$${i + 1}::jsonb` : `$${i + 1}`));
+        const placeholders = keys.map((k, i) =>
+          isJsonCol(cols.get(k)) ? `$${i + 1}::jsonb` : `$${i + 1}`,
+        );
         const res = await tx.query(
           `INSERT INTO public.${section.table} (${keys.map((k) => `"${k}"`).join(', ')})
            VALUES (${placeholders.join(', ')})
            ON CONFLICT DO NOTHING`,
-          keys.map((k) => (isJsonCol(cols.get(k)) ? JSON.stringify(row[k] ?? null) : row[k])),
+          keys.map((k) =>
+            isJsonCol(cols.get(k)) ? JSON.stringify(row[k] ?? null) : row[k],
+          ),
         );
         n += res.rowCount;
         // Only a row this restore actually inserted gets its edge back — a row
         // that was already here keeps its own reporting link.
         if (holdsManager && res.rowCount > 0) {
-          deferredManagers.push({ id: row['id'], managerId: row['manager_id'] });
+          deferredManagers.push({
+            id: row['id'],
+            managerId: row['manager_id'],
+          });
         }
       }
     }
     for (const link of deferredManagers) {
-      await tx.query(`UPDATE public.${MEMBERSHIPS} SET manager_id = $1 WHERE id = $2`, [link.managerId, link.id]);
+      await tx.query(
+        `UPDATE public.${MEMBERSHIPS} SET manager_id = $1 WHERE id = $2`,
+        [link.managerId, link.id],
+      );
     }
     return n;
   });
@@ -249,16 +315,26 @@ export async function applyRestore(
 }
 
 /** Headless glue: listing, preview, or apply — the interactive shell calls the pieces directly. */
-export async function runRestore(db: Db, fileArg?: string, apply = false): Promise<void> {
+export async function runRestore(
+  db: Db,
+  fileArg?: string,
+  apply = false,
+): Promise<void> {
   if (!fileArg) {
     const backups = listBackups();
     if (backups.length === 0) {
-      console.log('No backups in tmp/ yet — purge writes one before every delete.');
+      console.log(
+        'No backups in tmp/ yet — purge writes one before every delete.',
+      );
       return;
     }
-    console.log(`Backups in ${BACKUP_DIR}/ (newest first) — restore one with: super restore <file>`);
+    console.log(
+      `Backups in ${BACKUP_DIR}/ (newest first) — restore one with: super restore <file>`,
+    );
     for (const b of backups) {
-      console.log(`  ${b.file}  ·  ${formatBackupDate(b.mtime)}  ·  ${b.rows} rows  ·  ${b.target}`);
+      console.log(
+        `  ${b.file}  ·  ${formatBackupDate(b.mtime)}  ·  ${b.rows} rows  ·  ${b.target}`,
+      );
     }
     return;
   }
@@ -269,14 +345,21 @@ export async function runRestore(db: Db, fileArg?: string, apply = false): Promi
     return;
   }
   console.log(`Inserting ${preview.total} rows…`);
-  const { inserted, total, backupDeleted, backupPath } = await applyRestore(db, fileArg);
+  const { inserted, total, backupDeleted, backupPath } = await applyRestore(
+    db,
+    fileArg,
+  );
   console.log(
     inserted === total
       ? `Restored all ${total} rows.`
       : `Restored ${inserted} of ${total} rows — ${total - inserted} conflicted with rows already here; the backup was kept.`,
   );
-  console.log(backupDeleted
-    ? `Backup consumed and deleted: ${backupPath}`
-    : `Backup kept: ${backupPath}`);
-  console.log('Logins, inviter links and cleared reporting links are not restored — each person\'s next OTP mints a fresh identity on the same number.');
+  console.log(
+    backupDeleted
+      ? `Backup consumed and deleted: ${backupPath}`
+      : `Backup kept: ${backupPath}`,
+  );
+  console.log(
+    "Logins, inviter links and cleared reporting links are not restored — each person's next OTP mints a fresh identity on the same number.",
+  );
 }

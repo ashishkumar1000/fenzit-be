@@ -32,17 +32,29 @@ export type OnMenu = (note?: string) => void;
 export function hexLerp(a: string, b: string, t: number): string {
   const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
   const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
-  return `#${pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
+  return `#${pa
+    .map((v, i) =>
+      Math.round(v + (pb[i] - v) * t)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
 }
 
 /** Per-character truecolor gradient — ink renders each char with its own hex. */
-export function GradientText(props: { text: string; from: string; to: string }) {
+export function GradientText(props: {
+  text: string;
+  from: string;
+  to: string;
+}) {
   const chars = [...props.text];
   const n = Math.max(1, chars.length - 1);
   return (
     <Text>
       {chars.map((ch, i) => (
-        <Text key={i} color={hexLerp(props.from, props.to, i / n)}>{ch}</Text>
+        <Text key={i} color={hexLerp(props.from, props.to, i / n)}>
+          {ch}
+        </Text>
       ))}
     </Text>
   );
@@ -65,7 +77,10 @@ export function Wordmark() {
         {GLYPHS.map((row, ri) => (
           <Text key={ri}>
             {row.map((cell, li) => (
-              <Text key={li} color={hexLerp(C.gold, C.ember, li / (row.length - 1))}>
+              <Text
+                key={li}
+                color={hexLerp(C.gold, C.ember, li / (row.length - 1))}
+              >
                 {cell}{' '}
               </Text>
             ))}
@@ -73,11 +88,17 @@ export function Wordmark() {
         ))}
       </Box>
       <Box gap={2} marginTop={1}>
-        <Text bold color={C.gold}>⌾ fenzit owner control</Text>
-        <Text dimColor>project <Text bold>{projectRef()}</Text></Text>
+        <Text bold color={C.gold}>
+          ⌾ fenzit owner control
+        </Text>
+        <Text dimColor>
+          project <Text bold>{projectRef()}</Text>
+        </Text>
       </Box>
       <Text dimColor>
-        read-only <Text color={C.green}>green</Text> · mutating <Text color={C.amber}>amber</Text> · deletes <Text color={C.red}>red</Text>
+        read-only <Text color={C.green}>green</Text> · mutating{' '}
+        <Text color={C.amber}>amber</Text> · deletes{' '}
+        <Text color={C.red}>red</Text>
       </Text>
       <GradientText text={'─'.repeat(56)} from={C.gold} to={C.ember} />
     </Box>
@@ -131,29 +152,40 @@ export function MenuList(props: {
       {items.map((item, i) => {
         const focused = i === index;
         const sec = item.section;
-        const showSection = sec !== undefined && (i === 0 || items[i - 1].section?.label !== sec.label);
-        const gutter = item.index ?? (numbered ? (i === 9 ? '0' : String(i + 1)) : ' ');
+        const showSection =
+          sec !== undefined &&
+          (i === 0 || items[i - 1].section?.label !== sec.label);
+        const gutter =
+          item.index ?? (numbered ? (i === 9 ? '0' : String(i + 1)) : ' ');
         return (
           <Box key={item.value} flexDirection="column">
             {showSection && sec !== undefined && (
               <Text>
                 {'  '}
-                <Text bold color={sec.color}>◆ {sec.label}</Text>
+                <Text bold color={sec.color}>
+                  ◆ {sec.label}
+                </Text>
                 <Text dimColor> ────</Text>
               </Text>
             )}
             <Text>
-              <Text color={focused ? item.color : C.slate} bold={focused}>{focused ? '❯' : ' '}</Text>
+              <Text color={focused ? item.color : C.slate} bold={focused}>
+                {focused ? '❯' : ' '}
+              </Text>
               <Text> </Text>
               <Text dimColor>{gutter}</Text>
               <Text> </Text>
-              <Text color={item.color} bold={focused} dimColor={!focused}>{item.label.padEnd(labelWidth)}</Text>
-              {item.description && <Text dimColor>  {item.description}</Text>}
+              <Text color={item.color} bold={focused} dimColor={!focused}>
+                {item.label.padEnd(labelWidth)}
+              </Text>
+              {item.description && <Text dimColor> {item.description}</Text>}
             </Text>
           </Box>
         );
       })}
-      {props.hint !== null && props.hint !== undefined && <Text dimColor>  {props.hint}</Text>}
+      {props.hint !== null && props.hint !== undefined && (
+        <Text dimColor> {props.hint}</Text>
+      )}
     </Box>
   );
 }
@@ -170,7 +202,9 @@ export function Frame(props: {
   return (
     <Box flexDirection="column" paddingX={1} gap={1}>
       <Box gap={1}>
-        <Text bold color={props.accent}>▌{props.title}</Text>
+        <Text bold color={props.accent}>
+          ▌{props.title}
+        </Text>
         {props.subtitle && <Text dimColor>{props.subtitle}</Text>}
       </Box>
       {props.children}
@@ -184,29 +218,44 @@ export function Frame(props: {
 /** Rounded data panel in the view's accent colour. */
 export function Panel(props: { accent: string; children: ReactNode }) {
   return (
-    <Box borderStyle="round" borderColor={props.accent} flexDirection="column" paddingX={1}>
+    <Box
+      borderStyle="round"
+      borderColor={props.accent}
+      flexDirection="column"
+      paddingX={1}
+    >
       {props.children}
     </Box>
   );
 }
 
 /** Small coloured section label with a count — one data group inside a view. */
-export function SectionTitle(props: { label: string; count?: number; color: string }) {
+export function SectionTitle(props: {
+  label: string;
+  count?: number;
+  color: string;
+}) {
   return (
     <Text>
-      <Text bold color={props.color}>▸ {props.label}</Text>
+      <Text bold color={props.color}>
+        ▸ {props.label}
+      </Text>
       {props.count !== undefined && <Text dimColor> ({props.count})</Text>}
     </Text>
   );
 }
 
 /** btop-style glance strip: bold coloured value over a dim label, one tile per data family. */
-export function StatTiles(props: { tiles: Array<{ label: string; value: number; color: string }> }) {
+export function StatTiles(props: {
+  tiles: Array<{ label: string; value: number; color: string }>;
+}) {
   return (
     <Box gap={2} paddingLeft={1}>
       {props.tiles.map((t) => (
         <Box key={t.label} flexDirection="column">
-          <Text bold color={t.color}>{t.value.toLocaleString('en-IN')}</Text>
+          <Text bold color={t.color}>
+            {t.value.toLocaleString('en-IN')}
+          </Text>
           <Text dimColor>{t.label.toUpperCase()}</Text>
         </Box>
       ))}
@@ -228,21 +277,30 @@ export function DataTable(props: {
   empty?: string;
 }) {
   if (props.rows.length === 0) {
-    return <Text dimColor>  {props.empty ?? 'nothing here'}</Text>;
+    return <Text dimColor> {props.empty ?? 'nothing here'}</Text>;
   }
   const cellBox = (content: ReactNode, i: number): ReactNode => (
-    <Box key={i} width={props.widths[i] ?? 10} flexShrink={0}>{content}</Box>
+    <Box key={i} width={props.widths[i] ?? 10} flexShrink={0}>
+      {content}
+    </Box>
   );
   const gutter = (i: number): ReactNode => (
-    <Box key={`g${i}`} width={1} flexShrink={0}><Text> </Text></Box>
+    <Box key={`g${i}`} width={1} flexShrink={0}>
+      <Text> </Text>
+    </Box>
   );
   return (
     <Box flexDirection="column">
       <Box paddingLeft={2}>
-        {props.head.map((h, i) => [i > 0 ? gutter(i) : null, cellBox(
-          <Text bold color={C.gold}>{h.toUpperCase().slice(0, props.widths[i] ?? 10)}</Text>,
-          i,
-        )])}
+        {props.head.map((h, i) => [
+          i > 0 ? gutter(i) : null,
+          cellBox(
+            <Text bold color={C.gold}>
+              {h.toUpperCase().slice(0, props.widths[i] ?? 10)}
+            </Text>,
+            i,
+          ),
+        ])}
       </Box>
       {props.rows.map((row, r) => (
         <Box key={r} paddingLeft={2}>
@@ -252,7 +310,9 @@ export function DataTable(props: {
               if (typeof v === 'string') {
                 const color = props.colors?.[i];
                 return cellBox(
-                  <Text color={color} dimColor={!color}>{v.slice(0, props.widths[i] ?? 10)}</Text>,
+                  <Text color={color} dimColor={!color}>
+                    {v.slice(0, props.widths[i] ?? 10)}
+                  </Text>,
                   i,
                 );
               }
@@ -266,9 +326,20 @@ export function DataTable(props: {
 }
 
 /** Horizontal bar that scales against `max` — the stats dashboard and purge counts. */
-export function Bar(props: { value: number; max: number; color: string; width?: number }) {
+export function Bar(props: {
+  value: number;
+  max: number;
+  color: string;
+  width?: number;
+}) {
   const w = props.width ?? 18;
-  const filled = props.max > 0 ? Math.max(props.value > 0 ? 1 : 0, Math.round((props.value / props.max) * w)) : 0;
+  const filled =
+    props.max > 0
+      ? Math.max(
+          props.value > 0 ? 1 : 0,
+          Math.round((props.value / props.max) * w),
+        )
+      : 0;
   return (
     <Text>
       <Text color={props.color}>{'█'.repeat(Math.min(filled, w))}</Text>
@@ -278,7 +349,9 @@ export function Bar(props: { value: number; max: number; color: string; width?: 
 }
 
 /** Inline dim-label/bold-value run — the counts strip under a whois. */
-export function CountsRow(props: { counts: Array<{ k: string; v: number | string }> }) {
+export function CountsRow(props: {
+  counts: Array<{ k: string; v: number | string }>;
+}) {
   return (
     <Text>
       {'  '}
@@ -286,34 +359,61 @@ export function CountsRow(props: { counts: Array<{ k: string; v: number | string
         <Text key={c.k}>
           {i > 0 && <Text dimColor> · </Text>}
           <Text dimColor>{c.k} </Text>
-          <Text bold>{typeof c.v === 'number' ? c.v.toLocaleString('en-IN') : c.v}</Text>
+          <Text bold>
+            {typeof c.v === 'number' ? c.v.toLocaleString('en-IN') : c.v}
+          </Text>
         </Text>
       ))}
     </Text>
   );
 }
 
-export function fmtPhone(t: Pick<Target, 'countryCode' | 'phoneNumber'>): string {
+export function fmtPhone(
+  t: Pick<Target, 'countryCode' | 'phoneNumber'>,
+): string {
   const cc = t.countryCode.replace('+', '');
   return `+${cc} ${t.phoneNumber.slice(0, 5)} ${t.phoneNumber.slice(5)}`;
 }
 
 export function kindColor(kind: Target['kind']): string {
-  return kind === 'staff' ? C.amber : kind === 'owner' ? C.magenta : kind === 'technician' ? C.cyan : C.slate;
+  return kind === 'staff'
+    ? C.amber
+    : kind === 'owner'
+      ? C.magenta
+      : kind === 'technician'
+        ? C.cyan
+        : C.slate;
 }
 
 export function TargetBadges({ target }: { target: Target }) {
   return (
     <Box gap={1}>
-      <Badge color={target.kind === 'staff' ? 'yellow' : target.kind === 'owner' ? 'magenta' : target.kind === 'technician' ? 'cyan' : 'white'}>{target.kind}</Badge>
-      {target.membership && <Badge color="cyan">{target.membership.role}</Badge>}
+      <Badge
+        color={
+          target.kind === 'staff'
+            ? 'yellow'
+            : target.kind === 'owner'
+              ? 'magenta'
+              : target.kind === 'technician'
+                ? 'cyan'
+                : 'white'
+        }
+      >
+        {target.kind}
+      </Badge>
+      {target.membership && (
+        <Badge color="cyan">{target.membership.role}</Badge>
+      )}
       {target.platformAdmin && <Badge color="yellow">STAFF</Badge>}
       {target.disabled && <Badge color="red">DISABLED</Badge>}
     </Box>
   );
 }
 
-export function PhoneInput(props: { label: string; onSubmit: (phone: string) => void }) {
+export function PhoneInput(props: {
+  label: string;
+  onSubmit: (phone: string) => void;
+}) {
   return (
     <Box>
       <Text>{props.label}: </Text>
@@ -328,5 +428,9 @@ export function PhoneInput(props: { label: string; onSubmit: (phone: string) => 
 }
 
 export function ErrorLine(props: { message: string }) {
-  return <Text color={C.red} bold>✗ {props.message}</Text>;
+  return (
+    <Text color={C.red} bold>
+      ✗ {props.message}
+    </Text>
+  );
 }
