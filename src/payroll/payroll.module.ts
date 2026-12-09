@@ -31,6 +31,8 @@ import { PayrollOffCycleRepeatService } from './offcycle-repeat.service';
 import { PayrollOffCycleUpdateService } from './offcycle-update.service';
 import { SalaryStructuresController } from './salary-structures.controller';
 import { SalaryStructuresService } from './salary-structures.service';
+import { PayrollRevisionsController } from './salary-revisions.controller';
+import { SalaryRevisionsService } from './salary-revisions.service';
 
 /**
  * Payroll (epic 23): the salary component library, per-employee salary
@@ -51,6 +53,7 @@ import { SalaryStructuresService } from './salary-structures.service';
   controllers: [
     PayrollComponentsController,
     SalaryStructuresController,
+    PayrollRevisionsController,
     PayrollConfigController,
     PayrollHeadsController,
     PayrollStatutoryController,
@@ -61,6 +64,7 @@ import { SalaryStructuresService } from './salary-structures.service';
   providers: [
     PayrollComponentsService,
     SalaryStructuresService,
+    SalaryRevisionsService,
     PayrollClock,
     PayrollSettingsService,
     PayrollMonthStatusService,
