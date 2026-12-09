@@ -20,6 +20,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
   PayrollPfConfigView,
+  PayrollPfExclusionsView,
   PayrollPfExclusionView,
   PutPayrollPfConfigDto,
   PutPayrollPfExclusionDto,
@@ -73,6 +74,19 @@ export class PayrollStatutoryController {
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   save(@CurrentUser() user: RequestUser, @Body() dto: PutPayrollPfConfigDto) {
     return this.pfConfigService.save(user, dto);
+  }
+
+  @Get('pf-exclusions')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "The company's PF exclusions on file (membership ids; enrollment is the default, so an absent id means covered)",
+  })
+  @ApiOkResponse({ type: PayrollPfExclusionsView })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  listExclusions(@CurrentUser() user: RequestUser) {
+    return this.pfExclusionService.list(user);
   }
 
   @Get('employees/:userId/pf-exclusion')

@@ -10,6 +10,7 @@ import {
   writeAuditRow,
 } from './payroll.helpers';
 import {
+  PayrollPfExclusionsView,
   PayrollPfExclusionView,
   PutPayrollPfExclusionDto,
 } from './dto/payroll-deductions.dto';
@@ -65,6 +66,47 @@ export class PayrollPfExclusionService {
       });
     }
     return data;
+  }
+
+  /** The company's exclusions on file: membership ids only, because the
+   *  console needs the count, not a second copy of each row. A cleared
+   *  exclusion keeps its row, so the read filters on excluded = true; every
+   *  read is tenant-scoped on a service-role client. */
+  async list(user: RequestUser): Promise<PayrollPfExclusionsView> {
+    const tenantId = requireTenant(user);
+    const admin = this.supabaseFactory.createAdmin();
+    const { data, error } = await admin
+      .from('payroll_pf_exclusions')
+      .select('membership_id, excluded')
+      .eq('tenant_id', tenantId)
+      .eq('excluded', true);
+    if (error) {
+      this.logger.error('Failed to read the PF exclusions:', { error });
+      throw internalError('Failed to load the PF exclusions');
+    }
+    // The ever-members are the rows the modal must lock: a UAN or PF account
+    // number means PF applies regardless of this company's switch.
+    const { data: everMembers, error: everMembersError } = await admin
+      .from('memberships')
+      .select('id')
+      .eq('tenant_id', tenantId)
+      .or('uan_number.not.is.null,pf_account_number.not.is.null');
+    if (everMembersError) {
+      this.logger.error('Failed to read the PF ever-members:', {
+        error: everMembersError,
+      });
+      throw internalError('Failed to load the PF exclusions');
+    }
+    return {
+      membershipIds: (
+        (data ?? []) as unknown as Array<{
+          membership_id: string;
+        }>
+      ).map((row) => row.membership_id),
+      everMemberMembershipIds: (
+        (everMembers ?? []) as unknown as Array<{ id: string }>
+      ).map((row) => row.id),
+    };
   }
 
   async read(

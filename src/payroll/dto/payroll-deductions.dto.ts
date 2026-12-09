@@ -182,6 +182,23 @@ export class PayrollPfExclusionView {
   updatedAt: string;
 }
 
+/** The exclusions on file for the company (only true rows exist). */
+export class PayrollPfExclusionsView {
+  @ApiProperty({
+    example: ['8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d'],
+    description:
+      'The membership ids currently excluded from PF. Enrollment is the default, so an absent id means covered.',
+  })
+  membershipIds: string[];
+
+  @ApiProperty({
+    example: ['2c1f7a90-6b3e-4c1d-8e5f-7a9b0c1d2e3f'],
+    description:
+      'Membership ids carrying a UAN or PF account number. PF always applies to them, so they cannot be excluded.',
+  })
+  everMemberMembershipIds: string[];
+}
+
 /** The FY 2026-27 statutory TDS constants, read-only. */
 export class TdsConfigView {
   @ApiProperty({ example: 'FY 2026-27' })

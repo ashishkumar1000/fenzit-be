@@ -24,18 +24,39 @@ function build(
     existingError?: { code?: string; message: string } | null;
     saveResult?: Record<string, unknown> | null;
     saveError?: { code?: string; message: string } | null;
+    listRows?: Array<Record<string, unknown>>;
+    listError?: { code?: string; message: string } | null;
+    everMemberRows?: Array<Record<string, unknown>>;
+    everMemberError?: { code?: string; message: string } | null;
     rpcRejects?: unknown;
   } = {},
 ) {
   const upsertPayloads: Array<Record<string, unknown>> = [];
   const rpcCalls: Array<Record<string, unknown>> = [];
+  const queries: Array<{
+    table: string;
+    select: unknown[];
+    eq: Array<[string, unknown]>;
+  }> = [];
 
   const mkBuilder = (table: string) => {
     const b: Record<string, unknown> = {};
     let upsertPayload: Record<string, unknown> | undefined;
-    for (const name of ['eq', 'select']) {
-      b[name] = jest.fn(() => b);
-    }
+    const query = {
+      table,
+      select: [] as unknown[],
+      eq: [] as Array<[string, unknown]>,
+    };
+    queries.push(query);
+    b['select'] = jest.fn((...args: unknown[]) => {
+      query.select.push(args[0]);
+      return b;
+    });
+    b['eq'] = jest.fn((column: string, value: unknown) => {
+      query.eq.push([column, value]);
+      return b;
+    });
+    b['or'] = jest.fn(() => b);
     b['maybeSingle'] = jest.fn(() => b);
     b['single'] = jest.fn(() => b);
     b['upsert'] = jest.fn((payload: Record<string, unknown>) => {
@@ -52,13 +73,27 @@ function build(
         return;
       }
       if (table === 'memberships') {
+        // The list read asks for ids (an array); the read/save probe asks
+        // for one row.
+        if (opts.everMemberRows !== undefined) {
+          resolve({
+            data: opts.everMemberRows,
+            error: opts.everMemberError ?? null,
+          });
+          return;
+        }
         resolve({
           data: opts.membershipError ? null : (opts.membership ?? null),
           error: opts.membershipError ?? null,
         });
         return;
       }
-      // payroll_pf_exclusions — the existing-row probe
+      // payroll_pf_exclusions — the list read answers rows; the read/save
+      // probe answers one row.
+      if (opts.listRows !== undefined) {
+        resolve({ data: opts.listRows, error: opts.listError ?? null });
+        return;
+      }
       resolve({
         data: opts.existingRow ?? null,
         error: opts.existingError ?? null,
@@ -82,7 +117,7 @@ function build(
     createAdmin: jest.fn(() => admin),
   } as unknown as jest.Mocked<SupabaseClientFactory>;
   const service = new PayrollPfExclusionService(factory);
-  return { service, from, rpc, rpcCalls, upsertPayloads };
+  return { service, from, rpc, rpcCalls, upsertPayloads, queries };
 }
 
 async function httpError(
@@ -115,6 +150,62 @@ const neverMember = {
   uan_number: null,
   pf_account_number: null,
 };
+
+describe('PayrollPfExclusionService — the company list', () => {
+  it("lists the company's exclusions as membership ids", async () => {
+    const t = build({
+      listRows: [
+        { membership_id: 'm-1', excluded: true },
+        { membership_id: 'm-2', excluded: true },
+      ],
+      everMemberRows: [{ id: 'm-9' }],
+    });
+
+    await expect(t.service.list(companyAdmin)).resolves.toEqual({
+      membershipIds: ['m-1', 'm-2'],
+      everMemberMembershipIds: ['m-9'],
+    });
+  });
+
+  it("scopes the list to the caller's tenant and to true rows only", async () => {
+    const t = build({
+      listRows: [{ membership_id: 'm-1', excluded: true }],
+      everMemberRows: [{ id: 'm-9' }],
+    });
+
+    await t.service.list(companyAdmin);
+
+    expect(t.queries.find((q) => q.table === 'payroll_pf_exclusions')).toEqual({
+      table: 'payroll_pf_exclusions',
+      select: ['membership_id, excluded'],
+      eq: [
+        ['tenant_id', 'tenant-A'],
+        ['excluded', true],
+      ],
+    });
+    expect(t.queries.find((q) => q.table === 'memberships')?.select).toEqual([
+      'id',
+    ]);
+  });
+
+  it('answers an empty list, never a failed read, when no one is excluded', async () => {
+    const t = build({ listRows: [], everMemberRows: [] });
+    await expect(t.service.list(companyAdmin)).resolves.toEqual({
+      membershipIds: [],
+      everMemberMembershipIds: [],
+    });
+  });
+
+  it('fails loudly when the exclusions cannot be read', async () => {
+    const t = build({
+      listRows: [],
+      listError: { message: 'boom' },
+    });
+    await expect(t.service.list(companyAdmin)).rejects.toMatchObject({
+      status: 500,
+    });
+  });
+});
 
 describe('PayrollPfExclusionService — the never-member rule', () => {
   it('an ever-member (UAN populated) is refused exclusion with the rule named', async () => {
