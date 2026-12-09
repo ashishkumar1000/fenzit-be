@@ -432,6 +432,8 @@ describe('PayrollPayslipsService — the leave_balances mapping (23-13)', () => 
     gross_earnings: '10000.00',
     pf_employee: '780.00',
     pf_employer: '780.00',
+    esi_employee: '75.00',
+    esi_employer: '325.00',
     tds: '500.00',
     other_deductions: '350.00',
     total_deductions: '1770.00',
@@ -467,6 +469,8 @@ describe('PayrollPayslipsService — the leave_balances mapping (23-13)', () => 
     mockFrom();
     const views = await service.adminList(ownerUser, MONTH);
     expect(views).toHaveLength(1);
+    expect(views[0].esiEmployee).toBe(75);
+    expect(views[0].esiEmployer).toBe(325);
     expect(views[0].leaveBalances).toEqual([
       {
         code: 'earned',

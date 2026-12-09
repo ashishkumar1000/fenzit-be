@@ -3,6 +3,7 @@ import {
   IFSC_SHAPE,
   PAN_SHAPE,
   UAN_SHAPE,
+  ESI_NUMBER_SHAPE,
 } from '../employment-rules';
 import {
   blankToNull,
@@ -52,6 +53,7 @@ export interface CleanRow {
   spousesName: string | null;
   pan: string | null;
   uan: string | null;
+  esiNumber: string | null;
   pfAccount: string | null;
   bankAccount: string | null;
   ifsc: string | null;
@@ -201,6 +203,14 @@ export function checkRowFields(
     'UAN must contain exactly 12 numbers.',
     error,
   );
+  const esiNumber = optionalNumeric(
+    'esiNumber',
+    v,
+    row,
+    ESI_NUMBER_SHAPE,
+    'ESI number must contain exactly 10 numbers.',
+    error,
+  );
   const bankAccount = optionalNumeric(
     'bankAccount',
     v,
@@ -241,6 +251,7 @@ export function checkRowFields(
     spousesName: blankToNull(v.spousesName),
     pan: pan === '' ? null : pan,
     uan,
+    esiNumber,
     pfAccount: blankToNull(v.pfAccount),
     bankAccount,
     ifsc: ifsc === '' ? null : ifsc,

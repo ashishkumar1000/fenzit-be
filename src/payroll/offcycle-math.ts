@@ -82,6 +82,32 @@ export function pfBaseWithOffCycle(
 }
 
 /**
+ * The ESI contribution wage under the owner's wage base (CAP-10). Basic: the
+ * earned basic plus wage-tagged earnings (arrear/correction is wages for the
+ * period). Gross: the earned gross — which already carries every positive
+ * line — less the bonus-tagged ones. A negative recovery never reduces it
+ * (it is a deduction, not a wage cut). The coverage test never uses this: it
+ * runs on the contract wage, so an extra can never flip eligibility.
+ */
+export function esiBaseWithOffCycle(
+  base: 'gross' | 'basic',
+  earned: { gross: number; basic: number },
+  lines: OffCycleLine[],
+): number {
+  const positive = lines.filter((l) => l.amount > 0);
+  if (base === 'gross') {
+    return positive.reduce(
+      (wage, l) => (l.tag === 'bonus' ? wage - l.amount : wage),
+      earned.gross,
+    );
+  }
+  return positive.reduce(
+    (wage, l) => (l.tag === 'wage' ? wage + l.amount : wage),
+    earned.basic,
+  );
+}
+
+/**
  * The TDS annual join (CAP-10): every line — signed — joins the projection's
  * annual income (the one monthly-amount lever the projection has), which the
  * spread then amortises over the remaining FY months.

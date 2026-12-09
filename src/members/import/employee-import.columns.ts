@@ -240,6 +240,18 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     keepAsText: true,
   }),
   col({
+    key: 'esiNumber',
+    header: 'ESI number',
+    aliases: ['ESI', 'ESIC number', 'ESI IP number'],
+    required: false,
+    rule: 'Enter exactly 10 numbers.',
+    example: '1234567890',
+    purpose: 'Used for ESI contributions.',
+    kind: 'text',
+    max: 10,
+    keepAsText: true,
+  }),
+  col({
     key: 'pfAccount',
     header: 'PF account number',
     required: false,

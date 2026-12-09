@@ -49,7 +49,7 @@ export class PayrollRunOverrideService {
     private readonly lockService: PayrollLockService,
   ) {}
 
-  private readonly FIELDS = ['pf_employee', 'tds'] as const;
+  private readonly FIELDS = ['pf_employee', 'esi_employee', 'tds'] as const;
 
   async save(
     user: RequestUser,
@@ -61,7 +61,7 @@ export class PayrollRunOverrideService {
       throw validationError('month must be a real month written as YYYY-MM');
     }
     if (!(this.FIELDS as readonly string[]).includes(dto.field)) {
-      throw validationError('field must be pf_employee or tds');
+      throw validationError('field must be pf_employee, esi_employee or tds');
     }
     if (dto.acknowledgedLiability !== true) {
       throw validationError(

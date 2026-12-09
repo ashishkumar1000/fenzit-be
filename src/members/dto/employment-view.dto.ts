@@ -55,6 +55,9 @@ export class EmploymentView {
   @ApiProperty({ example: '101234567890', nullable: true })
   uanNumber: string | null;
 
+  @ApiProperty({ example: '1234567890', nullable: true })
+  esiNumber: string | null;
+
   @ApiProperty({ example: 'Field Technician', nullable: true })
   designation: string | null;
 

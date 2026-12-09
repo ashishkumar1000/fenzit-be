@@ -186,6 +186,7 @@ describe('import commit for an admin/viewer row', () => {
     spousesName: null,
     pan: null,
     uan: null,
+    esiNumber: null,
     pfAccount: null,
     bankAccount: null,
     ifsc: null,

@@ -222,6 +222,7 @@ function toOwnEmployment(
     spouse_name: string | null;
     pf_account_number: string | null;
     uan_number: string | null;
+    esi_number: string | null;
     designation: string | null;
     department: string | null;
     bank_account_number: string | null;
@@ -242,6 +243,7 @@ function toOwnEmployment(
     spouseName: row.spouse_name,
     pfAccountNumber: row.pf_account_number,
     uanNumber: row.uan_number,
+    esiNumber: row.esi_number,
     designation: row.designation,
     department: row.department,
     bankAccountNumber: row.bank_account_number,
@@ -681,6 +683,7 @@ export class UsersService {
       spouse_name: string | null;
       pf_account_number: string | null;
       uan_number: string | null;
+      esi_number: string | null;
       designation: string | null;
       department: string | null;
       bank_account_number: string | null;
@@ -692,7 +695,7 @@ export class UsersService {
         ? admin
             .from('memberships')
             .select(
-              'employee_code, status, job_approval_required, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, designation, department, bank_account_number, ifsc_code, bank_name',
+              'employee_code, status, job_approval_required, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, esi_number, designation, department, bank_account_number, ifsc_code, bank_name',
             )
             .eq('user_id', user.userId)
             .eq('tenant_id', user.tenantId)

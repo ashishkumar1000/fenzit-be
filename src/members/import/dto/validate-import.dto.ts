@@ -130,6 +130,11 @@ export class ImportRowDto {
   @IsOptional()
   @IsString()
   @MaxLength(MAX_CELL_CHARS)
+  esiNumber?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_CELL_CHARS)
   pfAccount?: string;
   @ApiPropertyOptional()
   @IsOptional()

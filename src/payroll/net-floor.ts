@@ -3,7 +3,7 @@ import type { DeductionLine } from './run-math';
 
 /**
  * The net-floor deduction assignment (28-12): deductions are taken in full,
- * in this order — PF, TDS, the salary heads, older recovery-ledger rows
+ * in this order — PF, ESI, TDS, the salary heads, older recovery-ledger rows
  * (oldest month first, the caller sorts), then this month's extra-payment
  * recoveries (creation order) — until net pay reaches ₹0.00. Nothing is
  * scaled; whatever a head or an extra recovery could not take is returned as
@@ -16,6 +16,8 @@ export interface NetFloorInput {
   gross: number;
   /** pf_employee after any override. */
   pf: number;
+  /** esi_employee after any override. */
+  esi: number;
   /** tds after any override. */
   tds: number;
   /** source 'head:<name>', in engine order. */
@@ -38,6 +40,8 @@ export interface NetFloorResult {
   carried: string;
   /** What the extra-payment recoveries actually deducted. */
   extrasRecovered: string;
+  /** Unabsorbed ESI employee share ('0.00' when none). */
+  esiShort: string;
   /** Unabsorbed TDS ('0.00' when none). */
   tdsShort: string;
 }
@@ -51,10 +55,12 @@ export function netFloor(input: NetFloorInput): NetFloorResult {
     return taken;
   };
 
-  // PF first, then TDS — both always emitted so the snapshot columns read
+  // PF, ESI, then TDS — all always emitted so the snapshot columns read
   // them even when the floor left them at zero.
   const pf = take(input.pf);
   lines.push({ source: 'pf_employee', amount: pf });
+  const esiTaken = take(input.esi);
+  lines.push({ source: 'esi_employee', amount: esiTaken });
   const tdsTaken = take(input.tds);
   lines.push({ source: 'tds', amount: tdsTaken });
 
@@ -100,6 +106,7 @@ export function netFloor(input: NetFloorInput): NetFloorResult {
     absorbedByRow,
     carried: moneyText(carried),
     extrasRecovered: moneyText(extrasRecovered),
+    esiShort: moneyText(roundMoney(Math.max(0, input.esi - esiTaken))),
     tdsShort: moneyText(roundMoney(Math.max(0, input.tds - tdsTaken))),
   };
 }

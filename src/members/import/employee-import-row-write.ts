@@ -97,6 +97,7 @@ const EMPLOYMENT_FIELDS: Array<[keyof CleanRow, keyof UpdateEmploymentDto]> = [
   ['spousesName', 'spouseName'],
   ['pfAccount', 'pfAccountNumber'],
   ['uan', 'uanNumber'],
+  ['esiNumber', 'esiNumber'],
   ['designation', 'designation'],
   ['department', 'department'],
   ['bankAccount', 'bankAccountNumber'],

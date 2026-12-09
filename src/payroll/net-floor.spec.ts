@@ -16,6 +16,7 @@ const extra = (id: string, amount: number): DeductionLine => ({
 });
 
 const base = {
+  esi: 0,
   heads: [] as DeductionLine[],
   ledger: [] as DeductionLine[],
   extras: [] as DeductionLine[],
@@ -62,10 +63,11 @@ describe('netFloor (28-12) — the money checks', () => {
     expect(r.lines.filter((l) => l.source.startsWith('head:'))).toHaveLength(2);
   });
 
-  it('(d) PF first, TDS next, and the TDS shortfall is reported', () => {
+  it('(d) PF first, ESI, TDS next, and the TDS shortfall is reported', () => {
     const r = netFloor({ ...base, gross: 1000, pf: 1800, tds: 500 });
     expect(r.lines).toEqual([
       { source: 'pf_employee', amount: 1000 },
+      { source: 'esi_employee', amount: 0 },
       { source: 'tds', amount: 0 },
     ]);
     expect(r.tdsShort).toBe('500.00');
@@ -192,5 +194,36 @@ describe('netFloor (28-12) — the money checks', () => {
     });
     expect(r.totalDeductions).toBe('0.00');
     expect(r.carried).toBe('200.00');
+  });
+
+  it('ESI comes off after PF and before TDS, heads and the ledger', () => {
+    const r = netFloor({
+      ...base,
+      gross: 1000,
+      pf: 400,
+      esi: 300,
+      tds: 200,
+      heads: [head('A', 500)],
+    });
+    expect(r.lines.map((l) => [l.source, l.amount])).toEqual([
+      ['pf_employee', 400],
+      ['esi_employee', 300],
+      ['tds', 200],
+      ['head:A', 100],
+    ]);
+    expect(r.esiShort).toBe('0.00');
+  });
+
+  it('when the wage cannot cover ESI the shortfall is reported, never negative net', () => {
+    const r = netFloor({ ...base, gross: 500, pf: 400, esi: 300, tds: 0 });
+    expect(r.lines.find((l) => l.source === 'esi_employee')?.amount).toBe(100);
+    expect(r.esiShort).toBe('200.00');
+    expect(r.netWages).toBe('0.00');
+  });
+
+  it('PF is taken first, so a tiny wage leaves ESI nothing', () => {
+    const r = netFloor({ ...base, gross: 300, pf: 300, esi: 50, tds: 0 });
+    expect(r.lines.find((l) => l.source === 'esi_employee')?.amount).toBe(0);
+    expect(r.esiShort).toBe('50.00');
   });
 });

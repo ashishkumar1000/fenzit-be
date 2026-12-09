@@ -69,6 +69,7 @@ const ROW: PendingRow = {
     spousesName: null,
     pan: null,
     uan: null,
+    esiNumber: null,
     pfAccount: null,
     bankAccount: null,
     ifsc: null,

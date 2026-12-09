@@ -10,6 +10,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   BANK_ACCOUNT_SHAPE,
   EMPLOYMENT_FIELD_MAX,
+  ESI_NUMBER_SHAPE,
   IFSC_SHAPE,
   PAN_SHAPE,
   UAN_SHAPE,
@@ -49,6 +50,7 @@ const MAX = {
   spouseName: EMPLOYMENT_FIELD_MAX.spouseName,
   pfAccountNumber: 50,
   uanNumber: 12,
+  esiNumber: 10,
   designation: EMPLOYMENT_FIELD_MAX.designation,
   department: EMPLOYMENT_FIELD_MAX.department,
   bankAccountNumber: 18,
@@ -182,6 +184,21 @@ export class UpdateEmploymentDto {
   @IsString({ message: 'uanNumber must be text' })
   @Matches(UAN_SHAPE, { message: 'uanNumber must be exactly 12 digits' })
   uanNumber?: string | null;
+
+  @ApiPropertyOptional({
+    example: '1234567890',
+    nullable: true,
+    maxLength: MAX.esiNumber,
+    pattern: ESI_NUMBER_SHAPE.source,
+    description:
+      'ESIC insurance (IP) number. ESI is deducted only when this is on file.',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @unlessClear
+  @IsString({ message: 'esiNumber must be text' })
+  @Matches(ESI_NUMBER_SHAPE, { message: 'esiNumber must be exactly 10 digits' })
+  esiNumber?: string | null;
 
   @ApiPropertyOptional({
     example: 'Field Technician',

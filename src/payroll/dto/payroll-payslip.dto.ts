@@ -42,6 +42,8 @@ export interface PayslipRow {
   gross_earnings: number;
   pf_employee: number;
   pf_employer: number;
+  esi_employee: number;
+  esi_employer: number;
   tds: number;
   other_deductions: number;
   total_deductions: number;
@@ -107,6 +109,8 @@ export interface PayslipView {
   grossEarnings: number;
   pfEmployee: number;
   pfEmployer: number;
+  esiEmployee: number;
+  esiEmployer: number;
   tds: number;
   otherDeductions: number;
   totalDeductions: number;

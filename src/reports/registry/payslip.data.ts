@@ -49,6 +49,8 @@ export interface PayslipSnapshot {
   gross_earnings: number;
   pf_employee: number;
   pf_employer: number;
+  esi_employee: number;
+  esi_employer: number;
   tds: number;
   other_deductions: number;
   total_deductions: number;
@@ -99,6 +101,8 @@ const SNAPSHOT_COLUMNS = [
   'gross_earnings',
   'pf_employee',
   'pf_employer',
+  'esi_employee',
+  'esi_employer',
   'tds',
   'other_deductions',
   'total_deductions',

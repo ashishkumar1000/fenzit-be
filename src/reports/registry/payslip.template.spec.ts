@@ -56,6 +56,8 @@ function fixture(over: Partial<PayslipSnapshot> = {}): PayslipSnapshot {
     gross_earnings: 10000,
     pf_employee: 780,
     pf_employer: 780,
+    esi_employee: 140,
+    esi_employer: 606,
     tds: 500,
     other_deductions: 350,
     total_deductions: 1770,
@@ -66,7 +68,7 @@ function fixture(over: Partial<PayslipSnapshot> = {}): PayslipSnapshot {
     ],
     deduction_lines: [
       { source: 'pf_employee', amount: 780 },
-      { source: 'esi', amount: 140 },
+      { source: 'esi_employee', amount: 140 },
       { source: 'tds', amount: 500 },
       { source: 'head:Insurance', amount: 250 },
       { source: 'recovery:2026-09', amount: 100 },
@@ -167,7 +169,7 @@ describe('buildPayslipDocument (23-8)', () => {
     // sources never appear as row labels.
     expect(has(texts, 'pf_employee')).toBe(false);
     expect(has(texts, 'tds')).toBe(false);
-    expect(has(texts, '\nesi')).toBe(false);
+    expect(has(texts, 'esi_employee')).toBe(false);
   });
 
   it('labels head and recovery lines humanly — head:Insurance → Insurance, recovery:2026-09 → Recovery (2026-09)', () => {
@@ -180,26 +182,27 @@ describe('buildPayslipDocument (23-8)', () => {
     expect(has(texts, 'recovery:2026-09')).toBe(false);
   });
 
-  it('matches ESI through the head: prefix too (head:esi normalises to esi)', () => {
-    const lines = fixture().deduction_lines.filter((l) => l.source !== 'esi');
-    lines.push({ source: 'head:esi', amount: 140 });
+  it('renders ESI from the esi_employee column, once, whatever the stored lines say', () => {
+    const lines = fixture().deduction_lines.filter(
+      (l) => l.source !== 'esi_employee',
+    );
     const texts = allTexts(
       buildPayslipDocument(fixture({ deduction_lines: lines })),
     );
-    // One ESI row, from the normalised line — not a second, and the bare
-    // 'esi' source never leaks as a label.
     expect(texts.filter((t) => t === 'ESI')).toHaveLength(1);
-    expect(has(texts, '140.00')).toBe(true);
+    expect(texts.filter((t) => t === '140.00')).toHaveLength(1);
   });
 
-  it('renders ESI as ₹0.00 when no esi line exists (best-effort matching, no fabrication)', () => {
-    const lines = fixture().deduction_lines.filter((l) => l.source !== 'esi');
+  it('renders ESI as ₹0.00 when the employee is not covered', () => {
+    const lines = fixture().deduction_lines.filter(
+      (l) => l.source !== 'esi_employee',
+    );
     const texts = allTexts(
-      buildPayslipDocument(fixture({ deduction_lines: lines })),
+      buildPayslipDocument(
+        fixture({ deduction_lines: lines, esi_employee: 0 }),
+      ),
     );
     expect(has(texts, 'ESI')).toBe(true);
-    // The EXACT cell: a substring ('0.00') would match any amount ending
-    // in .00 — the ESI row's value must literally be 0.00.
     expect(texts).toContain('0.00');
     expect(has(texts, '140.00')).toBe(false);
   });

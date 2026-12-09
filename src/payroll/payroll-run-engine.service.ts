@@ -13,6 +13,8 @@ import {
 } from './pf-config.service';
 import { resolveHeadsForMonth } from './deduction-heads.service';
 import { pfWageCeiling } from './statutory';
+import { hasEsiNumber } from './esi-exclusion.service';
+import { esiForMember, loadEsiRunData } from './esi-run';
 import { evaluateStructure, moneyText, roundMoney } from './formula';
 import type { StoredLine } from './salary-structures.service';
 import { computeDayStatus } from '../common/day-status/day-status.model';
@@ -64,6 +66,7 @@ interface PopulationRow {
   designation: string | null;
   department: string | null;
   uan_number: string | null;
+  esi_number: string | null;
   pf_account_number: string | null;
   bank_account_number: string | null;
   ifsc_code: string | null;
@@ -124,6 +127,10 @@ interface PayslipInsert {
   gross_earnings: string;
   pf_employee: string;
   pf_employer: string;
+  esi_employee: string;
+  esi_employer: string;
+  esi_wages: string;
+  esi_exempt: boolean;
   tds: string;
   other_deductions: string;
   total_deductions: string;
@@ -323,12 +330,13 @@ export class PayrollRunEngineService {
                bank_name, date_of_joining, establishment_name, establishment_address,
                wage_period_start, wage_period_end, divisor_convention, cutoff_day, pay_date,
                payable_days, lop_days, paid_days, days_worked, gross_earnings,
-               pf_employee, pf_employer, tds, other_deductions, total_deductions, net_wages,
+               pf_employee, pf_employer, esi_employee, esi_employer, esi_wages, esi_exempt,
+               tds, other_deductions, total_deductions, net_wages,
                earning_lines, deduction_lines, leave_balances, warnings, extras_note, updated_at)
              values ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
                      $15,$16,$17,$18,$19::date,$20,$21,$22::date,$23::date,$24,$25,$26,
-                     $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,
-                     $38::jsonb,$39::jsonb,$40::jsonb,$41::jsonb,$42::jsonb, now())`,
+                     $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,
+                     $42::jsonb,$43::jsonb,$44::jsonb,$45::jsonb,$46::jsonb, now())`,
             [
               tenantId,
               payslip.membership_id,
@@ -365,6 +373,10 @@ export class PayrollRunEngineService {
               payslip.gross_earnings,
               payslip.pf_employee,
               payslip.pf_employer,
+              payslip.esi_employee,
+              payslip.esi_employer,
+              payslip.esi_wages,
+              payslip.esi_exempt,
               payslip.tds,
               payslip.other_deductions,
               payslip.total_deductions,
@@ -651,13 +663,14 @@ export class PayrollRunEngineService {
       month,
     );
     const ceiling = pfWageCeiling(month);
+    const esiRun = await loadEsiRunData(admin, tenantId, month);
 
     const populationRes = await admin
       .from('memberships')
       .select(
         `id, user_id, join_date, exit_date, employee_code, pan, father_name,
          mother_name, spouse_name, designation, department, uan_number,
-         pf_account_number, bank_account_number, ifsc_code, bank_name,
+         esi_number, pf_account_number, bank_account_number, ifsc_code, bank_name,
          users!memberships_user_id_fkey(name)`,
       )
       .eq('tenant_id', tenantId)
@@ -1201,6 +1214,19 @@ export class PayrollRunEngineService {
         amount: Number(pfEmployee),
       });
 
+      // ESI: coverage on the contract wage, the deduction on the earned wage;
+      // a stored override changes the figure, never the eligibility.
+      const esi = esiForMember({
+        config: esiRun.config,
+        hasIpNumber: hasEsiNumber(member),
+        excluded: esiRun.excluded.has(member.id),
+        contract: { gross: structureTotal, basic: basicValue },
+        earned: { gross, basic: earnedBasic },
+        offCycle: memberOffCycle,
+        paidDays: paid,
+        override: overrides.get(`${member.id}:esi_employee`),
+      });
+
       // 23-9 (CAP-10): the leaver's final run — the last run whose owned
       // dates reach the employment window — deducts the TDS remainder IN
       // FULL (remainingFyMonths = 1), never spread over months the leaver
@@ -1259,6 +1285,7 @@ export class PayrollRunEngineService {
       const floored = netFloor({
         gross,
         pf: Number(pfEmployee),
+        esi: Number(esi.employee),
         tds: Number(tds),
         heads: deductionLines.filter((l) => l.source.startsWith('head:')),
         ledger: ledgerLines,
@@ -1297,6 +1324,11 @@ export class PayrollRunEngineService {
           );
         }
       }
+      if (floored.esiShort !== '0.00') {
+        warnings.push(
+          `${member.employee_name}: ₹${floored.esiShort} of ESI could not be deducted this month`,
+        );
+      }
       if (floored.tdsShort !== '0.00') {
         if (finalRun) {
           warnings.push(
@@ -1334,6 +1366,9 @@ export class PayrollRunEngineService {
       const flooredPf = moneyText(
         floored.lines.find((l) => l.source === 'pf_employee')?.amount ?? 0,
       );
+      const flooredEsi = moneyText(
+        floored.lines.find((l) => l.source === 'esi_employee')?.amount ?? 0,
+      );
       const flooredTds = moneyText(
         floored.lines.find((l) => l.source === 'tds')?.amount ?? 0,
       );
@@ -1357,6 +1392,10 @@ export class PayrollRunEngineService {
         gross_earnings: moneyText(gross),
         pf_employee: flooredPf,
         pf_employer: pfEmployee,
+        esi_employee: flooredEsi,
+        esi_employer: esi.employer,
+        esi_wages: esi.wages,
+        esi_exempt: esi.exempt,
         tds: flooredTds,
         other_deductions: moneyText(otherDeductions),
         total_deductions: floored.totalDeductions,
@@ -1387,6 +1426,11 @@ export class PayrollRunEngineService {
       if (!member.pan) {
         warnings.push(
           `${member.employee_name}: no PAN on the employment record`,
+        );
+      }
+      if (esi.missingIpNumber) {
+        warnings.push(
+          `${member.employee_name}: no ESI number on the employment record — ESI is not deducted`,
         );
       }
       if (switchCovered && !configured) {

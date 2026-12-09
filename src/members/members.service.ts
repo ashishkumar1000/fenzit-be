@@ -152,6 +152,7 @@ function toEmploymentView(row: EmploymentRow): EmploymentView {
     spouseName: row.spouse_name,
     pfAccountNumber: row.pf_account_number,
     uanNumber: row.uan_number,
+    esiNumber: row.esi_number,
     designation: row.designation,
     department: row.department,
     bankAccountNumber: row.bank_account_number,

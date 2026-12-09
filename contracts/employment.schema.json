@@ -66,6 +66,14 @@
       "maxLength": 12,
       "pattern": "^\\d{12}$"
     },
+    "esiNumber": {
+      "type": "string",
+      "example": "1234567890",
+      "nullable": true,
+      "maxLength": 10,
+      "pattern": "^\\d{10}$",
+      "description": "ESIC insurance (IP) number. ESI is deducted only when this is on file."
+    },
     "designation": {
       "type": "string",
       "example": "Field Technician",

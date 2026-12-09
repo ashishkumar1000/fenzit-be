@@ -561,6 +561,8 @@ describe('MembersService', () => {
         'pfAccountNumber',
         'uan_number',
         'uanNumber',
+        'esi_number',
+        'esiNumber',
         'bank_account_number',
         'bankAccountNumber',
         'ifsc',
@@ -2982,6 +2984,19 @@ describe('MembersService', () => {
 
     it('trims text before validation, so a padded PAN still passes the shape', async () => {
       expect(await validateBody({ pan: '  ABCPE1234F  ' })).toHaveLength(0);
+    });
+
+    it('esiNumber: exactly 10 digits, a null clears, anything else is refused', async () => {
+      expect(await validateBody({ esiNumber: '1234567890' })).toHaveLength(0);
+      expect(await validateBody({ esiNumber: '  1234567890 ' })).toHaveLength(
+        0,
+      );
+      expect(await validateBody({ esiNumber: null })).toHaveLength(0);
+      for (const bad of ['123456789', '12345678901', '12345abcde']) {
+        const errors = await validateBody({ esiNumber: bad });
+        expect(errors).toHaveLength(1);
+        expect(JSON.stringify(errors[0].constraints)).toContain('esiNumber');
+      }
     });
   });
 });

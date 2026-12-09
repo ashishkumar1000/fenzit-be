@@ -318,6 +318,39 @@ describe('DeductionHeadsService — validation (CAP-6)', () => {
     expect(err.status).toBe(422);
     expect(t.upsertPayloads).toHaveLength(0);
   });
+
+  it.each(['ESI', 'esi', '  ESI  ', 'ESI contribution', 'Esi-employee'])(
+    'refuses the head name %j — ESI is configured in Government Rules',
+    async (name) => {
+      const t = build({ saveResult: headRow() });
+      const err = await httpError(
+        t.service.save(companyAdmin, {
+          name,
+          kind: 'flat',
+          amount: '200.00',
+          effectiveFrom: '2026-09-01',
+        }),
+      );
+      expect(err.status).toBe(422);
+      expect(String(err.body['message'])).toContain('Government Rules');
+      expect(t.upsertPayloads).toHaveLength(0);
+    },
+  );
+
+  it.each(['Esic fund', 'Chesi', 'Resident', 'Canteen'])(
+    'still accepts %j (only a word that is ESI is blocked)',
+    async (name) => {
+      const t = build({ saveResult: headRow() });
+      await expect(
+        t.service.save(companyAdmin, {
+          name,
+          kind: 'flat',
+          amount: '200.00',
+          effectiveFrom: '2026-09-01',
+        }),
+      ).resolves.toBeDefined();
+    },
+  );
 });
 
 describe('DeductionHeadsService — same-date semantics and deactivation', () => {

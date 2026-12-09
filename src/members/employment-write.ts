@@ -23,6 +23,7 @@ export interface EmploymentRow {
   spouse_name: string | null;
   pf_account_number: string | null;
   uan_number: string | null;
+  esi_number: string | null;
   designation: string | null;
   department: string | null;
   bank_account_number: string | null;
@@ -31,7 +32,7 @@ export interface EmploymentRow {
 }
 
 export const EMPLOYMENT_COLUMN_LIST =
-  'user_id, employee_code, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, designation, department, bank_account_number, ifsc_code, bank_name';
+  'user_id, employee_code, join_date, exit_date, pan, date_of_birth, father_name, mother_name, spouse_name, pf_account_number, uan_number, esi_number, designation, department, bank_account_number, ifsc_code, bank_name';
 
 /** Pg reads dates as text, so the pg read returns the same shape the admin read gives. */
 export const EMPLOYMENT_SELECT_PG = EMPLOYMENT_COLUMN_LIST.replace(
@@ -55,6 +56,7 @@ export const EMPLOYMENT_TEXT_FIELDS: Array<
   ['spouseName', 'spouse_name'],
   ['pfAccountNumber', 'pf_account_number'],
   ['uanNumber', 'uan_number'],
+  ['esiNumber', 'esi_number'],
   ['designation', 'designation'],
   ['department', 'department'],
   ['bankAccountNumber', 'bank_account_number'],

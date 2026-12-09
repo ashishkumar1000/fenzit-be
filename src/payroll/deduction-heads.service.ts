@@ -217,6 +217,11 @@ export class DeductionHeadsService {
     if (!dto.name.trim()) {
       throw validationError('name must not be empty');
     }
+    // ESI is computed by the system from Government Rules; a head named ESI
+    // would deduct it twice.
+    if (/^esi\b/i.test(dto.name.trim())) {
+      throw validationError('ESI is configured in Government Rules');
+    }
     if (dto.kind !== 'flat' && dto.kind !== 'percent') {
       throw validationError('kind must be flat or percent');
     }

@@ -3,6 +3,8 @@
  * bulk employee import both read these, and the DB CHECKs mirror the shapes.
  */
 export const UAN_SHAPE = /^\d{12}$/;
+/** ESIC insurance (IP) number — API and web form only, never a DB check (D12). */
+export const ESI_NUMBER_SHAPE = /^\d{10}$/;
 export const BANK_ACCOUNT_SHAPE = /^\d{9,18}$/;
 export const PAN_SHAPE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 export const IFSC_SHAPE = /^[A-Z]{4}[A-Z0-9]{7}$/;

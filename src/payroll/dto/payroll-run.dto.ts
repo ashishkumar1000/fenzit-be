@@ -94,12 +94,12 @@ export class PutPayrollRunOverrideDto {
   month!: string;
 
   @ApiProperty({
-    enum: ['pf_employee', 'tds'],
+    enum: ['pf_employee', 'esi_employee', 'tds'],
     description: 'Which computed amount the override replaces.',
   })
   @Transform(trim)
-  @IsIn(['pf_employee', 'tds'], {
-    message: 'field must be pf_employee or tds',
+  @IsIn(['pf_employee', 'esi_employee', 'tds'], {
+    message: 'field must be pf_employee, esi_employee or tds',
   })
   field!: string;
 
@@ -129,7 +129,7 @@ export class PayrollRunOverrideView {
   @ApiProperty({ example: '2026-10' })
   month: string;
 
-  @ApiProperty({ enum: ['pf_employee', 'tds'] })
+  @ApiProperty({ enum: ['pf_employee', 'esi_employee', 'tds'] })
   field: string;
 
   @ApiProperty({ example: '12000.00' })

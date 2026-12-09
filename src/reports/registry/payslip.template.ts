@@ -34,9 +34,8 @@ import type { PayslipSnapshot } from './payslip.data';
  *    ₹0.00 (no overtime surface exists).
  *  - Leave balances = the leave_balances snapshot (as of the pay-period's
  *    last day), per enabled accrual-bearing type; omitted when empty.
- *  - Deductions: PF (pf_employee), ESI = the deduction line whose source
- *    normalises (trim, case-insensitive, "head:" stripped) to "esi" — else
- *    ₹0.00 (best-effort name matching; no ESI computation exists), TDS =
+ *  - Deductions: PF (pf_employee), ESI (esi_employee, system-computed; ₹0.00
+ *    when not covered), TDS =
  *    the tds column, then each remaining head/recovery line by name.
  *  - Net wages paid = net_wages. PAN missing renders BLANK — the warning
  *    lives on the run summary, never fabricated on the slip.
@@ -173,18 +172,18 @@ export function buildPayslipDocument(data: unknown): ReportDocument {
   // stored line — the run engine records pf_employee and tds in
   // deduction_lines too (and the PF override/recovery machinery), so the
   // "others" filter drops every column-rendered source, not just ESI.
-  const COLUMN_RENDERED_SOURCES = new Set(['esi', 'pf_employee', 'tds']);
-  const esiLine = slip.deduction_lines.find(
-    (line) => normalisedSource(line.source) === 'esi',
-  );
-  const esiAmount = esiLine ? Number(esiLine.amount) : 0;
+  const COLUMN_RENDERED_SOURCES = new Set([
+    'esi_employee',
+    'pf_employee',
+    'tds',
+  ]);
   const otherLines = slip.deduction_lines.filter(
     (line) => !COLUMN_RENDERED_SOURCES.has(normalisedSource(line.source)),
   );
 
   const deductionRows = [
     ['Employee PF contribution', formatInr(Number(slip.pf_employee))],
-    ['ESI', formatInr(esiAmount)],
+    ['ESI', formatInr(Number(slip.esi_employee))],
     ['TDS (income tax)', formatInr(Number(slip.tds))],
     ...otherLines.map((line) => [
       deductionLabel(line.source),
