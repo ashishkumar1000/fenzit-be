@@ -7,7 +7,10 @@ import {
   Param,
   ParseUUIDPipe,
   Put,
+  Query,
+  Res,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -28,6 +31,7 @@ import {
 } from './dto/payroll-esi.dto';
 import { PayrollEsiConfigService } from './esi-config.service';
 import { PayrollEsiExclusionService } from './esi-exclusion.service';
+import { PayrollEsiMcExportService } from './esi-mc-export.service';
 
 /**
  * The ESI configuration surface: the tenant's dated ESI rules plus the
@@ -41,6 +45,7 @@ export class PayrollEsiController {
   constructor(
     private readonly configService: PayrollEsiConfigService,
     private readonly exclusionService: PayrollEsiExclusionService,
+    private readonly mcExportService: PayrollEsiMcExportService,
   ) {}
 
   @Get('esi-config')
@@ -120,5 +125,37 @@ export class PayrollEsiController {
     @Body() dto: PutPayrollEsiExclusionDto,
   ) {
     return this.exclusionService.save(user, userId, dto);
+  }
+
+  @Get('esi/mc-export')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Download the month's ESIC monthly-contribution upload sheet (.xls, six text columns) built from the payslip snapshots. Left-out people come back in the x-esi-mc-warnings header (URI-encoded JSON list); x-esi-mc-rows is the row count.",
+  })
+  @ApiResponse({ status: 200, description: 'The .xls file (binary)' })
+  @ApiResponse({ status: 404, description: 'No payslips for that month' })
+  @ApiResponse({
+    status: 422,
+    description: 'Bad month, or nobody insured under ESI that month',
+  })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  async mcExport(
+    @CurrentUser() user: RequestUser,
+    @Query('month') month: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const out = await this.mcExportService.build(user, month);
+    reply
+      .type('application/vnd.ms-excel')
+      .header('content-disposition', `attachment; filename="${out.filename}"`)
+      .header('cache-control', 'no-store')
+      .header('x-esi-mc-rows', String(out.rows))
+      .header(
+        'x-esi-mc-warnings',
+        encodeURIComponent(JSON.stringify(out.warnings)),
+      )
+      .send(out.file);
   }
 }

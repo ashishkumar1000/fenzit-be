@@ -22,6 +22,7 @@ import { PayrollSettingsService } from './payroll-settings.service';
 import { PayrollPfConfigService } from './pf-config.service';
 import { PayrollPfExclusionService } from './pf-exclusion.service';
 import { PayrollEsiController } from './payroll-esi.controller';
+import { PayrollEsiMcExportService } from './esi-mc-export.service';
 import { PayrollEsiConfigService } from './esi-config.service';
 import { PayrollEsiExclusionService } from './esi-exclusion.service';
 import { PayrollPayslipsController } from './payroll-payslips.controller';
@@ -77,6 +78,7 @@ import { SalaryRevisionsService } from './salary-revisions.service';
     PayrollPfExclusionService,
     PayrollEsiConfigService,
     PayrollEsiExclusionService,
+    PayrollEsiMcExportService,
     PayrollRunService,
     PayrollRunEngineService,
     PayrollRunOverrideService,

@@ -35,7 +35,14 @@ export const CORS_ALLOWED_HEADERS = [
  * Response headers the browser may read. `Retry-After` drives the wait on a
  * 429; the correlation id lets the web app quote it in a bug report.
  */
-export const CORS_EXPOSED_HEADERS = ['Retry-After', CORRELATION_HEADER];
+export const CORS_EXPOSED_HEADERS = [
+  'Retry-After',
+  CORRELATION_HEADER,
+  // The ESIC export download: its file name, row count and left-out notes.
+  'Content-Disposition',
+  'X-Esi-Mc-Rows',
+  'X-Esi-Mc-Warnings',
+];
 
 /**
  * Every verb a controller declares (GET 45, POST 30, PATCH 6, PUT 5, DELETE 4).

@@ -62,8 +62,14 @@ describe('buildCorsOptions', () => {
     expect(allowed).toEqual(CORS_ALLOWED_HEADERS);
   });
 
-  it('exposes Retry-After and the correlation id, and nothing else', () => {
-    expect(CORS_EXPOSED_HEADERS).toEqual(['Retry-After', CORRELATION_HEADER]);
+  it('exposes only Retry-After, the correlation id and the ESIC download headers', () => {
+    expect(CORS_EXPOSED_HEADERS).toEqual([
+      'Retry-After',
+      CORRELATION_HEADER,
+      'Content-Disposition',
+      'X-Esi-Mc-Rows',
+      'X-Esi-Mc-Warnings',
+    ]);
   });
 
   it('allows every verb the controllers declare, including PUT, PATCH and DELETE', () => {
