@@ -4,15 +4,17 @@ import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import {
   employeePfCovered,
+  hasBothPfNumbers,
   PayrollPfConfigService,
+  pfEmployeeAmount,
   resolvePfCovered,
 } from './pf-config.service';
 
 /**
  * The PF-covered switch: calendar idiom (same-date replace, identical
  * no-op, audit), month-start resolution with absent rows meaning OFF, and
- * the covered decision's truth table — an ever-member is covered regardless
- * of everything; a never-member follows the switch unless excluded.
+ * the covered decision's truth table — PF needs the switch, both numbers and
+ * no exclusion; the override cannot create eligibility.
  */
 function build(
   opts: {
@@ -252,22 +254,113 @@ describe('resolvePfCovered — month-start resolution', () => {
   });
 });
 
-describe('employeePfCovered — the covered decision (CAP-6 truth table)', () => {
+describe('employeePfCovered — the covered decision', () => {
   it.each([
-    { everMember: true, switchCovered: false, excluded: false, want: true },
-    { everMember: true, switchCovered: false, excluded: true, want: true },
-    { everMember: true, switchCovered: true, excluded: true, want: true },
-    { everMember: false, switchCovered: true, excluded: false, want: true },
-    { everMember: false, switchCovered: true, excluded: true, want: false },
-    { everMember: false, switchCovered: false, excluded: false, want: false },
-    { everMember: false, switchCovered: false, excluded: true, want: false },
-    { everMember: true, switchCovered: true, excluded: false, want: true },
+    { configured: true, switchCovered: true, excluded: false, want: true },
+    { configured: true, switchCovered: true, excluded: true, want: false },
+    { configured: true, switchCovered: false, excluded: false, want: false },
+    { configured: true, switchCovered: false, excluded: true, want: false },
+    { configured: false, switchCovered: true, excluded: false, want: false },
+    { configured: false, switchCovered: true, excluded: true, want: false },
+    { configured: false, switchCovered: false, excluded: false, want: false },
+    { configured: false, switchCovered: false, excluded: true, want: false },
   ])(
-    'ever=%p switch=%p excluded=%p → %p',
-    ({ everMember, switchCovered, excluded, want }) => {
-      expect(employeePfCovered({ everMember, switchCovered, excluded })).toBe(
+    'configured=%p switch=%p excluded=%p → %p',
+    ({ configured, switchCovered, excluded, want }) => {
+      expect(employeePfCovered({ configured, switchCovered, excluded })).toBe(
         want,
       );
     },
   );
+});
+
+describe('hasBothPfNumbers — the configured gate', () => {
+  it.each([
+    {
+      name: 'both numbers',
+      uan_number: '101234567890',
+      pf_account_number: 'PY/ABC/12345/000',
+      want: true,
+    },
+    {
+      name: 'UAN only',
+      uan_number: '101234567890',
+      pf_account_number: null,
+      want: false,
+    },
+    {
+      name: 'PF account only',
+      uan_number: null,
+      pf_account_number: 'PY/ABC/12345/000',
+      want: false,
+    },
+    { name: 'neither', uan_number: null, pf_account_number: null, want: false },
+    {
+      name: 'whitespace is not a number',
+      uan_number: '  ',
+      pf_account_number: 'PY/ABC/12345/000',
+      want: false,
+    },
+    {
+      name: 'empty PF text is not a number',
+      uan_number: '101234567890',
+      pf_account_number: '',
+      want: false,
+    },
+  ])('$name → $want', ({ uan_number, pf_account_number, want }) => {
+    expect(hasBothPfNumbers({ uan_number, pf_account_number })).toBe(want);
+  });
+});
+
+describe('pfEmployeeAmount — a stored override cannot create eligibility', () => {
+  it('pays zero when the rule does not cover, even with an override', () => {
+    expect(
+      pfEmployeeAmount({
+        covered: false,
+        pfBase: 30000,
+        ceiling: '15000.00',
+        override: 1000,
+      }),
+    ).toBe('0.00');
+  });
+
+  it('pays the stored override when the rule covers', () => {
+    expect(
+      pfEmployeeAmount({
+        covered: true,
+        pfBase: 30000,
+        ceiling: '15000.00',
+        override: 1000,
+      }),
+    ).toBe('1000.00');
+  });
+
+  it('honours an explicit zero override when covered', () => {
+    expect(
+      pfEmployeeAmount({
+        covered: true,
+        pfBase: 30000,
+        ceiling: '15000.00',
+        override: 0,
+      }),
+    ).toBe('0.00');
+  });
+
+  it('computes 12% of the earned basic without an override', () => {
+    expect(
+      pfEmployeeAmount({ covered: true, pfBase: 10000, ceiling: '15000.00' }),
+    ).toBe('1200.00');
+  });
+
+  it('binds at the wage ceiling', () => {
+    expect(
+      pfEmployeeAmount({ covered: true, pfBase: 30000, ceiling: '15000.00' }),
+    ).toBe('1800.00');
+  });
+
+  it('pays zero on a zero base', () => {
+    expect(
+      pfEmployeeAmount({ covered: true, pfBase: 0, ceiling: '15000.00' }),
+    ).toBe('0.00');
+  });
 });

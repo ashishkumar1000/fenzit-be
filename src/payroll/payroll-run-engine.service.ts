@@ -5,9 +5,14 @@ import { payrollRunAdvisoryKey } from '../common/pg/advisory-keys';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { StorageService } from '../storage/storage.service';
 import { PayrollSettingsService } from './payroll-settings.service';
-import { employeePfCovered, resolvePfCovered } from './pf-config.service';
+import {
+  employeePfCovered,
+  hasBothPfNumbers,
+  pfEmployeeAmount,
+  resolvePfCovered,
+} from './pf-config.service';
 import { resolveHeadsForMonth } from './deduction-heads.service';
-import { pfDeduction, pfWageCeiling } from './statutory';
+import { pfWageCeiling } from './statutory';
 import { evaluateStructure, moneyText, roundMoney } from './formula';
 import type { StoredLine } from './salary-structures.service';
 import { computeDayStatus } from '../common/day-status/day-status.model';
@@ -1174,22 +1179,23 @@ export class PayrollRunEngineService {
         );
       }
 
-      const everMember = Boolean(member.uan_number || member.pf_account_number);
+      const configured = hasBothPfNumbers(member);
       const covered = employeePfCovered({
-        everMember,
+        configured,
         switchCovered,
         excluded: excludedMembers.has(member.id),
       });
       // 23-9 (CAP-10): a wage-tagged earning joins the PF base (arrear/
       // correction is PF wages for the period); a bonus never does. The
-      // ceiling binds inside pfDeduction.
+      // ceiling binds inside pfDeduction. A stored override may change the
+      // figure, never the eligibility.
       const pfBase = pfBaseWithOffCycle(earnedBasic, memberOffCycle);
-      let pfEmployee = '0.00';
-      if (covered && pfBase > 0) {
-        pfEmployee = pfDeduction(moneyText(pfBase), ceiling).employee;
-      }
-      const pfOverride = overrides.get(`${member.id}:pf_employee`);
-      if (pfOverride !== undefined) pfEmployee = moneyText(pfOverride);
+      const pfEmployee = pfEmployeeAmount({
+        covered,
+        pfBase,
+        ceiling,
+        override: overrides.get(`${member.id}:pf_employee`),
+      });
       deductionLines.push({
         source: 'pf_employee',
         amount: Number(pfEmployee),
@@ -1381,6 +1387,19 @@ export class PayrollRunEngineService {
       if (!member.pan) {
         warnings.push(
           `${member.employee_name}: no PAN on the employment record`,
+        );
+      }
+      if (switchCovered && !configured) {
+        const missingUan = !member.uan_number?.trim();
+        const missingPfAccount = !member.pf_account_number?.trim();
+        const what =
+          missingUan && missingPfAccount
+            ? 'no PF account number or UAN'
+            : missingUan
+              ? 'no UAN'
+              : 'no PF account number';
+        warnings.push(
+          `${member.employee_name}: ${what} on the employment record — PF is not deducted`,
         );
       }
     }

@@ -31,9 +31,10 @@ import { PayrollPfExclusionService } from './pf-exclusion.service';
 import { tdsConfigView } from './statutory';
 
 /**
- * The statutory config surface (CAP-6): the tenant's PF-covered switch
- * (effective-dated), the per-employee PF exclusion (never-members only),
- * and a read-only view of the FY 2026-27 TDS constants the estimator uses.
+ * The statutory config surface: the tenant's PF-covered switch
+ * (effective-dated), the per-employee PF exclusion for employees carrying
+ * both numbers, and a read-only view of the FY 2026-27 TDS constants the
+ * estimator uses.
  * Company-admin only (`payroll.config`). Plain table writes, no database
  * functions; one audit entry per mutation.
  */
@@ -51,7 +52,7 @@ export class PayrollStatutoryController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "The company's dated PF-covered switch revisions, oldest first — an empty list means PF is off (employees carrying a UAN or PF account number are covered regardless)",
+      "The company's dated PF-covered switch revisions, oldest first — an empty list means PF is off for everyone, and a covered month still deducts only for employees carrying both a PF account number and a UAN",
   })
   @ApiOkResponse({ type: [PayrollPfConfigView] })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
@@ -81,7 +82,7 @@ export class PayrollStatutoryController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "The company's PF exclusions on file (membership ids; enrollment is the default, so an absent id means covered)",
+      "The company's PF exclusions (ids only) plus the active people who carry both a PF account number and a UAN and may be marked not covered; coverage itself still follows GET /payroll/pf-config",
   })
   @ApiOkResponse({ type: PayrollPfExclusionsView })
   @ApiResponse({ status: 403, description: 'Not a company admin' })
@@ -94,7 +95,7 @@ export class PayrollStatutoryController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Whether an employee is excluded from PF (false when no row exists — enrollment is the default; an employee with a UAN or PF account number can never be excluded)',
+      'Whether an employee is marked not covered by PF (false when no row exists — PF is deducted by default for employees with both numbers)',
   })
   @ApiOkResponse({ type: PayrollPfExclusionView })
   @ApiResponse({
@@ -114,13 +115,13 @@ export class PayrollStatutoryController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Exclude a never-member from PF (EPFO-flux warning: the exclusion reading is administrative flux — enrollment is the default). Refused for anyone carrying a UAN or PF account number.',
+      'Mark an employee not covered by PF. Only an employee carrying both a PF account number and a UAN may be stopped; anyone missing a number is never deducted, so the write is refused.',
   })
   @ApiOkResponse({ type: PayrollPfExclusionView })
   @ApiResponse({
     status: 422,
     description:
-      'The employee carries a UAN or PF account number — ever-members are covered at any wage',
+      'The employee is missing a PF account number or a UAN, so PF is never deducted — there is nothing to stop',
   })
   @ApiResponse({
     status: 404,

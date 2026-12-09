@@ -1902,8 +1902,8 @@ describe('Payroll journey (real DB, real routes)', () => {
   }
 
   // ------------------------------------------------------------- 23-5 legs
-  // Deduction heads, the PF-covered switch, and the never-member exclusion
-  // rule (CAP-6). The statutory MATH is pinned by the pure-module unit tests
+  // Deduction heads, the PF-covered switch, and the number-holder exclusion
+  // rule. The statutory MATH is pinned by the pure-module unit tests
   // (statutory.spec.ts quotes the fixture verbatim); these legs pin the
   // config surfaces and the DB rows.
 
@@ -2165,7 +2165,7 @@ describe('Payroll journey (real DB, real routes)', () => {
   );
 
   maybeIt(
-    '23-5 — the PF switch persists effective-dated, and the never-member rule refuses ever-members',
+    '23-5 — the PF switch persists effective-dated, and number-holders may be marked not covered',
     async () => {
       // Fixture: PF-covered ON from the first payroll month.
       const on = await app.inject({
@@ -2205,32 +2205,78 @@ describe('Payroll journey (real DB, real routes)', () => {
         covered: true,
       });
 
-      // Employee A carries UAN 101234567890 (the Form V seed): exclusion
-      // refused — an ever-member is covered at any wage.
-      const everMember = await app.inject({
+      // Employee A carries both a UAN and a PF account (the Form V seed):
+      // they are deducted by default, and the owner may still mark them not
+      // covered. Clear it again so the payroll runs that follow keep their
+      // fixture.
+      const configured = await app.inject({
         method: 'PUT',
         url: `/api/v1/payroll/employees/${employeeA}/pf-exclusion`,
         headers: ownerHeaders(),
         payload: { excluded: true },
       });
-      expect(everMember.statusCode).toBe(422);
-      expect(everMember.body).toContain('never a member');
+      expect(configured.statusCode).toBe(200);
+      expect(JSON.parse(configured.body)).toMatchObject({ excluded: true });
+      const clearConfigured = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/payroll/employees/${employeeA}/pf-exclusion`,
+        headers: ownerHeaders(),
+        payload: { excluded: false },
+      });
+      expect(clearConfigured.statusCode).toBe(200);
 
-      // A never-member can be excluded; the row lands and reads back.
+      // memberE carries neither number, so PF is never deducted from them:
+      // there is nothing to stop and the write is refused, leaving no row.
       const never = await app.inject({
         method: 'PUT',
         url: `/api/v1/payroll/employees/${memberE}/pf-exclusion`,
         headers: ownerHeaders(),
         payload: { excluded: true },
       });
-      expect(never.statusCode).toBe(200);
-      expect(JSON.parse(never.body)).toMatchObject({ excluded: true });
-      const readBack = await app.inject({
+      expect(never.statusCode).toBe(422);
+      expect(never.body).toContain('never deducted');
+
+      // The company list names who may be switched and exactly what each
+      // locked person is missing. Employee A has both numbers; memberE has
+      // neither.
+      const exclusionsList = await app.inject({
         method: 'GET',
-        url: `/api/v1/payroll/employees/${memberE}/pf-exclusion`,
+        url: '/api/v1/payroll/pf-exclusions',
         headers: ownerHeaders(),
       });
-      expect(JSON.parse(readBack.body)).toMatchObject({ excluded: true });
+      expect(exclusionsList.statusCode).toBe(200);
+      const exclusionsBody = JSON.parse(exclusionsList.body) as {
+        membershipIds: string[];
+        configuredMembershipIds: string[];
+        missingPfAccountMembershipIds: string[];
+        missingUanMembershipIds: string[];
+        missingBothMembershipIds: string[];
+      };
+      const membershipIdOf = async (userId: string): Promise<string> => {
+        const { rows: found } = await pool.query<{ id: string }>(
+          `select id from public.memberships
+            where tenant_id = $1 and user_id = $2`,
+          [tenant, userId],
+        );
+        if (!found[0]) throw new Error(`no membership for ${userId}`);
+        return found[0].id;
+      };
+      const configuredMembership = await membershipIdOf(employeeA);
+      const emptyMembership = await membershipIdOf(memberE);
+      expect(exclusionsBody.membershipIds).not.toContain(emptyMembership);
+      expect(exclusionsBody.membershipIds).not.toContain(configuredMembership);
+      expect(exclusionsBody.configuredMembershipIds).toContain(
+        configuredMembership,
+      );
+      expect(exclusionsBody.configuredMembershipIds).not.toContain(
+        emptyMembership,
+      );
+      expect(exclusionsBody.missingBothMembershipIds).toContain(
+        emptyMembership,
+      );
+      expect(exclusionsBody.missingPfAccountMembershipIds).not.toContain(
+        configuredMembership,
+      );
 
       // Clearing it writes false; a no-row employee reads false + epoch.
       const clear = await app.inject({
@@ -2273,7 +2319,7 @@ describe('Payroll journey (real DB, real routes)', () => {
       ]);
 
       // The real audit trail: one switch save + one exclusion set + one
-      // clear — the no-ops and refusals wrote nothing.
+      // clear — the refused write and the no-row clear wrote nothing.
       const { rows: pfAudit } = await pool.query<{
         action: string;
         n: number;
@@ -2395,6 +2441,12 @@ describe('Payroll journey (real DB, real routes)', () => {
           headers,
         });
         expect(exclusionRead.statusCode).toBe(403);
+        const exclusionsList = await app.inject({
+          method: 'GET',
+          url: '/api/v1/payroll/pf-exclusions',
+          headers,
+        });
+        expect(exclusionsList.statusCode).toBe(403);
       }
       // The deactivate write route is inside the same permission: a
       // non-admin can neither retire a head nor read the config lists.
@@ -2667,6 +2719,8 @@ describe('Payroll journey (real DB, real routes)', () => {
         { id: empNoPan, code: 'EMP-014', join: '2026-09-01' },
         { id: empSkip, code: 'EMP-015', join: '2026-09-01' },
       ];
+      // Every run participant carries both PF numbers (PF is deducted only
+      // when both are on file); empNoPan keeps its blank PAN, not PF numbers.
       must(
         await admin.from('memberships').insert(
           variants.map((v) => ({
@@ -2677,6 +2731,8 @@ describe('Payroll journey (real DB, real routes)', () => {
             employee_code: v.code,
             join_date: v.join,
             exit_date: v.exit ?? null,
+            uan_number: `1012345${v.code.slice(-3).padStart(5, '0')}`,
+            pf_account_number: `PF/WB/${v.code.slice(-3)}`,
           })),
         ),
       );

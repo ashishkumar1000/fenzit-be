@@ -11,10 +11,11 @@ jest.mock('../members/write-guard', () => ({
 }));
 
 /**
- * The never-member rule: an employee carrying a UAN or PF account number
- * can never be excluded (ever-members are covered at any wage). Absence
- * means false — saving false with no row stores nothing (the state-rules
- * lesson), and an identical re-save writes nothing.
+ * The exclusion write: an employee with both a PF account number and a UAN is
+ * deducted by default, so the owner may stop PF for them; anyone missing a
+ * number is never deducted and the write is refused. Absence means false —
+ * saving false with no row stores nothing (the state-rules lesson), and an
+ * identical re-save writes nothing.
  */
 function build(
   opts: {
@@ -26,8 +27,8 @@ function build(
     saveError?: { code?: string; message: string } | null;
     listRows?: Array<Record<string, unknown>>;
     listError?: { code?: string; message: string } | null;
-    everMemberRows?: Array<Record<string, unknown>>;
-    everMemberError?: { code?: string; message: string } | null;
+    rosterRows?: Array<Record<string, unknown>>;
+    rosterError?: { code?: string; message: string } | null;
     rpcRejects?: unknown;
   } = {},
 ) {
@@ -56,7 +57,6 @@ function build(
       query.eq.push([column, value]);
       return b;
     });
-    b['or'] = jest.fn(() => b);
     b['maybeSingle'] = jest.fn(() => b);
     b['single'] = jest.fn(() => b);
     b['upsert'] = jest.fn((payload: Record<string, unknown>) => {
@@ -75,10 +75,10 @@ function build(
       if (table === 'memberships') {
         // The list read asks for ids (an array); the read/save probe asks
         // for one row.
-        if (opts.everMemberRows !== undefined) {
+        if (opts.rosterRows !== undefined) {
           resolve({
-            data: opts.everMemberRows,
-            error: opts.everMemberError ?? null,
+            data: opts.rosterRows,
+            error: opts.rosterError ?? null,
           });
           return;
         }
@@ -145,54 +145,90 @@ const companyAdmin: RequestUser = {
 
 const TARGET = '11111111-1111-4111-8111-111111111111';
 
-const neverMember = {
+const plainMember = {
   id: 'mem-1',
   uan_number: null,
   pf_account_number: null,
 };
 
+const configuredMember = {
+  id: 'mem-1',
+  uan_number: '101234567890',
+  pf_account_number: 'PY/ABC/12345/000',
+};
+
 describe('PayrollPfExclusionService — the company list', () => {
-  it("lists the company's exclusions as membership ids", async () => {
+  it('lists the exclusions and only the people who carry both numbers', async () => {
     const t = build({
+      // m-1 is switchable and stopped; m-2 is stopped on file but missing a
+      // number (not a stop); m-99 is not on the active roster.
       listRows: [
-        { membership_id: 'm-1', excluded: true },
-        { membership_id: 'm-2', excluded: true },
+        { membership_id: 'm-1' },
+        { membership_id: 'm-2' },
+        { membership_id: 'm-99' },
       ],
-      everMemberRows: [{ id: 'm-9' }],
+      rosterRows: [
+        {
+          id: 'm-1',
+          uan_number: '101234567890',
+          pf_account_number: 'PY/ABC/12345/000',
+        },
+        { id: 'm-2', uan_number: '101234567890', pf_account_number: null },
+        { id: 'm-3', uan_number: null, pf_account_number: 'PY/ABC/2' },
+        { id: 'm-9', uan_number: null, pf_account_number: null },
+      ],
     });
 
     await expect(t.service.list(companyAdmin)).resolves.toEqual({
-      membershipIds: ['m-1', 'm-2'],
-      everMemberMembershipIds: ['m-9'],
+      membershipIds: ['m-1'],
+      configuredMembershipIds: ['m-1'],
+      missingPfAccountMembershipIds: ['m-2'],
+      missingUanMembershipIds: ['m-3'],
+      missingBothMembershipIds: ['m-9'],
     });
   });
 
-  it("scopes the list to the caller's tenant and to true rows only", async () => {
+  it("scopes the list to the caller's tenant and to its active roster", async () => {
     const t = build({
-      listRows: [{ membership_id: 'm-1', excluded: true }],
-      everMemberRows: [{ id: 'm-9' }],
+      listRows: [{ membership_id: 'm-1' }],
+      rosterRows: [
+        {
+          id: 'm-1',
+          uan_number: '101234567890',
+          pf_account_number: 'PY/ABC/12345/000',
+        },
+      ],
     });
 
     await t.service.list(companyAdmin);
 
-    expect(t.queries.find((q) => q.table === 'payroll_pf_exclusions')).toEqual({
+    expect(
+      t.queries.find((q) => q.table === 'payroll_pf_exclusions'),
+    ).toMatchObject({
       table: 'payroll_pf_exclusions',
-      select: ['membership_id, excluded'],
+      select: ['membership_id'],
       eq: [
         ['tenant_id', 'tenant-A'],
         ['excluded', true],
       ],
     });
-    expect(t.queries.find((q) => q.table === 'memberships')?.select).toEqual([
-      'id',
+    const members = t.queries.find((q) => q.table === 'memberships');
+    expect(members?.select).toEqual(['id, uan_number, pf_account_number']);
+    expect(members?.eq).toEqual([
+      ['tenant_id', 'tenant-A'],
+      ['is_owner', false],
+      ['status', 'active'],
     ]);
   });
 
   it('answers an empty list, never a failed read, when no one is excluded', async () => {
-    const t = build({ listRows: [], everMemberRows: [] });
+    const t = build({ listRows: [], rosterRows: [] });
     await expect(t.service.list(companyAdmin)).resolves.toEqual({
       membershipIds: [],
-      everMemberMembershipIds: [],
+      configuredMembershipIds: [],
+      missingPfAccountMembershipIds: [],
+      missingUanMembershipIds: [],
+      missingBothMembershipIds: [],
     });
   });
 
@@ -205,36 +241,52 @@ describe('PayrollPfExclusionService — the company list', () => {
       status: 500,
     });
   });
+
+  it('fails loudly when the configured people cannot be read', async () => {
+    const t = build({
+      listRows: [],
+      rosterRows: [],
+      rosterError: { message: 'boom' },
+    });
+    await expect(t.service.list(companyAdmin)).rejects.toMatchObject({
+      status: 500,
+    });
+  });
 });
 
-describe('PayrollPfExclusionService — the never-member rule', () => {
-  it('an ever-member (UAN populated) is refused exclusion with the rule named', async () => {
+describe('PayrollPfExclusionService — the exclusion write', () => {
+  it('allows excluding an employee who carries both a UAN and a PF account', async () => {
     const t = build({
-      membership: { ...neverMember, uan_number: '101234567890' },
+      membership: {
+        ...plainMember,
+        uan_number: '101234567890',
+        pf_account_number: 'PY/ABC/12345/000',
+      },
+      saveResult: { excluded: true, updated_at: '2026-12-09T00:00:00Z' },
+    });
+
+    await expect(
+      t.service.save(companyAdmin, TARGET, { excluded: true }),
+    ).resolves.toMatchObject({ excluded: true });
+    expect(t.upsertPayloads).toHaveLength(1);
+  });
+
+  it('refuses excluding an employee who carries only one of the two numbers', async () => {
+    const t = build({
+      membership: { ...plainMember, uan_number: '101234567890' },
     });
     const err = await httpError(
       t.service.save(companyAdmin, TARGET, { excluded: true }),
     );
     expect(err.status).toBe(422);
-    expect(String(err.body['message'])).toContain('never a member');
+    expect(String(err.body['message'])).toContain('never deducted');
     expect(t.upsertPayloads).toHaveLength(0);
     expect(t.rpcCalls).toHaveLength(0);
   });
 
-  it('an ever-member via PF account number is refused too', async () => {
+  it('a configured exclusion persists and audits with the member as target', async () => {
     const t = build({
-      membership: { ...neverMember, pf_account_number: 'PY/ABC/12345/000' },
-    });
-    const err = await httpError(
-      t.service.save(companyAdmin, TARGET, { excluded: true }),
-    );
-    expect(err.status).toBe(422);
-    expect(t.upsertPayloads).toHaveLength(0);
-  });
-
-  it('a never-member exclusion persists and audits with the member as target', async () => {
-    const t = build({
-      membership: neverMember,
+      membership: configuredMember,
       saveResult: { excluded: true, updated_at: '2026-11-17T09:00:00Z' },
     });
     const view = await t.service.save(companyAdmin, TARGET, { excluded: true });
@@ -249,7 +301,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
   });
 
   it('saving false with no row stores nothing — false is what absence means', async () => {
-    const t = build({ membership: neverMember, existingRow: null });
+    const t = build({ membership: plainMember, existingRow: null });
     const view = await t.service.save(companyAdmin, TARGET, {
       excluded: false,
     });
@@ -263,7 +315,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
 
   it('an identical re-save writes nothing and audits nothing', async () => {
     const t = build({
-      membership: neverMember,
+      membership: configuredMember,
       existingRow: { excluded: true, updated_at: '2026-11-17T00:00:00Z' },
     });
     const view = await t.service.save(companyAdmin, TARGET, { excluded: true });
@@ -274,7 +326,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
 
   it('clearing an exclusion writes false and audits', async () => {
     const t = build({
-      membership: neverMember,
+      membership: plainMember,
       existingRow: { excluded: true, updated_at: '2026-11-17T00:00:00Z' },
       saveResult: { excluded: false, updated_at: '2026-11-17T09:00:00Z' },
     });
@@ -288,7 +340,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
 
   it('a save write failure is a 500 without DB text', async () => {
     const t = build({
-      membership: neverMember,
+      membership: configuredMember,
       saveError: { code: '23514', message: 'boom' },
     });
     const err = await httpError(
@@ -300,7 +352,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
 
   it('a failed exclusion probe is a 500, never a silent no-op bypass', async () => {
     const t = build({
-      membership: neverMember,
+      membership: configuredMember,
       existingError: { code: 'XX000', message: 'boom' },
     });
     const err = await httpError(
@@ -319,8 +371,27 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
     expect(t.upsertPayloads).toHaveLength(0);
   });
 
+  it('a stored true row on a number-less member reads as covered', async () => {
+    const t = build({
+      membership: plainMember,
+      existingRow: { excluded: true, updated_at: '2026-11-17T00:00:00Z' },
+    });
+    const view = await t.service.read(companyAdmin, TARGET);
+    expect(view.excluded).toBe(false);
+  });
+
+  it('a stored true row on a configured member reads as excluded', async () => {
+    const t = build({
+      membership: configuredMember,
+      existingRow: { excluded: true, updated_at: '2026-11-17T00:00:00Z' },
+    });
+    await expect(t.service.read(companyAdmin, TARGET)).resolves.toMatchObject({
+      excluded: true,
+    });
+  });
+
   it('an absent exclusion row reads as false with the epoch timestamp', async () => {
-    const t = build({ membership: neverMember, existingRow: null });
+    const t = build({ membership: plainMember, existingRow: null });
     const view = await t.service.read(companyAdmin, TARGET);
     expect(view).toMatchObject({
       excluded: false,
@@ -330,7 +401,7 @@ describe('PayrollPfExclusionService — the never-member rule', () => {
 
   it('an audit rpc rejection never undoes the save', async () => {
     const t = build({
-      membership: neverMember,
+      membership: configuredMember,
       saveResult: { excluded: true, updated_at: '2026-11-17T09:00:00Z' },
       rpcRejects: new Error('down'),
     });

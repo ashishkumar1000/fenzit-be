@@ -138,7 +138,7 @@ export class PutPayrollPfConfigDto {
   @ApiProperty({
     example: true,
     description:
-      'Whether the company covers its employees under EPF from this date. Employees already carrying a UAN or PF account number are covered regardless of this switch — and regardless of when it was switched on.',
+      'Whether the company deducts PF from this date. A covered month deducts only for employees carrying both a PF account number and a UAN; an uncovered month deducts from nobody, whatever their numbers.',
   })
   @IsBoolean({ message: 'covered must be true or false' })
   covered!: boolean;
@@ -160,7 +160,7 @@ export class PutPayrollPfExclusionDto {
   @ApiProperty({
     example: true,
     description:
-      'Exclude this employee from PF. Refused while the employee carries a UAN or PF account number — anyone ever an EPF member is covered at any wage, whatever the switch says.',
+      'Mark this employee not covered by PF. Refused unless the employee carries both a PF account number and a UAN — everyone else is never deducted anyway.',
   })
   @IsBoolean({ message: 'excluded must be true or false' })
   excluded!: boolean;
@@ -170,7 +170,7 @@ export class PayrollPfExclusionView {
   @ApiProperty({
     example: false,
     description:
-      'False when no exclusion row exists — the enrollment default is covered.',
+      'False when no exclusion row exists — employees with both numbers are deducted by default.',
   })
   excluded: boolean;
 
@@ -182,21 +182,44 @@ export class PayrollPfExclusionView {
   updatedAt: string;
 }
 
-/** The exclusions on file for the company (only true rows exist). */
+/** The exclusions on file for the company: cleared rows persist with
+ *  excluded = false, so this view returns only the true rows for employees
+ *  the rule can deduct from (both numbers on file). */
 export class PayrollPfExclusionsView {
   @ApiProperty({
     example: ['8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d'],
     description:
-      'The membership ids currently excluded from PF. Enrollment is the default, so an absent id means covered.',
+      "The membership ids currently stopped from PF. Every id here carries both numbers, and the stop takes effect while the company's PF switch is on.",
   })
   membershipIds: string[];
 
   @ApiProperty({
     example: ['2c1f7a90-6b3e-4c1d-8e5f-7a9b0c1d2e3f'],
     description:
-      'Membership ids carrying a UAN or PF account number. PF always applies to them, so they cannot be excluded.',
+      'Membership ids carrying both a PF account number and a UAN. They are deducted by default and may be marked not covered.',
   })
-  everMemberMembershipIds: string[];
+  configuredMembershipIds: string[];
+
+  @ApiProperty({
+    example: ['9a1c44d2-3b7e-4a6f-8c2d-5e9f0a1b2c3d'],
+    description:
+      'Membership ids carrying a UAN but no PF account number. PF can never be deducted from them.',
+  })
+  missingPfAccountMembershipIds: string[];
+
+  @ApiProperty({
+    example: ['4d2b8e11-6c9a-4f3b-9e7d-1a2b3c4d5e6f'],
+    description:
+      'Membership ids carrying a PF account number but no UAN. PF can never be deducted from them.',
+  })
+  missingUanMembershipIds: string[];
+
+  @ApiProperty({
+    example: ['7e5c2a90-1f4b-4d8e-a3c6-9b0d1e2f3a4b'],
+    description:
+      'Membership ids carrying neither number. PF can never be deducted from them.',
+  })
+  missingBothMembershipIds: string[];
 }
 
 /** The FY 2026-27 statutory TDS constants, read-only. */

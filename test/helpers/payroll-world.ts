@@ -192,7 +192,8 @@ export async function bootWorld(
       .from('payroll_settings')
       .upsert({ tenant_id: tenant, first_salary_month: month }),
   );
-  // PF covers the company from the salary month; every employee has a PAN.
+  // PF covers the company from the salary month; every employee carries both
+  // PF numbers (the deduction gate) and a PAN.
   const pf = await app.inject({
     method: 'PUT',
     url: '/api/v1/payroll/pf-config',
@@ -204,7 +205,11 @@ export async function bootWorld(
     must(
       await admin
         .from('memberships')
-        .update({ pan: `ABCPE${1000 + i}F` })
+        .update({
+          pan: `ABCPE${1000 + i}F`,
+          uan_number: `1012345${String(600 + i).padStart(5, '0')}`,
+          pf_account_number: `PF/W/${1000 + i}`,
+        })
         .eq('user_id', ids[e.key])
         .eq('tenant_id', tenant),
     );

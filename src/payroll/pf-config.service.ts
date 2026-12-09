@@ -3,6 +3,8 @@ import { SupabaseClientFactory } from '../common/factories/supabase-client.facto
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { internalError, requireTenant, writeAuditRow } from './payroll.helpers';
 import { isMonthKey, resolveEffective } from './effective-dating';
+import { moneyText } from './formula';
+import { pfDeduction } from './statutory';
 import {
   PayrollPfConfigView,
   PutPayrollPfConfigDto,
@@ -121,8 +123,9 @@ export interface PfCoveredRow {
 
 /**
  * Whether the switch covers a run month: month-start resolution over the
- * dated rows; no governing row means not covered. An ever-member bypasses
- * this entirely (employeePfCovered).
+ * dated rows; no governing row means not covered. The switch is only one of
+ * the three conditions (employeePfCovered): the employee must also carry both
+ * PF numbers and must not be marked not covered.
  */
 export function resolvePfCovered(rows: PfCoveredRow[], month: string): boolean {
   // A malformed month would lexically resolve the wrong row — refuse
@@ -134,18 +137,42 @@ export function resolvePfCovered(rows: PfCoveredRow[], month: string): boolean {
 }
 
 /**
- * The covered decision for one employee in one run month (CAP-6): an
- * ever-member — anyone with a populated UAN or PF account number — is
- * covered regardless of the switch and regardless of when it turned on;
- * everyone else follows the switch unless the admin excluded them
- * (exclusion is only meaningful for never-members — the save refuses it
- * for ever-members).
+ * The covered decision for one employee in one run month: PF is deducted only
+ * when the switch covers the month, the employee carries both a PF account
+ * number and a UAN, and the admin has not marked them not covered. Someone
+ * missing either number is never deducted, whatever the switch says.
  */
 export function employeePfCovered(inputs: {
-  everMember: boolean;
+  configured: boolean;
   switchCovered: boolean;
   excluded: boolean;
 }): boolean {
-  if (inputs.everMember) return true;
-  return inputs.switchCovered && !inputs.excluded;
+  return inputs.switchCovered && inputs.configured && !inputs.excluded;
+}
+
+/** Both halves of the PF identity, trimmed so a stray space is not a number.
+ *  The console and the run engine must ask this same question. */
+export function hasBothPfNumbers(inputs: {
+  uan_number: string | null;
+  pf_account_number: string | null;
+}): boolean {
+  return Boolean(inputs.uan_number?.trim() && inputs.pf_account_number?.trim());
+}
+
+/**
+ * The PF employee amount for one payslip. Zero unless the switch covers the
+ * month and the employee is covered by the rule; a stored override may change
+ * the figure, never the eligibility — no configured amount can create a
+ * deduction for someone the rule excludes.
+ */
+export function pfEmployeeAmount(inputs: {
+  covered: boolean;
+  pfBase: number;
+  ceiling: string;
+  override?: number;
+}): string {
+  if (!inputs.covered) return '0.00';
+  if (inputs.override !== undefined) return moneyText(inputs.override);
+  if (inputs.pfBase <= 0) return '0.00';
+  return pfDeduction(moneyText(inputs.pfBase), inputs.ceiling).employee;
 }
