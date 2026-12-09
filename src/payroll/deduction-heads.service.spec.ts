@@ -25,6 +25,10 @@ function build(
     saveError?: { code?: string; message: string } | null;
     deactivateResult?: Record<string, unknown> | null;
     deactivateError?: { code?: string; message: string } | null;
+    updateResult?: Record<string, unknown> | null;
+    updateError?: { code?: string; message: string } | null;
+    deleteResult?: Record<string, unknown> | null;
+    deleteError?: { code?: string; message: string } | null;
     rpcRejects?: unknown;
   } = {},
 ) {
@@ -36,6 +40,7 @@ function build(
     const b: Record<string, unknown> = {};
     let upsertPayload: Record<string, unknown> | undefined;
     let updatePayload: Record<string, unknown> | undefined;
+    let deleting = false;
     let ordered = false;
     for (const name of ['eq']) {
       b[name] = jest.fn(() => b);
@@ -57,7 +62,18 @@ function build(
       updatePayloads.push(payload);
       return b;
     });
+    b['delete'] = jest.fn(() => {
+      deleting = true;
+      return b;
+    });
     b['then'] = (resolve: (v: unknown) => void) => {
+      if (deleting) {
+        resolve({
+          data: opts.deleteResult ?? null,
+          error: opts.deleteError ?? null,
+        });
+        return;
+      }
       if (upsertPayload !== undefined) {
         resolve({
           data: opts.saveResult ?? null,
@@ -67,8 +83,8 @@ function build(
       }
       if (updatePayload !== undefined) {
         resolve({
-          data: opts.deactivateResult ?? null,
-          error: opts.deactivateError ?? null,
+          data: opts.updateResult ?? opts.deactivateResult ?? null,
+          error: opts.updateError ?? opts.deactivateError ?? null,
         });
         return;
       }
@@ -320,7 +336,7 @@ describe('DeductionHeadsService — validation (CAP-6)', () => {
   });
 
   it.each(['ESI', 'esi', '  ESI  ', 'ESI contribution', 'Esi-employee'])(
-    'refuses the head name %j — ESI is configured in Government Rules',
+    'refuses the head name %j — ESI lives in its own settings',
     async (name) => {
       const t = build({ saveResult: headRow() });
       const err = await httpError(
@@ -332,7 +348,9 @@ describe('DeductionHeadsService — validation (CAP-6)', () => {
         }),
       );
       expect(err.status).toBe(422);
-      expect(String(err.body['message'])).toContain('Government Rules');
+      expect(String(err.body['message'])).toContain(
+        'ESI is set in the Deductions tab',
+      );
       expect(t.upsertPayloads).toHaveLength(0);
     },
   );
@@ -474,6 +492,225 @@ describe('DeductionHeadsService — same-date semantics and deactivation', () =>
       effectiveFrom: '2026-09-01',
     });
     expect(view.amount).toBe('200.00');
+  });
+});
+
+describe('DeductionHeadsService — edit, resume and delete', () => {
+  it('edits the figure in place and audits the before and after', async () => {
+    const t = build({
+      existingRow: headRow({ id: 'head-1' }),
+      updateResult: headRow({
+        id: 'head-1',
+        kind: 'percent',
+        amount: '3.00',
+        basis: 'basic',
+      }),
+    });
+    const view = await t.service.update(companyAdmin, 'head-1', {
+      kind: 'percent',
+      amount: '3',
+      basis: 'basic',
+    });
+    expect(view.amount).toBe('3.00');
+    expect(t.updatePayloads[0]).toMatchObject({
+      kind: 'percent',
+      amount: '3.00',
+      basis: 'basic',
+    });
+    // An edit never changes whether the revision is retired.
+    expect(t.updatePayloads[0]['active']).toBeUndefined();
+    expect(t.rpcCalls[0]['p_action']).toBe('payroll.head_updated');
+    expect(t.rpcCalls[0]['p_details']).toMatchObject({
+      name: 'Professional Tax',
+      effective_from: '2026-09-01',
+      previous: { kind: 'flat', amount: '200.00', basis: null },
+      saved: { kind: 'percent', amount: '3.00', basis: 'basic' },
+    });
+  });
+
+  it('an edit that changes nothing writes nothing and audits nothing', async () => {
+    const t = build({ existingRow: headRow() });
+    const view = await t.service.update(companyAdmin, 'head-1', {
+      kind: 'flat',
+      amount: '200.00',
+    });
+    expect(view.amount).toBe('200.00');
+    expect(t.updatePayloads).toHaveLength(0);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('an edit refuses a percentage without a basis before any read', async () => {
+    const t = build();
+    const err = await httpError(
+      t.service.update(companyAdmin, 'head-1', {
+        kind: 'percent',
+        amount: '2',
+      }),
+    );
+    expect(err.status).toBe(422);
+    expect(String(err.body['message'])).toContain('needs a basis');
+    expect(t.from).not.toHaveBeenCalled();
+  });
+
+  it('editing an unknown head is a 404 and writes nothing', async () => {
+    const t = build({ existingRow: null });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'missing', {
+        kind: 'flat',
+        amount: '200',
+      }),
+    );
+    expect(err.status).toBe(404);
+    expect(t.updatePayloads).toHaveLength(0);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('resumes a retired revision and audits it', async () => {
+    const t = build({
+      existingRow: headRow({ active: false }),
+      updateResult: headRow({ active: true }),
+    });
+    const view = await t.service.resume(companyAdmin, 'head-1');
+    expect(view.active).toBe(true);
+    expect(t.updatePayloads[0]).toMatchObject({ active: true });
+    expect(t.rpcCalls[0]['p_action']).toBe('payroll.head_resumed');
+  });
+
+  it('resuming an already active revision writes nothing (safe to repeat)', async () => {
+    const t = build({ existingRow: headRow({ active: true }) });
+    const view = await t.service.resume(companyAdmin, 'head-1');
+    expect(view.active).toBe(true);
+    expect(t.updatePayloads).toHaveLength(0);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('resuming an unknown head is a 404 and writes nothing', async () => {
+    const t = build({ existingRow: null });
+    const err = await httpError(t.service.resume(companyAdmin, 'missing'));
+    expect(err.status).toBe(404);
+    expect(t.updatePayloads).toHaveLength(0);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('deletes one revision and keeps its snapshot in the audit', async () => {
+    const t = build({
+      deleteResult: headRow({ id: 'head-1', active: false }),
+    });
+    const view = await t.service.remove(companyAdmin, 'head-1', true);
+    expect(view.active).toBe(false);
+    expect(t.rpcCalls[0]['p_action']).toBe('payroll.head_deleted');
+    expect(t.rpcCalls[0]['p_details']).toMatchObject({
+      name: 'Professional Tax',
+      kind: 'flat',
+      amount: '200.00',
+      effective_from: '2026-09-01',
+      active: false,
+    });
+  });
+
+  it('delete without confirm is refused before any query', async () => {
+    const t = build({ deleteResult: headRow() });
+    const err = await httpError(
+      t.service.remove(companyAdmin, 'head-1', false),
+    );
+    expect(err.status).toBe(422);
+    expect(String(err.body['message'])).toContain('confirm must be true');
+    expect(t.from).not.toHaveBeenCalled();
+  });
+
+  it('an edit whose row vanished between the read and the write is a 404', async () => {
+    const t = build({ existingRow: headRow(), updateResult: null });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'head-1', {
+        kind: 'flat',
+        amount: '250.00',
+      }),
+    );
+    expect(err.status).toBe(404);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('a resume whose row vanished between the read and the write is a 404', async () => {
+    const t = build({
+      existingRow: headRow({ active: false }),
+      updateResult: null,
+    });
+    const err = await httpError(t.service.resume(companyAdmin, 'head-1'));
+    expect(err.status).toBe(404);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('an edit write failure is a 500 without DB text and audits nothing', async () => {
+    const t = build({
+      existingRow: headRow(),
+      updateError: { code: 'XX000', message: 'boom' },
+    });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'head-1', {
+        kind: 'flat',
+        amount: '250.00',
+      }),
+    );
+    expect(err.status).toBe(500);
+    expect(String(err.body['message'])).not.toContain('boom');
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('a resume write failure is a 500 without DB text and audits nothing', async () => {
+    const t = build({
+      existingRow: headRow({ active: false }),
+      updateError: { code: 'XX000', message: 'boom' },
+    });
+    const err = await httpError(t.service.resume(companyAdmin, 'head-1'));
+    expect(err.status).toBe(500);
+    expect(String(err.body['message'])).not.toContain('boom');
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('a read failure while editing is a 500 without DB text', async () => {
+    const t = build({ existingError: { code: 'XX000', message: 'boom' } });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'head-1', {
+        kind: 'flat',
+        amount: '250.00',
+      }),
+    );
+    expect(err.status).toBe(500);
+    expect(String(err.body['message'])).not.toContain('boom');
+    expect(t.updatePayloads).toHaveLength(0);
+  });
+
+  it('deleting an unknown head is a 404 and audits nothing', async () => {
+    const t = build({ deleteResult: null });
+    const err = await httpError(
+      t.service.remove(companyAdmin, 'missing', true),
+    );
+    expect(err.status).toBe(404);
+    expect(t.rpcCalls).toHaveLength(0);
+  });
+
+  it('a delete write failure is a 500 without DB text', async () => {
+    const t = build({ deleteError: { code: 'XX000', message: 'boom' } });
+    const err = await httpError(t.service.remove(companyAdmin, 'head-1', true));
+    expect(err.status).toBe(500);
+    expect(String(err.body['message'])).not.toContain('boom');
+  });
+
+  it('a caller with no company cannot edit, resume or delete', async () => {
+    const t = build();
+    const user = { ...companyAdmin, tenantId: null };
+    expect((await httpError(t.service.resume(user, 'x'))).status).toBe(400);
+    expect((await httpError(t.service.remove(user, 'x', true))).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await httpError(
+          t.service.update(user, 'x', { kind: 'flat', amount: '200' }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(t.from).not.toHaveBeenCalled();
   });
 });
 

@@ -2154,13 +2154,102 @@ describe('Payroll journey (real DB, real routes)', () => {
         payload: { confirm: true },
       });
       expect(again.statusCode).toBe(404);
+
+      // Edit, resume and delete are the three row actions. Edit changes the
+      // figure only (name and date stay); resume puts a retired revision
+      // back; delete removes that dated row for good.
+      const edit = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${insuranceId}`,
+        headers: ownerHeaders(),
+        payload: { kind: 'percent', amount: '3', basis: 'gross' },
+      });
+      expect(edit.statusCode).toBe(200);
+      expect(JSON.parse(edit.body)).toMatchObject({
+        name: 'Insurance',
+        amount: '3.00',
+        basis: 'gross',
+        active: false,
+      });
+
+      const resume = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${insuranceId}/resume`,
+        headers: ownerHeaders(),
+      });
+      expect(resume.statusCode).toBe(200);
+      expect(JSON.parse(resume.body)).toMatchObject({
+        name: 'Insurance',
+        active: true,
+      });
+
+      const remove = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${insuranceId}?confirm=true`,
+        headers: ownerHeaders(),
+      });
+      expect(remove.statusCode).toBe(200);
+      expect(JSON.parse(remove.body)).toMatchObject({
+        name: 'Insurance',
+        amount: '3.00',
+      });
+      rows = await headRowsOf();
+      expect(rows.map((r) => r.name)).toEqual(['Professional Tax']);
+
+      const removeAgain = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${insuranceId}?confirm=true`,
+        headers: ownerHeaders(),
+      });
+      expect(removeAgain.statusCode).toBe(404);
+
+      // Delete refuses without the explicit confirm, before any write.
+      const unconfirmed = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${insuranceId}`,
+        headers: ownerHeaders(),
+      });
+      expect(unconfirmed.statusCode).toBe(422);
+
+      // Two dated revisions of one name: deleting the newer one must leave
+      // the older one in place, so the months it governs keep their rule.
+      const newer = await app.inject({
+        method: 'POST',
+        url: headsUrl,
+        headers: ownerHeaders(),
+        payload: {
+          name: 'Professional Tax',
+          kind: 'flat',
+          amount: '300.00',
+          effectiveFrom: '2026-11-01',
+        },
+      });
+      expect(newer.statusCode).toBe(201);
+      const newerId = (JSON.parse(newer.body) as { id: string }).id;
+      const removeNewer = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${newerId}?confirm=true`,
+        headers: ownerHeaders(),
+      });
+      expect(removeNewer.statusCode).toBe(200);
+      rows = await headRowsOf();
+      expect(rows.map((r) => [r.name, r.amount, r.effective_from])).toEqual([
+        ['Professional Tax', '250.00', '2026-09-01'],
+      ]);
+
+      // The audit trail carries exactly the real mutations: 2 saves + 1
+      // replacement + 1 retirement + 1 edit + 1 resume + 2 deletes + the
+      // second dated save + the no-ops (identical re-save, second
+      // deactivate, second delete, unconfirmed delete) wrote nothing.
       const { rows: auditRows } = await pool.query<{ n: number }>(
         `select count(*)::int as n from public.audit_log
           where tenant_id = $1 and action in
-            ('payroll.head_saved', 'payroll.head_deactivated')`,
+            ('payroll.head_saved', 'payroll.head_deactivated',
+             'payroll.head_updated', 'payroll.head_resumed',
+             'payroll.head_deleted')`,
         [tenant],
       );
-      expect(auditRows[0].n).toBe(4);
+      expect(auditRows[0].n).toBe(9);
     },
   );
 
@@ -2448,8 +2537,9 @@ describe('Payroll journey (real DB, real routes)', () => {
         });
         expect(exclusionsList.statusCode).toBe(403);
       }
-      // The deactivate write route is inside the same permission: a
-      // non-admin can neither retire a head nor read the config lists.
+      // The head write routes are inside the same permission: a non-admin
+      // can neither change, retire, resume nor delete a head, nor read the
+      // config lists.
       const { rows: anyHead } = await pool.query<{ id: string }>(
         `select id from public.payroll_deduction_heads
           where tenant_id = $1 limit 1`,
@@ -2462,6 +2552,53 @@ describe('Payroll journey (real DB, real routes)', () => {
         payload: { confirm: true },
       });
       expect(staffDeactivate.statusCode).toBe(403);
+      const staffEdit = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${anyHead[0].id}`,
+        headers: staffHeaders(),
+        payload: { kind: 'flat', amount: '100' },
+      });
+      expect(staffEdit.statusCode).toBe(403);
+      const staffResume = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${anyHead[0].id}/resume`,
+        headers: staffHeaders(),
+      });
+      expect(staffResume.statusCode).toBe(403);
+      const staffDelete = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${anyHead[0].id}?confirm=true`,
+        headers: staffHeaders(),
+      });
+      expect(staffDelete.statusCode).toBe(403);
+
+      // Another company's owner gets the same 404 on all three verbs, and
+      // this company's row is untouched.
+      const foreignHeaders = {
+        authorization: `Bearer ${bearerFor(otherOwner)}`,
+      };
+      const foreignEdit = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${anyHead[0].id}`,
+        headers: foreignHeaders,
+        payload: { kind: 'flat', amount: '100' },
+      });
+      expect(foreignEdit.statusCode).toBe(404);
+      expect(JSON.parse(foreignEdit.body)).toMatchObject({
+        error_code: 'RESOURCE_NOT_FOUND',
+      });
+      const foreignResume = await app.inject({
+        method: 'PUT',
+        url: `${headsUrl}/${anyHead[0].id}/resume`,
+        headers: foreignHeaders,
+      });
+      expect(foreignResume.statusCode).toBe(404);
+      const foreignDelete = await app.inject({
+        method: 'DELETE',
+        url: `${headsUrl}/${anyHead[0].id}?confirm=true`,
+        headers: foreignHeaders,
+      });
+      expect(foreignDelete.statusCode).toBe(404);
       const { rows: activeAfter } = await pool.query<{ n: number }>(
         `select count(*)::int as n from public.payroll_deduction_heads
           where tenant_id = $1 and active = true`,

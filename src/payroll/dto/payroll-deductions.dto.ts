@@ -86,11 +86,51 @@ export class PutDeductionHeadDto {
   effectiveFrom!: string;
 }
 
+/**
+ * Edit one saved revision in place. The name and the effective date are not
+ * here on purpose: they identify the revision, so changing either would add a
+ * second one instead of editing this one.
+ */
+export class PatchDeductionHeadDto {
+  @ApiProperty({
+    enum: HEAD_KINDS,
+    description:
+      'flat = a fixed monthly amount; percent = a percentage of the chosen earned basis',
+  })
+  @Transform(trim)
+  @IsIn(HEAD_KINDS, {
+    message: 'kind must be flat or percent',
+  })
+  kind!: HeadKind;
+
+  @ApiProperty({
+    example: '200.00',
+    description:
+      "flat: the monthly amount as money text ('200.00'); percent: the percentage (0 < p ≤ 100, at most 2 decimals, '2.00' or '2.5').",
+  })
+  @Transform(trim)
+  @IsString({ message: 'amount must be text' })
+  @IsNotEmpty({ message: 'amount must not be empty' })
+  amount!: string;
+
+  @ApiPropertyOptional({
+    enum: HEAD_BASES,
+    description:
+      'percent heads only — which earned basis the percentage applies to. A flat head must NOT carry a basis.',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsIn(HEAD_BASES, {
+    message: 'basis must be basic or gross',
+  })
+  basis?: HeadBasis;
+}
+
 export class PutHeadDeactivateDto {
   @ApiProperty({
     example: true,
     description:
-      'Only true is accepted — deactivation has no undo verb; re-saving the head with a new dated revision is the way back.',
+      'Only true is accepted — deactivation stops the deduction; resuming the revision or saving a new dated revision is the way back.',
   })
   @IsBoolean({ message: 'confirm must be true' })
   confirm!: boolean;

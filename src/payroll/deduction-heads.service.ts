@@ -15,6 +15,7 @@ import {
   FLAT_AMOUNT_SHAPE,
   HeadBasis,
   HeadKind,
+  PatchDeductionHeadDto,
   PERCENT_SHAPE,
   PutDeductionHeadDto,
 } from './dto/payroll-deductions.dto';
@@ -47,8 +48,10 @@ export interface ResolvedHead {
  * percentage computes on the EARNED basis amount for the period — the run
  * engine supplies that; this service owns the config and the resolution.
  * A same-name same-date save REPLACES the revision; an identical re-save of
- * an active revision writes nothing (and re-enacts a retired one). Zero
- * database functions.
+ * an active revision writes nothing (and re-enacts a retired one). A saved
+ * revision can be edited in place (its figure only), resumed after a
+ * retirement, or deleted outright — the last removes that dated row, so an
+ * older revision of the same name governs again. Zero database functions.
  */
 @Injectable()
 export class DeductionHeadsService {
@@ -163,8 +166,9 @@ export class DeductionHeadsService {
 
   /**
    * Retire one dated revision (the run engine drops it from the months it
-   * governs). An identical re-save of a retired revision re-enacts it —
-   * that is the way back; a new dated revision of the same name also works.
+   * governs). Resuming it puts it back; an identical re-save of a retired
+   * revision re-enacts it, and a new dated revision of the same name also
+   * works.
    */
   async deactivate(
     user: RequestUser,
@@ -174,7 +178,7 @@ export class DeductionHeadsService {
     const tenantId = requireTenant(user);
     if (!confirm) {
       throw validationError(
-        'confirm must be true — deactivation has no undo; an identical re-save of the retired revision (or a new dated one) is the way back',
+        'confirm must be true — deactivation stops the deduction; resuming the revision (or saving a new dated one) is the way back',
       );
     }
     const admin = this.supabaseFactory.createAdmin();
@@ -213,50 +217,257 @@ export class DeductionHeadsService {
     return toHeadView(row);
   }
 
+  /**
+   * Edit one saved revision in place: its kind, amount and basis only. The
+   * name and the effective date identify the revision, so they cannot move.
+   * An edit that changes nothing writes nothing. The retirement flag is left
+   * alone — resuming is its own verb.
+   */
+  async update(
+    user: RequestUser,
+    headId: string,
+    dto: PatchDeductionHeadDto,
+  ): Promise<DeductionHeadView> {
+    const tenantId = requireTenant(user);
+    this.validateFigure(dto.kind, dto.amount, dto.basis);
+    const admin = this.supabaseFactory.createAdmin();
+
+    const { data: existing, error: existingError } = await admin
+      .from('payroll_deduction_heads')
+      .select(HEAD_COLUMNS)
+      .eq('tenant_id', tenantId)
+      .eq('id', headId)
+      .maybeSingle<HeadRow>();
+    if (existingError) {
+      this.logger.error('Failed to read the deduction head to edit:', {
+        error: existingError,
+      });
+      throw internalError('Failed to save the deduction head');
+    }
+    if (!existing) {
+      throw headNotFound('No deduction head with that id in your company');
+    }
+
+    const stored = {
+      kind: dto.kind,
+      amount: moneyText(Number(dto.amount)),
+      basis: dto.kind === 'percent' ? (dto.basis ?? null) : null,
+    };
+    if (
+      existing.kind === stored.kind &&
+      existing.amount === stored.amount &&
+      existing.basis === stored.basis
+    ) {
+      return toHeadView(existing);
+    }
+
+    const { data: row, error } = await admin
+      .from('payroll_deduction_heads')
+      .update({ ...stored, updated_at: new Date().toISOString() })
+      .eq('tenant_id', tenantId)
+      .eq('id', headId)
+      .select(HEAD_COLUMNS)
+      .maybeSingle<HeadRow>();
+    if (error) {
+      this.logger.error('Failed to edit the deduction head:', { error });
+      throw internalError('Failed to save the deduction head');
+    }
+    if (!row) {
+      // Deleted between the read and the write: the same 404 the read gives.
+      throw headNotFound('No deduction head with that id in your company');
+    }
+
+    await writeAuditRow(admin, this.logger, 'head', {
+      actorId: user.userId,
+      tenantId,
+      action: 'payroll.head_updated',
+      targetUser: null,
+      details: {
+        name: row.name,
+        effective_from: row.effective_from,
+        previous: {
+          kind: existing.kind,
+          amount: existing.amount,
+          basis: existing.basis,
+        },
+        saved: {
+          kind: row.kind,
+          amount: row.amount,
+          basis: row.basis,
+        },
+      },
+    });
+    return toHeadView(row);
+  }
+
+  /**
+   * Put a retired revision back into effect for the months it governs. An
+   * already active revision is returned untouched (the call is safe to
+   * repeat), and a pending revision keeps its future date.
+   */
+  async resume(user: RequestUser, headId: string): Promise<DeductionHeadView> {
+    const tenantId = requireTenant(user);
+    const admin = this.supabaseFactory.createAdmin();
+
+    const { data: existing, error: existingError } = await admin
+      .from('payroll_deduction_heads')
+      .select(HEAD_COLUMNS)
+      .eq('tenant_id', tenantId)
+      .eq('id', headId)
+      .maybeSingle<HeadRow>();
+    if (existingError) {
+      this.logger.error('Failed to read the deduction head to resume:', {
+        error: existingError,
+      });
+      throw internalError('Failed to resume the deduction head');
+    }
+    if (!existing) {
+      throw headNotFound('No deduction head with that id in your company');
+    }
+    if (existing.active) return toHeadView(existing);
+
+    const { data: row, error } = await admin
+      .from('payroll_deduction_heads')
+      .update({ active: true, updated_at: new Date().toISOString() })
+      .eq('tenant_id', tenantId)
+      .eq('id', headId)
+      .select(HEAD_COLUMNS)
+      .maybeSingle<HeadRow>();
+    if (error) {
+      this.logger.error('Failed to resume the deduction head:', { error });
+      throw internalError('Failed to resume the deduction head');
+    }
+    if (!row) {
+      // Deleted between the read and the write: the same 404 the read gives.
+      throw headNotFound('No deduction head with that id in your company');
+    }
+
+    await writeAuditRow(admin, this.logger, 'head', {
+      actorId: user.userId,
+      tenantId,
+      action: 'payroll.head_resumed',
+      targetUser: null,
+      details: {
+        name: row.name,
+        effective_from: row.effective_from,
+        amount: row.amount,
+      },
+    });
+    return toHeadView(row);
+  }
+
+  /**
+   * Remove one dated revision for good. Its payslips keep their own amounts
+   * (the run stores what it computed), so settled salary does not move; an
+   * older revision of the same name governs again from its own date.
+   */
+  async remove(
+    user: RequestUser,
+    headId: string,
+    confirm: boolean,
+  ): Promise<DeductionHeadView> {
+    const tenantId = requireTenant(user);
+    if (!confirm) {
+      throw validationError(
+        'confirm must be true — deleting a dated revision cannot be undone; the API also keeps a retire verb that resume can put back',
+      );
+    }
+    const admin = this.supabaseFactory.createAdmin();
+
+    const { data: row, error } = await admin
+      .from('payroll_deduction_heads')
+      .delete()
+      .eq('tenant_id', tenantId)
+      .eq('id', headId)
+      .select(HEAD_COLUMNS)
+      .maybeSingle<HeadRow>();
+    if (error) {
+      this.logger.error('Failed to delete the deduction head:', { error });
+      throw internalError('Failed to delete the deduction head');
+    }
+    if (!row) {
+      throw headNotFound('No deduction head with that id in your company');
+    }
+
+    await writeAuditRow(admin, this.logger, 'head', {
+      actorId: user.userId,
+      tenantId,
+      action: 'payroll.head_deleted',
+      targetUser: null,
+      details: {
+        name: row.name,
+        kind: row.kind,
+        amount: row.amount,
+        basis: row.basis,
+        effective_from: row.effective_from,
+        active: row.active,
+      },
+    });
+    return toHeadView(row);
+  }
+
   private validate(dto: PutDeductionHeadDto): void {
     if (!dto.name.trim()) {
       throw validationError('name must not be empty');
     }
-    // ESI is computed by the system from Government Rules; a head named ESI
+    // ESI is computed by the system from its own rules; a head named ESI
     // would deduct it twice.
     if (/^esi\b/i.test(dto.name.trim())) {
-      throw validationError('ESI is configured in Government Rules');
+      throw validationError(
+        'ESI is set in the Deductions tab, under ESI Deduction — a head cannot be named ESI',
+      );
     }
-    if (dto.kind !== 'flat' && dto.kind !== 'percent') {
+    this.validateFigure(dto.kind, dto.amount, dto.basis);
+  }
+
+  /** The figure rules shared by a new save and an in-place edit. */
+  private validateFigure(
+    kind: HeadKind,
+    amount: string,
+    basis?: HeadBasis,
+  ): void {
+    if (kind !== 'flat' && kind !== 'percent') {
       throw validationError('kind must be flat or percent');
     }
-    if (dto.kind === 'percent') {
-      if (!dto.basis) {
+    if (kind === 'percent') {
+      if (!basis) {
         throw validationError(
           'a percentage head needs a basis — the earned basic or the post-LOP gross it applies to',
         );
       }
-      if (!PERCENT_SHAPE.test(dto.amount)) {
+      if (!PERCENT_SHAPE.test(amount)) {
         throw validationError(
           'a percentage head amount must be between 0 (exclusive) and 100 (inclusive), with at most 2 decimals',
         );
       }
-      if (!(Number(dto.amount) > 0)) {
+      if (!(Number(amount) > 0)) {
         throw validationError(
           'a percentage head amount must be between 0 (exclusive) and 100 (inclusive), with at most 2 decimals',
         );
       }
       return;
     }
-    if (dto.basis !== undefined) {
+    if (basis !== undefined) {
       throw validationError(
         'a flat head applies its amount directly — only a percentage head carries a basis',
       );
     }
-    if (!FLAT_AMOUNT_SHAPE.test(dto.amount)) {
+    if (!FLAT_AMOUNT_SHAPE.test(amount)) {
       throw validationError(
         'a flat head amount must be money text — digits with at most 2 decimals ("200" or "200.00")',
       );
     }
-    if (!(Number(dto.amount) > 0)) {
+    if (!(Number(amount) > 0)) {
       throw validationError('a flat head amount must be more than zero');
     }
   }
+}
+
+function headNotFound(message: string): NotFoundException {
+  return new NotFoundException({
+    error_code: ErrorCode.RESOURCE_NOT_FOUND,
+    message,
+  });
 }
 
 function toHeadView(row: HeadRow): DeductionHeadView {
