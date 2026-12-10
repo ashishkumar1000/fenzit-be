@@ -7,10 +7,10 @@
 - **Cloudflare R2** account + bucket (for attachment testing)
 - A `.env` populated from `.env.example`
 
-> **CI parity gap:** AR-18 plans for a Dockerfile + GitHub Actions test gate,
-> but neither is committed yet. Local testing is the only gate today. The
-> AR-20 RLS isolation test exists but is always skipped in CI (no DB
-> infrastructure).
+> **CI parity:** the unit suite runs in GitHub Actions on every push to
+> `main` (`.github/workflows/coverage.yml`, published to Codecov). The e2e
+> suite is still local-only — AR-20's RLS isolation test is always skipped in
+> CI (no DB infrastructure). A Dockerfile is not committed yet.
 
 ## Setup
 

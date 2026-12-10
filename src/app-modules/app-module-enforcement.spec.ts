@@ -115,8 +115,12 @@ describe('employee-app module refusals at the route', () => {
       ownPayslip: jest.fn(),
       requestPdfOwn: jest.fn(),
     };
+    // The controller gained salaryExportService as its second dependency in
+    // the salary-export change; these refusal cases must never reach it.
+    const salaryExport = { build: jest.fn() };
     const controller = new PayrollPayslipsController(
       payslips as never,
+      salaryExport as never,
       appModules(assertEnabled),
     );
 
@@ -139,5 +143,6 @@ describe('employee-app module refusals at the route', () => {
     expect(payslips.ownHistory).not.toHaveBeenCalled();
     expect(payslips.ownPayslip).not.toHaveBeenCalled();
     expect(payslips.requestPdfOwn).not.toHaveBeenCalled();
+    expect(salaryExport.build).not.toHaveBeenCalled();
   });
 });

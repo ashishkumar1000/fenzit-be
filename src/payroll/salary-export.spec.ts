@@ -280,22 +280,21 @@ describe('PayrollSalaryExportService — why a month has no rows', () => {
     return { from };
   }
 
-  function messageOf(error: unknown): string {
-    return (error as { getResponse: () => { message: string } }).getResponse()
-      .message;
+  function expectNotFound(promise: Promise<unknown>, text: string) {
+    return expect(promise).rejects.toMatchObject({
+      status: 404,
+      response: {
+        error_code: ErrorCode.RESOURCE_NOT_FOUND,
+        message: expect.stringContaining(text),
+      },
+    });
   }
 
   it('says "run payroll first" only when no run happened', async () => {
     mockAdmin({ slipRows: [], count: 0, summary: null });
-    await expect(service.build(ownerUser, MONTH)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(messageOf(error)).toContain('run payroll for 2026-11 first');
-        expect(
-          (error as { getResponse: () => { error_code: string } }).getResponse()
-            .error_code,
-        ).toBe(ErrorCode.RESOURCE_NOT_FOUND);
-        return true;
-      },
+    await expectNotFound(
+      service.build(ownerUser, MONTH),
+      'run payroll for 2026-11 first',
     );
   });
 
@@ -305,11 +304,9 @@ describe('PayrollSalaryExportService — why a month has no rows', () => {
       count: 0,
       summary: { employees: 3, payslips: 0, skips: [], warnings: [] },
     });
-    await expect(service.build(ownerUser, MONTH)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(messageOf(error)).toContain('left every employee out');
-        return true;
-      },
+    await expectNotFound(
+      service.build(ownerUser, MONTH),
+      'left every employee out',
     );
   });
 
@@ -319,11 +316,9 @@ describe('PayrollSalaryExportService — why a month has no rows', () => {
       count: 0,
       summary: { employees: 0, payslips: 0, skips: [], warnings: [] },
     });
-    await expect(service.build(ownerUser, MONTH)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(messageOf(error)).toContain('no employees to pay');
-        return true;
-      },
+    await expectNotFound(
+      service.build(ownerUser, MONTH),
+      'no employees to pay',
     );
   });
 
@@ -331,29 +326,18 @@ describe('PayrollSalaryExportService — why a month has no rows', () => {
     // The Summary sheet claims the whole month, so a server row cap below our
     // page size must fail the download, never deliver a quietly short file.
     mockAdmin({ slipRows: [{}], count: 4, summary: null });
-    await expect(service.build(ownerUser, MONTH)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(
-          (error as { getResponse: () => { message: string } }).getResponse()
-            .message,
-        ).toBe('Failed to build the salary file');
-        expect((error as { getStatus: () => number }).getStatus()).toBe(500);
-        return true;
-      },
-    );
+    await expect(service.build(ownerUser, MONTH)).rejects.toMatchObject({
+      status: 500,
+      response: { message: 'Failed to build the salary file' },
+    });
   });
 
   it('refuses a malformed month before reading anything', async () => {
     const { from } = mockAdmin({ slipRows: [], count: 0, summary: null });
-    await expect(service.build(ownerUser, '2026-13')).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(
-          (error as { getResponse: () => { error_code: string } }).getResponse()
-            .error_code,
-        ).toBe(ErrorCode.VALIDATION_ERROR);
-        return true;
-      },
-    );
+    await expect(service.build(ownerUser, '2026-13')).rejects.toMatchObject({
+      status: 422,
+      response: { error_code: ErrorCode.VALIDATION_ERROR },
+    });
     expect(from).not.toHaveBeenCalled();
   });
 });

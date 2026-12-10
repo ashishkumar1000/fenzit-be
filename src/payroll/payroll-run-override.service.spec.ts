@@ -1,5 +1,4 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { HttpException } from '@nestjs/common';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { ErrorCode } from '../common/enums/error-code.enum';
 import { Role } from '../common/enums/role.enum';
@@ -86,16 +85,6 @@ describe('PayrollRunOverrideService — filters and clear', () => {
     service = module.get(PayrollRunOverrideService);
   });
 
-  function statusOf(error: unknown): { status: number; code: string } {
-    const response = (error as HttpException).getResponse() as {
-      error_code: string;
-    };
-    return {
-      status: (error as HttpException).getStatus(),
-      code: response.error_code,
-    };
-  }
-
   it('refuses a malformed employee id with 422, before it reaches the database', async () => {
     // memberships.user_id is a uuid column: 'abc' used to reach PostgREST and
     // come back as a 22P02 cast failure, which surfaced as a 500.
@@ -104,12 +93,9 @@ describe('PayrollRunOverrideService — filters and clear', () => {
 
     await expect(
       service.list(ownerUser, MONTH, { userId: 'abc' }),
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(statusOf(error)).toEqual({
-        status: 422,
-        code: ErrorCode.VALIDATION_ERROR,
-      });
-      return true;
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { error_code: ErrorCode.VALIDATION_ERROR },
     });
     expect(admin.from).not.toHaveBeenCalled();
   });
@@ -118,16 +104,14 @@ describe('PayrollRunOverrideService — filters and clear', () => {
     factory.createAdmin.mockReturnValue({ from: jest.fn() });
     await expect(
       service.list(ownerUser, MONTH, { field: 'esi_employer' }),
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(statusOf(error).status).toBe(422);
-      return true;
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { error_code: ErrorCode.VALIDATION_ERROR },
     });
-    await expect(service.list(ownerUser, '2026-13')).rejects.toSatisfy(
-      (error: unknown) => {
-        expect(statusOf(error).code).toBe(ErrorCode.VALIDATION_ERROR);
-        return true;
-      },
-    );
+    await expect(service.list(ownerUser, '2026-13')).rejects.toMatchObject({
+      status: 422,
+      response: { error_code: ErrorCode.VALIDATION_ERROR },
+    });
   });
 
   it('reads a foreign employee id as "no override", never another tenant’s row', async () => {
@@ -146,12 +130,9 @@ describe('PayrollRunOverrideService — filters and clear', () => {
 
     await expect(
       service.clear(ownerUser, USER_ID, MONTH, 'pf_employee'),
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(statusOf(error)).toEqual({
-        status: 409,
-        code: ErrorCode.PAYROLL_MONTH_LOCKED,
-      });
-      return true;
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { error_code: ErrorCode.PAYROLL_MONTH_LOCKED },
     });
   });
 
