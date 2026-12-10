@@ -36,7 +36,7 @@ attachment uploads, and offline sync for the mobile apps.
 
 Coverage runs on every push to `main` in the [coverage workflow](https://github.com/ashishkumar1000/fenzit-be/actions/workflows/coverage.yml). Each run shows the totals on its own page and attaches the full HTML report as the **coverage-html** artifact. The full report is also published at **https://ashishkumar1000.github.io/fenzit-be/**. The [Codecov dashboard](https://app.codecov.io/gh/ashishkumar1000/fenzit-be) tracks the trend once `CODECOV_TOKEN` is added as a repository secret (Codecov requires a token even for public repos).
 
-The percentage counts `src/` TypeScript only — specs, test helpers, modules and `main.ts` are excluded — and it is advisory: no threshold fails a run. `gh run download <run-id> -n coverage-html` pulls the report from CI.
+The percentage counts `src/` TypeScript only — specs, test helpers, modules and `main.ts` are excluded. The Jest threshold is a fixed floor at the first measured run (**lines 79.8 / statements 79.3 / branches 70.8 / functions 73.1**), so a local run cannot regress past it. The moving ratchet lives in Codecov: `target: auto` compares each commit with its parent, so an improvement becomes the new benchmark by itself and a drop fails the check. `gh run download <run-id> -n coverage-html` pulls the report from CI.
 
 ## Project Documentation
 

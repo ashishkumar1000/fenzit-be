@@ -117,6 +117,14 @@
       "lcov",
       "json-summary"
     ],
+    "coverageThreshold": {
+      "global": {
+        "lines": 79.8,
+        "statements": 79.3,
+        "branches": 70.8,
+        "functions": 73.1
+      }
+    },
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
   }
