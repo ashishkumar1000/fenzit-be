@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -8,6 +9,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -21,6 +23,7 @@ import { Can } from '../common/decorators/can.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
+  PayrollRunOverrideListView,
   PayrollRunOverrideView,
   PayrollRunView,
   PostPayrollRunDto,
@@ -83,7 +86,7 @@ export class PayrollRunController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'One run: the polled status (queued → running → completed | failed, failed terminal and retryable) and, once completed, the run summary (skips, warnings, recoveries).',
+      'One run: the polled status (queued → running → completed | failed, failed terminal and retryable) and, once completed, the run summary — the money it paid (net, gross, deductions), skips, warnings, recoveries.',
   })
   @ApiOkResponse({ type: PayrollRunView })
   @ApiResponse({
@@ -152,5 +155,48 @@ export class PayrollRunController {
     @Body() dto: PutPayrollRunOverrideDto,
   ) {
     return this.overrideService.save(user, userId, dto);
+  }
+
+  @Get('run-overrides')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "The month's statutory overrides with each employee's name — the review list, and (with ?userId=&field=) the dialog's one-selection check.",
+  })
+  @ApiOkResponse({ type: PayrollRunOverrideListView })
+  @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  listOverrides(
+    @CurrentUser() user: RequestUser,
+    @Query('month') month: string,
+    @Query('userId') userId?: string,
+    @Query('field') field?: string,
+  ) {
+    return this.overrideService.list(user, month, {
+      userId: userId === undefined || userId === '' ? undefined : userId,
+      field: field === undefined || field === '' ? undefined : field,
+    });
+  }
+
+  @Delete('employees/:userId/run-override')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Remove one month override, so the calculation returns to the company rule. Idempotent; refused after the month is locked.',
+  })
+  @ApiResponse({ status: 204, description: 'Cleared (or already absent)' })
+  @ApiResponse({ status: 409, description: 'The month is locked' })
+  @ApiResponse({ status: 404, description: 'No member with that id' })
+  @ApiResponse({ status: 422, description: 'A bad month or field' })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  async clearOverride(
+    @CurrentUser() user: RequestUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Query('month') month: string,
+    @Query('field') field: string,
+  ): Promise<void> {
+    await this.overrideService.clear(user, userId, month, field);
   }
 }

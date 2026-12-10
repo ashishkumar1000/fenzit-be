@@ -15,7 +15,11 @@ import {
   requireTenant,
   validationError,
 } from './payroll.helpers';
-import { PostPayrollRunDto, PayrollRunView } from './dto/payroll-run.dto';
+import {
+  PayrollRunSummaryView,
+  PostPayrollRunDto,
+  PayrollRunView,
+} from './dto/payroll-run.dto';
 import { PayrollRunEngineService } from './payroll-run-engine.service';
 import { lockedRunMessage, runRefusal, salaryMonthOf } from './salary-month';
 
@@ -23,7 +27,7 @@ interface RunRow {
   id: string;
   month: string;
   status: string;
-  summary: Record<string, unknown> | null;
+  summary: PayrollRunSummaryView | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -300,7 +304,12 @@ export class PayrollRunService {
       id: row.id,
       month: row.month,
       status: row.status,
-      summary: row.summary ?? null,
+      // A run stored before totals existed answers without the key; the view
+      // promises null, so say null rather than leaving it absent.
+      summary:
+        row.summary === null
+          ? null
+          : { ...row.summary, totals: row.summary.totals ?? null },
       errorMessage: row.error_message,
       startedAt: row.started_at,
       finishedAt: row.finished_at,

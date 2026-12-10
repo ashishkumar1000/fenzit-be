@@ -69,6 +69,37 @@ export function tdsProjection(inputs: {
   return tdsPerMonth(remainingTotal.toFixed(2), inputs.remainingFyMonths);
 }
 
+/** The three money columns a payslip row carries — the only fields the run's
+ *  totals read (never recomputed from structures or attendance). */
+export interface PayslipMoneyRow {
+  gross_earnings: string;
+  total_deductions: string;
+  net_wages: string;
+}
+
+/** What the run's payslips add up to, as money text (2 dp). */
+export interface RunTotals {
+  /** Net pay the owner is approving — the month's actual payout. */
+  netPay: string;
+  grossEarnings: string;
+  totalDeductions: string;
+}
+
+/**
+ * The month's money totals from the payslips the run created, summed from
+ * their stored columns. An all-skipped run sums an empty list and reports
+ * "0.00" — the run paid nothing, which is a fact, not an unknown.
+ */
+export function payslipTotals(rows: PayslipMoneyRow[]): RunTotals {
+  const sum = (pick: (row: PayslipMoneyRow) => string): string =>
+    moneyText(rows.reduce((total, row) => total + Number(pick(row)), 0));
+  return {
+    netPay: sum((row) => row.net_wages),
+    grossEarnings: sum((row) => row.gross_earnings),
+    totalDeductions: sum((row) => row.total_deductions),
+  };
+}
+
 /** Months of employment inside FY 2026-27 (April 2026 – March 2027): the
  * span from the later of (FY start, join month) to the earlier of (FY end,
  * exit month) — future employment months count (the projection is annual). */

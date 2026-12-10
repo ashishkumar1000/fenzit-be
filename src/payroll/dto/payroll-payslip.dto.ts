@@ -27,6 +27,8 @@ export interface PayslipRow {
   ifsc_code: string | null;
   bank_name: string | null;
   date_of_joining: string | null;
+  /** The company-local date the owner locked the month (28-4); null until then. */
+  issued_on: string | null;
   establishment_name: string | null;
   establishment_address: string | null;
   wage_period_start: string | null;
@@ -44,6 +46,10 @@ export interface PayslipRow {
   pf_employer: number;
   esi_employee: number;
   esi_employer: number;
+  /** The contribution wage the ESI shares were computed on. */
+  esi_wages: number;
+  /** The daily-wage exemption applied to this slip: no employee share. */
+  esi_exempt: boolean;
   tds: number;
   other_deductions: number;
   total_deductions: number;

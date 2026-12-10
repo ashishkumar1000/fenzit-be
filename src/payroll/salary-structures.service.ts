@@ -9,17 +9,20 @@ import {
   validationError,
   writeAuditRow,
 } from './payroll.helpers';
+import { moneyText } from './formula';
 import {
-  evaluateStructure,
-  moneyText,
-  parseFormulaShape,
-  StructureLineInput,
-  FormulaNode,
-  MAX_STRUCTURE_LINES,
-} from './formula';
+  assertBasicComponent,
+  priceStructure,
+  previewStructure,
+  validateStructureLines,
+  type LibraryComponentRow,
+  type StoredLine,
+} from './structure-lines';
 import {
+  PreviewSalaryStructureDto,
   PutSalaryStructureDto,
   SalaryStructureLineView,
+  SalaryStructurePreviewView,
   SalaryStructureView,
 } from './dto/salary-structures.dto';
 
@@ -38,27 +41,6 @@ interface MembershipRow {
   id: string;
   user_id: string;
 }
-
-interface LibraryComponentRow {
-  id: string;
-  name: string;
-  is_basic: boolean;
-  active: boolean;
-}
-
-/** One validated, storable line: amount (exact text) XOR formula AST. */
-export interface StoredLine {
-  componentId: string;
-  amount?: string;
-  formula?: FormulaNode;
-}
-
-const UUID_SHAPE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Exact decimal money text: up to 12 integer digits, at most 2 decimals.
- *  12 digits keeps the Number() evaluation exact well inside 2^53, so a
- *  stored amount and its computed echo can never disagree by a paise. */
-const AMOUNT_SHAPE = /^\d{1,12}(\.\d{1,2})?$/;
 
 const STRUCTURE_COLUMNS =
   'id, tenant_id, membership_id, effective_from, lines, created_at, updated_at';
@@ -170,10 +152,16 @@ export class SalaryStructuresService {
     });
     const library = await this.readLibrary(admin, tenantId);
 
-    const storedJson: StoredLine[] = this.validateAndNormaliseLines(
+    const { stored: storedJson, inputs } = validateStructureLines(
       dto.lines,
       library,
     );
+    // Completeness (the company's basic component) is reported before any
+    // formula complaint, so a structure missing Basic hears about that.
+    assertBasicComponent(library, storedJson);
+    // And it must evaluate: cycles, zero-operand division and negatives are
+    // refused here, before anything is stored.
+    priceStructure(inputs);
 
     // An identical re-save of the same dated revision writes nothing and
     // audits nothing (the employment-save precedent): the owner pressing
@@ -238,124 +226,40 @@ export class SalaryStructuresService {
     return this.toView(row, library);
   }
 
-  // -- validation ---------------------------------------------------------
+  // -- draft preview -------------------------------------------------------
 
   /**
-   * The full line-validation pipeline. Throws 422 with a plain-English
-   * message on the first problem; returns the normalised stored lines
-   * otherwise. Runs against the payload only — the request is judged on
-   * what it carries, never on stored state.
+   * The monthly gross a DRAFT structure would pay, with each line's own
+   * computed amount — what the editor shows before the owner saves. Nothing
+   * is written and no date is involved: the lines go through the save path's
+   * own validation (component ownership in this company, amount XOR formula,
+   * formula shape, evaluation) and the report's own calculator, so the
+   * preview cannot disagree with the saved revision by a paisa.
+   *
+   * The basic-component rule is deliberately NOT applied here: a preview is
+   * useful while the owner is still adding lines, and completeness is the
+   * save's call.
    */
-  private validateAndNormaliseLines(
-    rawLines: unknown[],
-    library: LibraryComponentRow[],
-  ): StoredLine[] {
-    if (!Array.isArray(rawLines) || rawLines.length === 0) {
-      throw validationError(
-        'A salary structure needs at least one component line',
-      );
+  async preview(
+    user: RequestUser,
+    memberUserId: string,
+    dto: PreviewSalaryStructureDto,
+  ): Promise<SalaryStructurePreviewView> {
+    const tenantId = requireTenant(user);
+    const admin = this.supabaseFactory.createAdmin();
+
+    // Same 404 as the save: a preview for someone outside this company is a
+    // mistake worth naming, not an empty calculation.
+    await this.readMembershipRow(admin, tenantId, memberUserId);
+    const library = await this.readLibrary(admin, tenantId);
+    // A draft with no lines is a real state the editor passes through (the
+    // owner deletes the last line). It pays nothing, so it prices as zero —
+    // the save's "at least one line" rule is not a preview rule.
+    if (dto.lines.length === 0) {
+      return { monthlyGross: moneyText(0), lines: [] };
     }
-    if (rawLines.length > MAX_STRUCTURE_LINES) {
-      throw validationError(
-        `A salary structure can have at most ${MAX_STRUCTURE_LINES} component lines`,
-      );
-    }
-
-    const byId = new Map<string, LibraryComponentRow>(
-      library.map((component) => [component.id, component]),
-    );
-    const seen = new Set<string>();
-    const inputs: StructureLineInput[] = [];
-    const stored: StoredLine[] = [];
-
-    for (const raw of rawLines) {
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-        throw validationError('Each line must be an object with a componentId');
-      }
-      const record = raw as Record<string, unknown>;
-      const componentId = record['componentId'];
-      if (
-        typeof componentId !== 'string' ||
-        UUID_SHAPE.test(componentId) === false
-      ) {
-        throw validationError(
-          'Each line needs the componentId of a component in your library',
-        );
-      }
-      const component = byId.get(componentId);
-      if (!component) {
-        throw validationError(
-          'A line references a component that is not in your company library',
-        );
-      }
-      if (seen.has(componentId)) {
-        throw validationError(
-          `"${component.name}" appears twice in this structure — one line per component`,
-        );
-      }
-      if (!component.active) {
-        throw validationError(
-          `"${component.name}" is deactivated — reactivate it before using it in a structure`,
-        );
-      }
-      seen.add(componentId);
-
-      const keys = Object.keys(record);
-      const hasAmount = keys.includes('amount');
-      const hasFormula = keys.includes('formula');
-      if (hasAmount === hasFormula) {
-        throw validationError(
-          `The "${component.name}" line needs exactly one of an amount or a formula`,
-        );
-      }
-
-      if (hasAmount) {
-        const amount = record['amount'];
-        if (typeof amount !== 'string' || !AMOUNT_SHAPE.test(amount)) {
-          throw validationError(
-            `The "${component.name}" amount must be ₹0 or more, written as a plain number of at most 12 digits with at most two decimal places (like "20000.00")`,
-          );
-        }
-        inputs.push({
-          componentId,
-          name: component.name,
-          amount: Number(amount),
-        });
-        stored.push({ componentId, amount });
-        continue;
-      }
-
-      const parsed = parseFormulaShape(record['formula']);
-      if (!parsed.ok) {
-        throw validationError(
-          `The "${component.name}" formula is not valid: ${parsed.message}`,
-        );
-      }
-      inputs.push({
-        componentId,
-        name: component.name,
-        formula: parsed.formula,
-      });
-      stored.push({ componentId, formula: parsed.formula });
-    }
-
-    const basic = library.find((component) => component.is_basic);
-    if (!basic) {
-      throw validationError(
-        'Your company has no basic component yet — mark one component as basic before saving a structure',
-      );
-    }
-    if (!seen.has(basic.id)) {
-      throw validationError(
-        `This structure does not pay "${basic.name}" — every structure must include the basic component`,
-      );
-    }
-
-    const evaluation = evaluateStructure(inputs);
-    if (!evaluation.ok) {
-      throw validationError(evaluation.message);
-    }
-    return stored;
+    const { inputs } = validateStructureLines(dto.lines, library);
+    return priceStructure(inputs);
   }
 
   // -- reads --------------------------------------------------------------
@@ -409,7 +313,7 @@ export class SalaryStructuresService {
     const storedLines = Array.isArray(row.lines)
       ? (row.lines as StoredLine[])
       : [];
-    const inputs: StructureLineInput[] = storedLines
+    const inputs = storedLines
       .filter((line) => typeof line?.componentId === 'string')
       .map((line) => ({
         componentId: line.componentId,
@@ -420,7 +324,16 @@ export class SalaryStructuresService {
     // Stored rows passed this evaluation at save time and lines are
     // self-contained (references resolve inside the row), so it still
     // evaluates; a failure degrades the display instead of failing the read.
-    const evaluation = evaluateStructure(inputs);
+    // The per-line amounts are the draft preview's own figures.
+    const preview = previewStructure(inputs);
+    const computedById = new Map<string, string>(
+      preview.ok
+        ? preview.preview.lines.map((line) => [
+            line.componentId,
+            line.computedAmount,
+          ])
+        : [],
+    );
 
     const lines: SalaryStructureLineView[] = storedLines.map((line) => {
       const view: SalaryStructureLineView = {
@@ -432,10 +345,8 @@ export class SalaryStructuresService {
         view.computedAmount = moneyText(Number(line.amount));
       } else {
         view.formula = line.formula;
-        if (evaluation.ok) {
-          const value = evaluation.values.get(line.componentId);
-          if (value !== undefined) view.computedAmount = moneyText(value);
-        }
+        const computed = computedById.get(line.componentId);
+        if (computed !== undefined) view.computedAmount = computed;
       }
       return view;
     });

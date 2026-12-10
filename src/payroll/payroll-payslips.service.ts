@@ -50,7 +50,7 @@ interface PayslipRequestRow {
   created_at: string;
 }
 
-const PAYSLIP_COLUMNS = [
+export const PAYSLIP_COLUMNS = [
   'id',
   'tenant_id',
   'membership_id',
@@ -71,6 +71,7 @@ const PAYSLIP_COLUMNS = [
   'ifsc_code',
   'bank_name',
   'date_of_joining',
+  'issued_on',
   'establishment_name',
   'establishment_address',
   'wage_period_start',
@@ -87,6 +88,8 @@ const PAYSLIP_COLUMNS = [
   'pf_employer',
   'esi_employee',
   'esi_employer',
+  'esi_wages',
+  'esi_exempt',
   'tds',
   'other_deductions',
   'total_deductions',

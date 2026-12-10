@@ -26,6 +26,87 @@ export class PostPayrollRunDto {
   month!: string;
 }
 
+/** The money a completed run paid, summed from the payslips it created (never
+ *  recomputed). Plain money text — digits with 2 decimals, never a float. */
+export class PayrollRunSummaryTotalsView {
+  @ApiProperty({
+    example: '245300.00',
+    description:
+      "The month's total net pay — what the employees are actually paid, and the figure the approve and lock dialogs show the owner.",
+  })
+  netPay: string;
+
+  @ApiProperty({
+    example: '289150.00',
+    description: "The month's total gross earnings across the run's payslips.",
+  })
+  grossEarnings: string;
+
+  @ApiProperty({
+    example: '43850.00',
+    description:
+      'Everything deducted from those gross earnings (PF, ESI, TDS, salary heads, recoveries) — netPay = grossEarnings − totalDeductions.',
+  })
+  totalDeductions: string;
+}
+
+/** The stored run summary (jsonb), present once a run completes. */
+export class PayrollRunSummaryView {
+  @ApiProperty({ example: '2026-10' })
+  month: string;
+
+  @ApiProperty({ example: 19 })
+  employees: number;
+
+  @ApiProperty({ example: 19, description: 'The payslips this run wrote.' })
+  payslips: number;
+
+  @ApiProperty({
+    type: PayrollRunSummaryTotalsView,
+    nullable: true,
+    description:
+      'The money this run paid. An all-skipped run reports 0.00 totals (it paid nothing); null only for a run stored before totals were recorded.',
+  })
+  totals: PayrollRunSummaryTotalsView | null;
+
+  @ApiProperty({
+    type: Object,
+    isArray: true,
+    description:
+      'The employees the run left out: { employee, userId?, reason, detail }.',
+  })
+  skips: Record<string, unknown>[];
+
+  @ApiProperty({ type: [String] })
+  warnings: string[];
+
+  @ApiProperty({
+    type: Object,
+    description: 'Extra payments: staged, applied and the orphaned lines.',
+  })
+  offCycle: Record<string, unknown>;
+
+  @ApiProperty({
+    type: Object,
+    description: 'Recovery balances before/after the run and what it raised.',
+  })
+  recovery: Record<string, unknown>;
+
+  @ApiProperty({
+    example: 'fixed-26',
+    description: 'The divisor the run used (fixed-26, fixed-30 or calendar).',
+  })
+  divisor: string;
+
+  @ApiProperty({
+    enum: ['no_employees'],
+    required: false,
+    description:
+      'Only the zero-employee completion carries this marker; absent otherwise.',
+  })
+  status?: 'no_employees';
+}
+
 export class PayrollRunView {
   @ApiProperty({ example: '9f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d' })
   id: string;
@@ -40,10 +121,12 @@ export class PayrollRunView {
   status: string;
 
   @ApiProperty({
+    type: PayrollRunSummaryView,
     nullable: true,
-    description: 'Present once completed: skips, warnings, recovery balances.',
+    description:
+      'Present once completed: the money totals, skips, warnings, recovery balances.',
   })
-  summary: Record<string, unknown> | null;
+  summary: PayrollRunSummaryView | null;
 
   @ApiProperty({
     nullable: true,
@@ -123,6 +206,39 @@ export class PutPayrollRunOverrideDto {
   })
   @IsBoolean({ message: 'acknowledgedLiability must be true' })
   acknowledgedLiability!: boolean;
+}
+
+export class PayrollRunOverrideRowView {
+  @ApiProperty({
+    example: '37cd7175-24a2-4775-82d7-264f868dff28',
+    nullable: true,
+    description:
+      'The employee behind the override; null once their membership has gone.',
+  })
+  userId: string | null;
+
+  @ApiProperty({ example: 'Asha Verma' })
+  employeeName: string;
+
+  @ApiProperty({ example: 'EMP-101', nullable: true })
+  employeeCode: string | null;
+
+  @ApiProperty({ enum: ['pf_employee', 'esi_employee', 'tds'] })
+  field: string;
+
+  @ApiProperty({ example: '12000.00' })
+  amount: string;
+
+  @ApiProperty({ example: '2026-11-18T10:00:00.000Z' })
+  updatedAt: string;
+}
+
+export class PayrollRunOverrideListView {
+  @ApiProperty({ example: '2026-11' })
+  month: string;
+
+  @ApiProperty({ type: [PayrollRunOverrideRowView] })
+  overrides: PayrollRunOverrideRowView[];
 }
 
 export class PayrollRunOverrideView {

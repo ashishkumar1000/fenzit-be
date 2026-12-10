@@ -46,13 +46,16 @@ export class PayrollEsiMcExportService {
     month: string,
   ): Promise<SlipRow[]> {
     const out: SlipRow[] = [];
-    for (let from = 0; ; from += PAGE) {
+    for (let from = 0; ;) {
       const { data, error } = await admin
         .from('payroll_payslips')
         .select('membership_id, employee_name, paid_days, esi_wages')
         .eq('tenant_id', tenantId)
         .eq('salary_period', month)
+        // slip_number has no unique index, so it needs a tie-break to keep
+        // paging stable.
         .order('slip_number', { ascending: true })
+        .order('id', { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) {
         this.logger.error('Failed to read payslips for the ESIC export:', {
@@ -62,6 +65,12 @@ export class PayrollEsiMcExportService {
       }
       const page = (data ?? []) as unknown as SlipRow[];
       out.push(...page);
+      // Advance by what came back, never by PAGE. Stepping by PAGE under a
+      // server cap below PAGE would skip the rows in the gap, and the file
+      // must hold the whole month.
+      from += page.length;
+      // A short page is the last page: the salary export's count check is what
+      // catches a server cap, so this needs no extra empty round trip.
       if (page.length < PAGE) return out;
     }
   }
@@ -75,7 +84,7 @@ export class PayrollEsiMcExportService {
     const slips = await this.readSlips(admin, tenantId, month);
     if (slips.length === 0) {
       throw new NotFoundException({
-        code: ErrorCode.RESOURCE_NOT_FOUND,
+        error_code: ErrorCode.RESOURCE_NOT_FOUND,
         message: `No payslips exist for ${month} — run payroll for ${month} first`,
       });
     }

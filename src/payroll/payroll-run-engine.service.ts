@@ -16,7 +16,7 @@ import { pfWageCeiling } from './statutory';
 import { hasEsiNumber } from './esi-exclusion.service';
 import { esiForMember, loadEsiRunData } from './esi-run';
 import { evaluateStructure, moneyText, roundMoney } from './formula';
-import type { StoredLine } from './salary-structures.service';
+import type { StoredLine } from './structure-lines';
 import { computeDayStatus } from '../common/day-status/day-status.model';
 import { readDayStatusGrid } from '../common/day-status/grid-reader';
 import {
@@ -28,6 +28,7 @@ import { assembleLop } from './run-lop';
 import {
   earnedLine,
   monthsEmployedInFy,
+  payslipTotals,
   tdsProjection,
   type DeductionLine,
 } from './run-math';
@@ -871,6 +872,7 @@ export class PayrollRunEngineService {
           divisor: divisorConvention,
           employees: 0,
           payslips: 0,
+          totals: payslipTotals([]),
           skips: [],
           warnings: [],
           offCycle: {
@@ -1527,6 +1529,9 @@ export class PayrollRunEngineService {
         month,
         employees: population.length,
         payslips: payslips.length,
+        // The money the owner approves and locks: summed from the payslip
+        // rows this run created, never recomputed from structures.
+        totals: payslipTotals(payslips),
         skips,
         warnings,
         offCycle: {

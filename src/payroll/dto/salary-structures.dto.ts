@@ -84,6 +84,66 @@ export class PutSalaryStructureDto {
   lines!: unknown[];
 }
 
+/**
+ * The draft preview's request: the same `lines` the save carries, and nothing
+ * else. No date is needed — the preview answers "what does this combination
+ * pay per month", not when it starts; the editor already carries the date.
+ */
+export class PreviewSalaryStructureDto {
+  @ApiProperty({
+    example: [
+      {
+        componentId: '8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d',
+        amount: '20000.00',
+      },
+      {
+        componentId: '0d9e4d0e-7a31-4c02-9b8e-5e2a1f6b7c8d',
+        formula: {
+          kind: 'percent-of',
+          percent: 40,
+          of: {
+            kind: 'component',
+            componentId: '8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d',
+          },
+        },
+      },
+    ],
+    description:
+      'Exactly what the save would carry: one line per component, an exact-decimal amount string ("20000.00") or a formula AST. Every referenced component must have a line, and every line must belong to this company.',
+  })
+  @IsArray({ message: 'lines must be an array of component lines' })
+  lines!: unknown[];
+}
+
+/** One draft line's contribution to the monthly gross. */
+export class SalaryStructurePreviewLineView {
+  @ApiProperty({ example: '8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d' })
+  componentId: string;
+
+  @ApiProperty({ example: 'Basic salary' })
+  componentName: string;
+
+  @ApiProperty({
+    example: '20000.00',
+    description:
+      'The amount this line adds to the monthly gross, rounded half-up to paise exactly as the saved revision computes it — so a blank or unexpected line is visible before saving.',
+  })
+  computedAmount: string;
+}
+
+/** A draft structure's monthly gross and per-line amounts. */
+export class SalaryStructurePreviewView {
+  @ApiProperty({
+    example: '28000.00',
+    description:
+      'The monthly gross these lines add up to, on the saved revision’s own terms: the unrounded evaluated values summed, then rounded once — the same figure the revision report prints after saving. A full month’s payslip can differ by one paisa on a structure with fractional percentage lines: the run rounds each line before adding.',
+  })
+  monthlyGross: string;
+
+  @ApiProperty({ type: [SalaryStructurePreviewLineView] })
+  lines: SalaryStructurePreviewLineView[];
+}
+
 /** A stored line as the API answers it (computed amounts included). */
 export class SalaryStructureLineView {
   @ApiProperty({ example: '8f6ad6cd-0f2e-4d9a-9c6d-6f0d1a2b3c4d' })

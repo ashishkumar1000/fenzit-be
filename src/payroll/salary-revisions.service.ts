@@ -7,13 +7,9 @@ import {
   validationError,
 } from './payroll.helpers';
 import { isMonthKey } from './effective-dating';
-import {
-  evaluateStructure,
-  moneyText,
-  type StructureLineInput,
-} from './formula';
+import type { StructureLineInput } from './formula';
+import { previewStructure, type StoredLine } from './structure-lines';
 import { PayrollClock } from './payroll-clock.service';
-import type { StoredLine } from './salary-structures.service';
 import {
   SalaryRevisionReportRow,
   SalaryRevisionReportView,
@@ -204,7 +200,9 @@ export class SalaryRevisionsService {
   }
 
   /** The revision's monthly gross: the sum of its computed lines, or null
-   *  when a line no longer resolves to a number. */
+   *  when a line no longer resolves to a number. The arithmetic is
+   *  `previewStructure` — the editor's draft preview prints the same figure,
+   *  so a preview and this report can never disagree by a paisa. */
   private grossOf(
     lines: unknown,
     nameById: Map<string, string>,
@@ -215,23 +213,13 @@ export class SalaryRevisionsService {
       .map((line) => ({
         componentId: line.componentId,
         name: nameById.get(line.componentId) ?? line.componentId,
+        // A null amount is a line the read could not resolve, not ₹0.00 —
+        // previewStructure refuses it rather than counting it as zero.
         amount:
           typeof line.amount === 'string' ? Number(line.amount) : undefined,
         formula: line.formula,
       }));
-    const evaluation = evaluateStructure(inputs);
-    if (!evaluation.ok) return null;
-    let total = 0;
-    for (const line of stored) {
-      if (typeof line?.componentId !== 'string') continue;
-      // A null amount is a line the read could not resolve, not ₹0.00.
-      const value =
-        typeof line.amount === 'string'
-          ? Number(line.amount)
-          : evaluation.values.get(line.componentId);
-      if (value === undefined || !Number.isFinite(value)) return null;
-      total += value;
-    }
-    return moneyText(total);
+    const result = previewStructure(inputs);
+    return result.ok ? result.preview.monthlyGross : null;
   }
 }

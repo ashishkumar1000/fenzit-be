@@ -6,8 +6,10 @@ import {
   Param,
   Post,
   Query,
+  Res,
   UseInterceptors,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -19,6 +21,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { IdempotencyInterceptor } from '../common/interceptors/idempotency.interceptor';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { PayrollPayslipsService } from './payroll-payslips.service';
+import { PayrollSalaryExportService } from './salary-export.service';
 import { AppModulesService } from '../app-modules/app-modules.service';
 
 /**
@@ -37,6 +40,7 @@ import { AppModulesService } from '../app-modules/app-modules.service';
 export class PayrollPayslipsController {
   constructor(
     private readonly payslipsService: PayrollPayslipsService,
+    private readonly salaryExportService: PayrollSalaryExportService,
     private readonly appModules: AppModulesService,
   ) {}
 
@@ -55,6 +59,30 @@ export class PayrollPayslipsController {
   @ApiResponse({ status: 403, description: 'Not a company admin' })
   adminList(@CurrentUser() user: RequestUser, @Query('month') month: string) {
     return this.payslipsService.adminList(user, month);
+  }
+
+  @Get('payslips/export')
+  @Can('payroll.config')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Download the month's salary data as an Excel workbook (.xlsx) built from the payslip snapshots: a summary, every stored slip field, the earning and deduction lines, leave balances, and the employees the run left out with its messages.",
+  })
+  @ApiResponse({ status: 200, description: 'The .xlsx file (binary)' })
+  @ApiResponse({ status: 404, description: 'No payslips for that month' })
+  @ApiResponse({ status: 422, description: 'month must be YYYY-MM' })
+  @ApiResponse({ status: 403, description: 'Not a company admin' })
+  async export(
+    @CurrentUser() user: RequestUser,
+    @Query('month') month: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const out = await this.salaryExportService.build(user, month);
+    reply
+      .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('content-disposition', `attachment; filename="${out.filename}"`)
+      .header('cache-control', 'no-store')
+      .send(out.file);
   }
 
   @Get('payslips/me')

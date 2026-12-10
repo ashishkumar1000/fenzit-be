@@ -27,6 +27,7 @@ import { PayrollEsiConfigService } from './esi-config.service';
 import { PayrollEsiExclusionService } from './esi-exclusion.service';
 import { PayrollPayslipsController } from './payroll-payslips.controller';
 import { PayrollPayslipsService } from './payroll-payslips.service';
+import { PayrollSalaryExportService } from './salary-export.service';
 import { PayrollOffCycleController } from './payroll-offcycle.controller';
 import { PayrollOffCycleService } from './payroll-offcycle.service';
 import { PayrollOffCycleCancelService } from './offcycle-cancel.service';
@@ -86,6 +87,7 @@ import { SalaryRevisionsService } from './salary-revisions.service';
     PayrollApproveService,
     PayrollAuditService,
     PayrollPayslipsService,
+    PayrollSalaryExportService,
     PayrollOffCycleService,
     PayrollOffCycleUpdateService,
     PayrollOffCycleCancelService,

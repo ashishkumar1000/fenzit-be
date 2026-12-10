@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { resolveEffective } from './effective-dating';
 import { evaluateStructure, roundMoney } from './formula';
-import type { StoredLine } from './salary-structures.service';
+import type { StoredLine } from './structure-lines';
 
 /** The effective salary structure's monthly total for a month, in integer
  *  paise: the sum of roundMoney(value) per line, which is what the run's gross

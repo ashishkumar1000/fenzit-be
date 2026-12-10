@@ -19,7 +19,7 @@ const run = (id: string, month: string) => ({
   id,
   month,
   status: 'completed',
-  summary: null,
+  summary: null as Record<string, unknown> | null,
   error_message: null,
   started_at: null,
   finished_at: null,
@@ -126,5 +126,76 @@ describe('PayrollRunService.status — monthLocked', () => {
   it('fails when the locks read fails', async () => {
     const t = build([run('a', '2026-11')], [], { message: 'boom' });
     await expect(t.service.status(user, 'a')).rejects.toBeDefined();
+  });
+});
+
+/** The owner approves and locks real money: the run the console reads must
+ *  carry the month's totals, and an in-flight run must carry none. */
+describe('PayrollRunService.list — the money the owner is approving', () => {
+  const totals = {
+    netPay: '245300.00',
+    grossEarnings: '289150.00',
+    totalDeductions: '43850.00',
+  };
+  const completed = {
+    ...run('a', '2026-11'),
+    summary: {
+      month: '2026-11',
+      employees: 19,
+      payslips: 19,
+      totals,
+      skips: [],
+      warnings: [],
+      offCycle: { staged: 0, applied: 0, orphaned: [] },
+      recovery: {
+        outstandingBefore: '0.00',
+        outstandingAfter: '0.00',
+        raisedThisRun: '0.00',
+      },
+      divisor: 'fixed-26',
+    },
+  };
+
+  it('hands the completed run’s totals to the console untouched', async () => {
+    const t = build([completed], []);
+    const [view] = await t.service.list(user);
+    expect(view.summary?.totals).toEqual(totals);
+  });
+
+  it('an in-flight run has no summary yet, so no totals to show', async () => {
+    const t = build(
+      [{ ...run('a', '2026-11'), status: 'running', summary: null }],
+      [],
+    );
+    const [view] = await t.service.list(user);
+    expect(view.status).toBe('running');
+    expect(view.summary).toBeNull();
+  });
+
+  it('an all-skipped run shows 0.00 totals — a completed run that paid nothing', async () => {
+    const t = build(
+      [
+        {
+          ...run('a', '2026-11'),
+          summary: {
+            ...completed.summary,
+            employees: 4,
+            payslips: 0,
+            totals: {
+              netPay: '0.00',
+              grossEarnings: '0.00',
+              totalDeductions: '0.00',
+            },
+          },
+        },
+      ],
+      [],
+    );
+    const [view] = await t.service.list(user);
+    expect(view.summary?.totals).toEqual({
+      netPay: '0.00',
+      grossEarnings: '0.00',
+      totalDeductions: '0.00',
+    });
   });
 });

@@ -3,7 +3,7 @@ import { SupabaseClientFactory } from '../common/factories/supabase-client.facto
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { SalaryStructuresService } from './salary-structures.service';
-import { StoredLine } from './salary-structures.service';
+import type { StoredLine } from './structure-lines';
 
 // The 28-20 write guard has its own coverage; these specs pin the old behaviour.
 jest.mock('../members/write-guard', () => ({
