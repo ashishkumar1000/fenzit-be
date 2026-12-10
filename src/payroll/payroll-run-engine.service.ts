@@ -1057,7 +1057,14 @@ export class PayrollRunEngineService {
       detail: string,
     ): void => {
       skipReasonByMembership.set(member.id, reason);
-      skips.push({ employee: member.employee_name, reason, detail });
+      skips.push({
+        employee: member.employee_name,
+        reason,
+        detail,
+        // The stable owner of the skip: the web links the owner straight to
+        // this person's record instead of guessing by display name.
+        userId: member.user_id,
+      });
     };
 
     for (const member of population) {
