@@ -1353,6 +1353,30 @@ describe('Leave journey (17-1..17-4, real DB)', () => {
     ]);
   });
 
+  it('probe 35: the notifications read index exists in the shape the plan depends on', async () => {
+    // 20261211000003 is applied manually (nothing in the jest path runs
+    // migrations), and its inline `do $$` block only refuses to run against a
+    // same-named index of a different shape — it never checks the result it
+    // creates. This pin is the verification half of that pairing: the composite
+    // must carry exactly the columns and direction the inbox ORDER BY needs
+    // (tenant_id, user_id, created_at DESC, id DESC), and the single-column
+    // index it replaced must be gone, or the read falls back to Bitmap + Sort.
+    const idx = await pool.query(
+      `select indexname, indexdef from pg_indexes
+       where schemaname = 'public' and tablename = 'notifications'
+         and indexname in (
+           'idx_notifications_tenant_user_created',
+           'idx_notifications_tenant_id'
+         )`,
+    );
+    expect(idx.rows.map((r) => r.indexname)).toEqual([
+      'idx_notifications_tenant_user_created',
+    ]);
+    expect(idx.rows[0].indexdef).toContain(
+      '(tenant_id, user_id, created_at DESC, id DESC)',
+    );
+  });
+
   it('probe 30: the approval note rides the real notification payload beside workingDays', async () => {
     const request = await leave.applyForSelf(
       techUser(TECH_MAIN) as never,
