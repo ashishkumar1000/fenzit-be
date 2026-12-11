@@ -108,11 +108,12 @@ export class PayrollLockService {
       }
 
       const confirmation = {
-        statement: `${monthLabel(month)}'s payroll is now final — its payslips, deductions and attendance can no longer change`,
+        statement:
+          'You cannot make any changes to salary, deductions or attendance for this month.',
         permanence:
-          'A lock cannot be undone — there is no unlock. Re-running the month and editing its payslips are refused from now on.',
+          'Once the month is locked, it cannot be opened again. You cannot run the salary again or change any payslip.',
         remedy:
-          "If something is missing after the lock, add it as an extra payment in the next salary month — a locked month cannot take new extra payments, and that month's run will pay it.",
+          "If anything is missed, you can add it to the next month's salary. It will be paid along with the next month's salary.",
         // Always empty since 28-11: the lock refuses while a line is staged.
         // Kept so older consoles that read the key do not break.
         stagedOffCycleLines: [],

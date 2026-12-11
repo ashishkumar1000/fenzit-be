@@ -1,4 +1,6 @@
 import { HttpException } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SupabaseClientFactory } from '../common/factories/supabase-client.factory';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import { RequestUser } from '../common/interfaces/request-user.interface';
@@ -17,6 +19,17 @@ type RunRow = {
   status: string;
   divisor: string | null;
   approved_at?: string | null;
+};
+
+/** The locked-month receipt the owner reads: one copy for the lock's own test
+ *  and the pin against the backfill migration's SQL. */
+const RECEIPT_COPY = {
+  statement:
+    'You cannot make any changes to salary, deductions or attendance for this month.',
+  permanence:
+    'Once the month is locked, it cannot be opened again. You cannot run the salary again or change any payslip.',
+  remedy:
+    "If anything is missed, you can add it to the next month's salary. It will be paid along with the next month's salary.",
 };
 
 function build(
@@ -247,20 +260,36 @@ describe('PayrollLockService — owner-only (28-4)', () => {
     ).toBe(false);
   });
 
-  it('stores an empty staged list and the extra-payment remedy on a successful lock', async () => {
+  it('stores an empty staged list and the next-month remedy on a successful lock', async () => {
     const t = build();
     await t.service.lock(ownerAdmin, '2026-10');
     const insert = t.txQueries.find((q) =>
       String(q[0]).includes('insert into public.payroll_month_locks'),
     );
-    const confirmation = JSON.parse(String(insert?.[1]?.[3])) as {
-      stagedOffCycleLines?: unknown;
-      remedy?: unknown;
-    };
-    expect(confirmation.stagedOffCycleLines).toEqual([]);
-    expect(String(confirmation.remedy)).toContain(
-      'extra payment in the next salary month',
+    // The receipt the owner reads is this exact copy — a drift here changes
+    // what a permanently locked month tells them.
+    expect(JSON.parse(String(insert?.[1]?.[3]))).toEqual({
+      ...RECEIPT_COPY,
+      stagedOffCycleLines: [],
+    });
+  });
+
+  // The migration rewrites the copy stored on earlier locks and holds its own
+  // SQL copy of the same sentences. This pins the two together: a one-word
+  // drift would make months locked before and after the deploy read
+  // differently while every other test stays green.
+  it('the receipt backfill migration carries the same copy the lock writes', () => {
+    const sql = readFileSync(
+      resolve(
+        __dirname,
+        '../../supabase/migrations/20261211000001_payroll_lock_receipt_copy.sql',
+      ),
+      'utf8',
     );
+    for (const sentence of Object.values(RECEIPT_COPY)) {
+      // SQL doubles the apostrophe; compare the same quote shape.
+      expect(sql).toContain(sentence.replace(/'/g, "''"));
+    }
   });
 
   it('takes the exclusive advisory key as the first statement', async () => {

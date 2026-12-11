@@ -104,7 +104,7 @@ export class PayrollConfigController {
   @ApiOkResponse({
     type: LockView,
     description:
-      'The lock, with the confirmation copy the admin accepted (permanence and the extra-payment remedy; the staged list is always empty)',
+      'The lock, with the confirmation copy the admin accepted (the month-relative permanence statement and the next-month remedy; the staged list is always empty)',
   })
   @ApiResponse({
     status: 409,

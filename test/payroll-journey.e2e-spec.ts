@@ -4121,12 +4121,14 @@ describe('Payroll journey (real DB, real routes)', () => {
       };
       expect(lockBody.month).toBe('2026-10');
       expect(lockBody.lockedBy).toBe(owner);
-      expect(String(lockBody.confirmation['statement'])).toContain('2026-10');
+      expect(String(lockBody.confirmation['statement'])).toContain(
+        'cannot make any changes',
+      );
       expect(String(lockBody.confirmation['permanence'])).toContain(
-        'cannot be undone',
+        'cannot be opened again',
       );
       expect(String(lockBody.confirmation['remedy'])).toContain(
-        'extra payment',
+        "next month's salary",
       );
       // 23-9: the confirmation LISTS the month's staged lines — by lock
       // time this block consumed them all, so the list is empty.

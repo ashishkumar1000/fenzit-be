@@ -15,7 +15,7 @@ export class LockView {
 
   @ApiProperty({
     description:
-      'The confirmation the admin accepted: the permanence statement and the extra-payment remedy (the staged list is always empty — the lock refuses while a line is staged).',
+      'The confirmation the admin accepted: the month-relative permanence statement and the next-month remedy — render it beside `month`, the copy names no month itself (the staged list is always empty — the lock refuses while a line is staged).',
   })
   confirmation: Record<string, unknown>;
 }
