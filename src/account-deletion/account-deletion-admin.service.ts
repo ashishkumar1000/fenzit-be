@@ -57,7 +57,7 @@ export class AccountDeletionAdminService {
     const { data, error } = await admin
       .from('account_deletion_requests')
       .select(
-        'id, status, source, created_at, reviewed_at, users!inner(id, name, country_code, phone_number)',
+        'id, status, source, created_at, reviewed_at, users!account_deletion_requests_user_id_fkey!inner(id, name, country_code, phone_number)',
       )
       .eq('status', status)
       .order('created_at', { ascending: true })
