@@ -1,5 +1,5 @@
 import type { TableLayout } from 'pdfmake/interfaces';
-import { brand, TABLE, FONT_FAMILY } from './brand-theme';
+import { brand, gray, TABLE, FONT_FAMILY } from './brand-theme';
 import { FONT_SEMIBOLD } from './brand-assets';
 import {
   sectionTitle,
@@ -151,5 +151,6 @@ describe('sections — flagList', () => {
     expect(long.hLineWidth(2)).toBe(0.5);
     expect(long.hLineWidth(5)).toBe(0.5);
     expect(long.hLineWidth(6)).toBe(0); // nothing after the last row
+    expect(long.hLineColor(2)).toEqual(gray[200]);
   });
 });

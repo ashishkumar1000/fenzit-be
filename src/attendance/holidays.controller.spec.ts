@@ -2,6 +2,10 @@ import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
 import { HolidaysController } from './holidays.controller';
 import { HolidaysService } from './holidays.service';
+import {
+  HOLIDAY_TEMPLATE_FILENAME,
+  HOLIDAY_TEMPLATE_MIME,
+} from './holidays-bulk';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
 import { CAN_KEY } from '../common/decorators/can.decorator';
@@ -99,6 +103,81 @@ describe('HolidaysController (story 15-5; console redesign 2026-11-26)', () => {
         controller.removeHoliday(user, HOLIDAY_ID),
       ).resolves.toBeUndefined();
       expect(removeHoliday).toHaveBeenCalledWith(user, HOLIDAY_ID);
+    });
+  });
+
+  describe('bulk template download and bulk upload guards', () => {
+    it('downloadBulkTemplate streams the generated workbook with its headers', async () => {
+      const file = Buffer.from('xlsx-bytes');
+      const buildBulkTemplate = jest.fn().mockResolvedValue(file);
+      const controller = controllerWith({ buildBulkTemplate });
+      const reply = {
+        type: jest.fn(),
+        header: jest.fn(),
+        send: jest.fn(),
+      };
+      reply.type.mockReturnValue(reply);
+      reply.header.mockReturnValue(reply);
+      reply.send.mockReturnValue(reply);
+
+      await controller.downloadBulkTemplate(user, reply as never);
+
+      expect(buildBulkTemplate).toHaveBeenCalledWith(user);
+      expect(reply.type).toHaveBeenCalledWith(HOLIDAY_TEMPLATE_MIME);
+      expect(reply.header).toHaveBeenCalledWith(
+        'content-disposition',
+        `attachment; filename="${HOLIDAY_TEMPLATE_FILENAME}"`,
+      );
+      expect(reply.send).toHaveBeenCalledWith(file);
+    });
+
+    it.each([
+      ['a parsed JSON object', { rows: [] }],
+      ['a string', 'not-a-buffer'],
+      ['undefined', undefined],
+    ])(
+      'bulkCreateHolidays rejects %s body with 400 before the service',
+      (_label, body) => {
+        const bulkCreateHolidays = jest.fn();
+        const controller = controllerWith({ bulkCreateHolidays });
+
+        let thrown: unknown;
+        try {
+          controller.bulkCreateHolidays(user, { body } as never);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toBeInstanceOf(BadRequestException);
+        expect((thrown as BadRequestException).getResponse()).toEqual({
+          error_code: 'VALIDATION_ERROR',
+          message: 'Upload the filled .xlsx sheet to add holidays.',
+        });
+        expect(bulkCreateHolidays).not.toHaveBeenCalled();
+      },
+    );
+
+    it('bulkCreateHolidays rejects an empty buffer before the service', () => {
+      const bulkCreateHolidays = jest.fn();
+      const controller = controllerWith({ bulkCreateHolidays });
+
+      expect(() =>
+        controller.bulkCreateHolidays(user, {
+          body: Buffer.alloc(0),
+        } as never),
+      ).toThrow(BadRequestException);
+      expect(bulkCreateHolidays).not.toHaveBeenCalled();
+    });
+
+    it('bulkCreateHolidays delegates a non-empty buffer to the service', async () => {
+      const result = { created: 1, updated: 0, skipped: 0 };
+      const bulkCreateHolidays = jest.fn().mockResolvedValue(result);
+      const controller = controllerWith({ bulkCreateHolidays });
+      const file = Buffer.from('xlsx');
+
+      await expect(
+        controller.bulkCreateHolidays(user, { body: file } as never),
+      ).resolves.toBe(result);
+      expect(bulkCreateHolidays).toHaveBeenCalledWith(user, file);
     });
   });
 

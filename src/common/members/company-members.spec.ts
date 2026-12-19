@@ -1,5 +1,8 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { listCompanyMembers } from './company-members';
+import {
+  listCompanyMembers,
+  readCreateJobsByMembership,
+} from './company-members';
 
 /**
  * A chainable stand-in for the Supabase query builder. Every filter is
@@ -193,5 +196,50 @@ describe('listCompanyMembers', () => {
     const dbError = { code: '57P01', message: 'connection lost' };
     const { admin } = stub({ data: null, error: dbError });
     await expect(listCompanyMembers(admin, 'tenant-A')).rejects.toBe(dbError);
+  });
+});
+
+describe('readCreateJobsByMembership', () => {
+  it('maps each membership to its resolved create_jobs flag, scoped to the tenant and module', async () => {
+    const { admin, calls, from } = stub({
+      data: [
+        { membership_id: 'm-1', enabled: true },
+        { membership_id: 'm-2', enabled: false },
+      ],
+      error: null,
+    });
+
+    const map = await readCreateJobsByMembership(admin, 'tenant-A', [
+      'm-1',
+      'm-2',
+    ]);
+
+    expect(map).toEqual(
+      new Map([
+        ['m-1', true],
+        ['m-2', false],
+      ]),
+    );
+    expect(from).toHaveBeenCalledWith('effective_app_modules_v');
+    expect(calls).toContainEqual(['select', ['membership_id, enabled']]);
+    expect(calls).toContainEqual(['eq', ['tenant_id', 'tenant-A']]);
+    expect(calls).toContainEqual(['eq', ['module_key', 'create_jobs']]);
+    expect(calls).toContainEqual(['in', ['membership_id', ['m-1', 'm-2']]]);
+  });
+
+  it('returns an empty map without querying when there are no memberships', async () => {
+    const { admin, from } = stub({ data: [], error: null });
+    await expect(
+      readCreateJobsByMembership(admin, 'tenant-A', []),
+    ).resolves.toEqual(new Map());
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('throws a database error instead of silently hiding job-create permission', async () => {
+    const dbError = { code: '08006', message: 'connection dropped' };
+    const { admin } = stub({ data: null, error: dbError });
+    await expect(
+      readCreateJobsByMembership(admin, 'tenant-A', ['m-1']),
+    ).rejects.toBe(dbError);
   });
 });

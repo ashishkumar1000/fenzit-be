@@ -73,3 +73,68 @@ describe('CompanyController', () => {
     },
   );
 });
+
+describe('CompanyController — handler delegation', () => {
+  const user = {
+    userId: 'owner-uuid',
+    tenantId: 'tenant-uuid',
+  } as never;
+
+  function build() {
+    const companyService = {
+      updateCompany: jest.fn().mockResolvedValue({ companyName: 'Acme' }),
+      listBusinessTypes: jest.fn().mockResolvedValue({ businessTypes: [] }),
+    };
+    const companyLogoService = {
+      requestUpload: jest.fn().mockResolvedValue({ uploadUrl: 'u' }),
+      confirmUpload: jest.fn().mockResolvedValue({ companyName: 'Acme' }),
+      remove: jest.fn().mockResolvedValue({ companyName: 'Acme' }),
+    };
+    return {
+      controller: new CompanyController(
+        companyService as never,
+        companyLogoService as never,
+      ),
+      businessTypes: new BusinessTypesController(companyService as never),
+      companyService,
+      companyLogoService,
+    };
+  }
+
+  it('updateCompany delegates the caller and dto', async () => {
+    const { controller, companyService } = build();
+    const dto = { companyName: 'Acme' };
+    await controller.updateCompany(user, dto as never);
+    expect(companyService.updateCompany).toHaveBeenCalledWith(user, dto);
+  });
+
+  it('requestLogoUpload delegates the caller and dto', async () => {
+    const { controller, companyLogoService } = build();
+    const dto = { mimeType: 'image/png', sizeBytes: 10 };
+    await controller.requestLogoUpload(user, dto as never);
+    expect(companyLogoService.requestUpload).toHaveBeenCalledWith(user, dto);
+  });
+
+  it('confirmLogo delegates the caller and the uploaded key', async () => {
+    const { controller, companyLogoService } = build();
+    await controller.confirmLogo(user, { key: 'logos/t/a.png' } as never);
+    expect(companyLogoService.confirmUpload).toHaveBeenCalledWith(
+      user,
+      'logos/t/a.png',
+    );
+  });
+
+  it('removeLogo delegates the caller', async () => {
+    const { controller, companyLogoService } = build();
+    await controller.removeLogo(user);
+    expect(companyLogoService.remove).toHaveBeenCalledWith(user);
+  });
+
+  it('listBusinessTypes delegates to the company service', async () => {
+    const { businessTypes, companyService } = build();
+    await expect(businessTypes.listBusinessTypes()).resolves.toEqual({
+      businessTypes: [],
+    });
+    expect(companyService.listBusinessTypes).toHaveBeenCalledWith();
+  });
+});

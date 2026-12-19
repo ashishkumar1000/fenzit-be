@@ -149,3 +149,41 @@ describe('PlacesController GET /places/geocode (QA)', () => {
     });
   });
 });
+
+describe('PlacesController — autosuggest/resolve/reverse delegation', () => {
+  const user = userWith(Role.COMPANY_ADMIN);
+
+  it('autosuggest passes the caller, q and sessionToken', async () => {
+    const autosuggest = jest.fn().mockResolvedValue({ suggestions: [] });
+    const controller = new PlacesController({
+      autosuggest,
+    } as unknown as PlacesService);
+    await controller.autosuggest(user, {
+      q: 'MG Road',
+      sessionToken: 'session-1',
+    } as never);
+    expect(autosuggest).toHaveBeenCalledWith(user, 'MG Road', 'session-1');
+  });
+
+  it('resolve passes the caller, placeId and sessionToken', async () => {
+    const resolve = jest.fn().mockResolvedValue({ placeId: 'p1' });
+    const controller = new PlacesController({
+      resolve,
+    } as unknown as PlacesService);
+    await controller.resolve(
+      user,
+      { placeId: 'p1' } as never,
+      { sessionToken: 'session-1' } as never,
+    );
+    expect(resolve).toHaveBeenCalledWith(user, 'p1', 'session-1');
+  });
+
+  it('reverse passes the caller and the parsed coordinates', async () => {
+    const reverse = jest.fn().mockResolvedValue({ formattedAddress: null });
+    const controller = new PlacesController({
+      reverse,
+    } as unknown as PlacesService);
+    await controller.reverse(user, { lat: 19.13, lng: 72.82 } as never);
+    expect(reverse).toHaveBeenCalledWith(user, 19.13, 72.82);
+  });
+});

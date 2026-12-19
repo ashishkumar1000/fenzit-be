@@ -15,17 +15,22 @@ const line = { id: 'line-1' };
 const batch = { lines: [line] };
 
 function controller() {
-  const single = { create: jest.fn().mockResolvedValue(line) };
+  const single = {
+    create: jest.fn().mockResolvedValue(line),
+    list: jest.fn().mockResolvedValue([line]),
+  };
+  const update = { update: jest.fn().mockResolvedValue(line) };
+  const cancel = { remove: jest.fn().mockResolvedValue(undefined) };
   const repeat = { create: jest.fn().mockResolvedValue(batch) };
   const repeatCancel = { cancelGroup: jest.fn().mockResolvedValue(undefined) };
   const c = new PayrollOffCycleController(
     single as unknown as PayrollOffCycleService,
-    {} as PayrollOffCycleUpdateService,
-    {} as PayrollOffCycleCancelService,
+    update as unknown as PayrollOffCycleUpdateService,
+    cancel as unknown as PayrollOffCycleCancelService,
     repeat as unknown as PayrollOffCycleRepeatService,
     repeatCancel as unknown as PayrollOffCycleRepeatCancelService,
   );
-  return { c, single, repeat, repeatCancel };
+  return { c, single, update, cancel, repeat, repeatCancel };
 }
 
 const baseDto = {
@@ -74,5 +79,20 @@ describe('PayrollOffCycleController — repeat dispatch (28-10)', () => {
     );
     await c.cancelRepeatGroup(adminUser, 'group-1');
     expect(repeatCancel.cancelGroup).toHaveBeenCalledWith(adminUser, 'group-1');
+  });
+
+  it('delegates list, update and remove with their filters and ids', async () => {
+    const { c, single, update, cancel } = controller();
+    await expect(c.list(adminUser, '2026-12', 'm1')).resolves.toEqual([line]);
+    expect(single.list).toHaveBeenCalledWith(adminUser, '2026-12', 'm1');
+
+    const patch = { label: 'Renamed' };
+    await expect(c.update(adminUser, 'line-1', patch as never)).resolves.toBe(
+      line,
+    );
+    expect(update.update).toHaveBeenCalledWith(adminUser, 'line-1', patch);
+
+    await expect(c.remove(adminUser, 'line-1')).resolves.toBeUndefined();
+    expect(cancel.remove).toHaveBeenCalledWith(adminUser, 'line-1');
   });
 });

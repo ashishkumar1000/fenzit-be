@@ -1,4 +1,16 @@
-import { resolveReportWindow, isRealDate, istDateOf } from './job-report-data';
+import {
+  resolveReportWindow,
+  isRealDate,
+  istDateOf,
+  requireCompany,
+  loadMembers,
+} from './job-report-data';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+import { Role } from '../common/enums/role.enum';
+import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { pageAllRows } from './page-all-rows';
 
 describe('isRealDate', () => {
@@ -98,5 +110,129 @@ describe('pageAllRows: no silent 1000-row cut', () => {
       pageAllRows(() => Promise.resolve(pages[call++]), 10),
     ).rejects.toThrow('db timeout');
     expect(call).toBe(2);
+  });
+});
+
+describe('requireCompany', () => {
+  const base: RequestUser = {
+    userId: 'owner-uuid',
+    tenantId: 'tenant-uuid',
+    role: Role.COMPANY_ADMIN,
+    platformAdmin: false,
+    rawJwt: 'jwt',
+  };
+
+  it('returns the tenant id when the caller has a company', () => {
+    expect(requireCompany(base)).toBe('tenant-uuid');
+  });
+
+  it('refuses a caller with no company with 400 VALIDATION_ERROR', () => {
+    expect(() => requireCompany({ ...base, tenantId: null })).toThrow(
+      BadRequestException,
+    );
+  });
+});
+
+describe('loadMembers — read failures and embed shapes', () => {
+  function adminWith(options: {
+    members?: { data: unknown; error: unknown };
+    modules?: { data: unknown; error: unknown };
+  }) {
+    const from = jest.fn((table: string) => {
+      const builder: Record<string, unknown> = {};
+      for (const m of ['select', 'eq', 'in']) {
+        builder[m] = jest.fn(() => builder);
+      }
+      const result =
+        table === 'memberships'
+          ? (options.members ?? { data: [], error: null })
+          : table === 'effective_app_modules_v'
+            ? (options.modules ?? { data: [], error: null })
+            : (() => {
+                throw new Error(`unexpected table ${table}`);
+              })();
+      builder['then'] = (
+        resolve: (v: unknown) => void,
+        reject?: (e: unknown) => void,
+      ) => Promise.resolve(result).then(resolve, reject);
+      return builder;
+    });
+    return { from } as never;
+  }
+
+  it('maps a memberships read error to 500', async () => {
+    await expect(
+      loadMembers(
+        adminWith({
+          members: { data: null, error: { message: 'members down' } },
+        }),
+        'tenant-uuid',
+      ),
+    ).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
+
+  it('maps an app-module view error to 500', async () => {
+    await expect(
+      loadMembers(
+        adminWith({
+          members: {
+            data: [
+              {
+                id: 'm-1',
+                user_id: 'u-1',
+                role: 'employee',
+                status: 'active',
+                users: { name: 'Asha' },
+              },
+            ],
+            error: null,
+          },
+          modules: { data: null, error: { message: 'modules down' } },
+        }),
+        'tenant-uuid',
+      ),
+    ).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
+
+  it('handles array users embeds and null names, and only uses enabled modules', async () => {
+    const map = await loadMembers(
+      adminWith({
+        members: {
+          data: [
+            {
+              id: 'm-1',
+              user_id: 'u-1',
+              role: 'employee',
+              status: 'active',
+              users: [{ name: 'Asha' }],
+            },
+            {
+              id: 'm-2',
+              user_id: 'u-2',
+              role: 'employee',
+              status: 'removed',
+              users: null,
+            },
+          ],
+          error: null,
+        },
+        modules: {
+          data: [
+            { membership_id: 'm-1', enabled: true },
+            { membership_id: 'm-2', enabled: false },
+          ],
+          error: null,
+        },
+      }),
+      'tenant-uuid',
+    );
+    expect(map.get('u-1')).toMatchObject({
+      name: 'Asha',
+      canCreateJobs: true,
+    });
+    expect(map.get('u-2')).toMatchObject({
+      name: null,
+      canCreateJobs: false,
+    });
   });
 });

@@ -108,6 +108,16 @@ describe('outcomeToException bodies', () => {
     expect(body['retryAfterSeconds']).toBe(61);
   });
 
+  it('an unknown outcome defaults to the generic copy, CREATED status and 500 code', () => {
+    expect(
+      outcomeMessage('mystery_outcome', 'check_in', { officeName: null }),
+    ).toBe('Check-in could not be recorded');
+    expect(outcomeStatus('mystery_outcome')).toBe(HttpStatus.CREATED);
+    expect(outcomeErrorCode('mystery_outcome')).toBe(
+      ErrorCode.INTERNAL_SERVER_ERROR,
+    );
+  });
+
   it('PRD copy for low_accuracy', () => {
     expect(
       outcomeMessage('low_accuracy', 'check_in', { officeName: null }),

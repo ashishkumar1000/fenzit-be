@@ -29,6 +29,8 @@ function build(
     currentDivisor?: string;
     /** What the row already stored (the coalesce result). */
     storedFirstMonth?: string;
+    /** Make the pg transaction itself reject (connection/DB failure). */
+    txReject?: boolean;
   } = {},
 ) {
   const audits: Array<Record<string, unknown>> = [];
@@ -80,7 +82,10 @@ function build(
     }),
   };
   const pg = {
-    withTransaction: (work: (client: unknown) => Promise<unknown>) => work(tx),
+    withTransaction: (work: (client: unknown) => Promise<unknown>) =>
+      opts.txReject
+        ? Promise.reject(new Error('connection refused'))
+        : work(tx),
   } as unknown as PgPoolFactory;
   const service = new PayrollSettingsService(factory, pg);
   return { service, admin, audits, updates, tx };
@@ -183,5 +188,23 @@ describe('PayrollSettingsService', () => {
     await expect(
       service.claimFirstSalaryMonth('tenant-1', '2026-11'),
     ).resolves.toBe('2026-11');
+  });
+
+  it('a failed divisor transaction is a 500, not a silent success', async () => {
+    const { service } = build({ txReject: true });
+    await expect(service.saveDivisor(user, 'fixed-30')).rejects.toMatchObject({
+      status: 500,
+      response: { message: 'Failed to save the payroll settings' },
+    });
+  });
+
+  it('a failed first-salary-month transaction is a 500, never a false claim', async () => {
+    const { service } = build({ txReject: true });
+    await expect(
+      service.claimFirstSalaryMonth('tenant-1', '2026-11'),
+    ).rejects.toMatchObject({
+      status: 500,
+      response: { message: 'Failed to start the payroll run' },
+    });
   });
 });

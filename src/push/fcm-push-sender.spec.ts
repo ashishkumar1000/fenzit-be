@@ -218,4 +218,62 @@ describe('FcmPushSender', () => {
       });
     });
   });
+
+  describe('lazy SDK initialisation', () => {
+    it('init initialises the default app and enables the legacy HTTP transport once', async () => {
+      mockSendEach.mockResolvedValue(fcmResponses([null]));
+      const sender = new FcmPushSender();
+
+      await sender.init();
+      await sender.init();
+      await sender.sendEach([message()]);
+
+      expect(mockInitializeApp).toHaveBeenCalledWith({
+        credential: { kind: 'adc' },
+      });
+      expect(mockInitializeApp).toHaveBeenCalledTimes(1);
+      expect(mockGetMessaging).toHaveBeenCalledTimes(1);
+      expect(mockEnableLegacy).toHaveBeenCalledTimes(1);
+    });
+
+    it('reuses an existing firebase app instead of initialising a second one', async () => {
+      mockGetApps.mockReturnValue([{ name: 'existing' }]);
+      const sender = new FcmPushSender();
+
+      await sender.init();
+
+      expect(mockGetApp).toHaveBeenCalledTimes(1);
+      expect(mockInitializeApp).not.toHaveBeenCalled();
+    });
+
+    it('tolerates an SDK without enableLegacyHttpTransport', async () => {
+      mockGetMessaging.mockReturnValue({ sendEach: mockSendEach });
+      const sender = new FcmPushSender();
+
+      await expect(sender.init()).resolves.toBeUndefined();
+    });
+
+    it('init rejects when initializeApp throws, so a bad credential fails boot', async () => {
+      mockInitializeApp.mockImplementationOnce(() => {
+        throw new Error('bad credential');
+      });
+      const sender = new FcmPushSender();
+
+      await expect(sender.init()).rejects.toThrow('bad credential');
+    });
+
+    it('shares one in-flight SDK load between concurrent sends', async () => {
+      mockSendEach.mockResolvedValue(fcmResponses([null]));
+      const sender = new FcmPushSender();
+
+      await Promise.all([
+        sender.sendEach([message()]),
+        sender.sendEach([message()]),
+      ]);
+      await sender.sendEach([message()]);
+
+      expect(mockGetMessaging).toHaveBeenCalledTimes(1);
+      expect(mockSendEach).toHaveBeenCalledTimes(3);
+    });
+  });
 });

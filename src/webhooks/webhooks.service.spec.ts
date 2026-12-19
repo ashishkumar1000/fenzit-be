@@ -133,4 +133,19 @@ describe('WebhooksService', () => {
     ).resolves.toBeUndefined();
     expect(rpc).not.toHaveBeenCalled();
   });
+
+  it.each([
+    'tenant-uuid/jobs/job-uuid/photos',
+    'tenant-uuid/jobs/job-uuid/photos/',
+    'tenant-uuid/jobs/job-uuid/photos/.jpg',
+  ])(
+    'key without a parseable uploadId segment (%p) → logs warning, acks without calling RPC',
+    async (key) => {
+      const { rpc } = mockAdmin(successRpcResult);
+      await expect(
+        service.handleStorageEvent(`Bearer ${SECRET}`, { ...dto, key }),
+      ).resolves.toBeUndefined();
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
 });

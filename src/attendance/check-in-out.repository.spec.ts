@@ -1,4 +1,6 @@
 import type { PoolClient } from 'pg';
+import { HttpException } from '@nestjs/common';
+import { ErrorCode } from '../common/enums/error-code.enum';
 import {
   countCountedInWindow,
   countMonthlyMocked,
@@ -159,5 +161,27 @@ describe('check-in/out repository SQL contracts (review patches)', () => {
         blockedUntil: null,
       }),
     ).rejects.toMatchObject({ code: '22003' });
+  });
+
+  it('an insert that returns no id fails loud with the pinned 500 body', async () => {
+    const tx = txRecording();
+    (tx.query as jest.Mock).mockImplementationOnce(() => ({ rows: [] }));
+    const err = await insertAttempt(tx, {
+      tenantId: 't1',
+      employeeId: 'e1',
+      requestId: 'r1',
+      kind: 'check_in',
+      outcome: 'ok',
+      location: null,
+      blockedUntil: null,
+    }).catch((e: unknown) => e as HttpException);
+    expect(err).toBeInstanceOf(HttpException);
+    expect(err.getStatus()).toBe(500);
+    expect((err.getResponse() as { error_code: string }).error_code).toBe(
+      ErrorCode.INTERNAL_SERVER_ERROR,
+    );
+    expect((err.getResponse() as { message: string }).message).toBe(
+      'Failed to record the attempt',
+    );
   });
 });

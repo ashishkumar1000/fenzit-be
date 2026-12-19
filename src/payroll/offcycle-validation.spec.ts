@@ -5,6 +5,7 @@ import {
   assertMonthShape,
   assertMonthUnlocked,
   assertNoRunInProgress,
+  loadActiveEmployee,
 } from './offcycle-validation';
 
 const facts = (
@@ -138,5 +139,161 @@ describe('offcycle-validation — the in-transaction checks', () => {
     await expect(
       assertMonthUnlocked(tx([]), 'tenant-1', '2026-12'),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('offcycle-validation — loadActiveEmployee', () => {
+  const member = (over: Record<string, unknown> = {}) => ({
+    id: 'm1',
+    user_id: 'user-1',
+    is_owner: false,
+    status: 'active',
+    join_date: '2026-01-01',
+    exit_date: null,
+    users: { name: 'Asha' },
+    ...over,
+  });
+  type AdminOpts = {
+    membership?: { data: unknown; error: unknown };
+    structure?: { data: unknown; error: unknown };
+  };
+  function adminFor(opts: AdminOpts) {
+    const eqByTable: Record<string, Array<[string, unknown]>> = {
+      memberships: [],
+      salary_structures: [],
+    };
+    const lteCalls: Array<[string, unknown]> = [];
+    const orderCalls: Array<[string, unknown]> = [];
+    const limitCalls: number[] = [];
+    const from = jest.fn((table: string) => {
+      if (table === 'memberships') {
+        const membership = opts.membership ?? {
+          data: member(),
+          error: null,
+        };
+        const qb: Record<string, unknown> = {};
+        qb['select'] = jest.fn(() => qb);
+        qb['eq'] = jest.fn((col: string, val: unknown) => {
+          eqByTable['memberships'].push([col, val]);
+          return qb;
+        });
+        qb['maybeSingle'] = jest.fn(() => Promise.resolve(membership));
+        return qb;
+      }
+      if (table === 'salary_structures') {
+        const structure = opts.structure ?? {
+          data: [{ effective_from: '2026-01-01' }],
+          error: null,
+        };
+        const qb: Record<string, unknown> = {};
+        qb['select'] = jest.fn(() => qb);
+        qb['eq'] = jest.fn((col: string, val: unknown) => {
+          eqByTable['salary_structures'].push([col, val]);
+          return qb;
+        });
+        qb['lte'] = jest.fn((col: string, val: unknown) => {
+          lteCalls.push([col, val]);
+          return qb;
+        });
+        qb['order'] = jest.fn((col: string, order: unknown) => {
+          orderCalls.push([col, order]);
+          return qb;
+        });
+        qb['limit'] = jest.fn((n: number) => {
+          limitCalls.push(n);
+          return qb;
+        });
+        qb['then'] = (
+          resolve: (v: unknown) => unknown,
+          reject: (e: unknown) => unknown,
+        ) => Promise.resolve(structure).then(resolve, reject);
+        return qb;
+      }
+      throw new Error(`unexpected table ${table}`);
+    });
+    return { from, eqByTable, lteCalls, orderCalls, limitCalls };
+  }
+
+  it('returns the active employee snapshot with tenant-scoped, month-bounded queries', async () => {
+    const logger = { error: jest.fn() } as never;
+    const admin = adminFor({});
+    const out = await loadActiveEmployee(
+      admin as never,
+      logger,
+      'tenant-1',
+      'm1',
+      '2026-12',
+    );
+    expect(out).toEqual({
+      userId: 'user-1',
+      name: 'Asha',
+      exitDate: null,
+      isOwner: false,
+      status: 'active',
+      joinDate: '2026-01-01',
+    });
+    expect(admin.eqByTable['memberships']).toEqual([
+      ['id', 'm1'],
+      ['tenant_id', 'tenant-1'],
+    ]);
+    expect(admin.eqByTable['salary_structures']).toEqual([
+      ['membership_id', 'm1'],
+      ['tenant_id', 'tenant-1'],
+    ]);
+    expect(admin.lteCalls).toEqual([['effective_from', '2026-12-01']]);
+    expect(admin.orderCalls).toEqual([
+      ['effective_from', { ascending: false }],
+    ]);
+    expect(admin.limitCalls).toEqual([1]);
+  });
+
+  it.each([
+    [
+      'membership',
+      { membership: { data: null, error: { message: 'db down' } } },
+    ],
+    [
+      'salary-structure',
+      { structure: { data: null, error: { message: 'db down' } } },
+    ],
+  ] as Array<[string, AdminOpts]>)(
+    'turns a failed %s read into a 500 and logs it',
+    async (_label, opts) => {
+      const logger = { error: jest.fn() };
+      await expect(
+        loadActiveEmployee(
+          adminFor(opts) as never,
+          logger as never,
+          'tenant-1',
+          'm1',
+          '2026-12',
+        ),
+      ).rejects.toMatchObject({
+        status: 500,
+        response: { message: 'Failed to add the extra payment' },
+      });
+      expect(logger.error).toHaveBeenCalled();
+    },
+  );
+
+  it('refuses the owner with a 422 naming the rule', async () => {
+    const logger = { error: jest.fn() } as never;
+    await expect(
+      loadActiveEmployee(
+        adminFor({
+          membership: {
+            data: member({ is_owner: true, users: { name: 'Owner' } }),
+            error: null,
+          },
+        }) as never,
+        logger,
+        'tenant-1',
+        'm1',
+        '2026-12',
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { message: 'The owner is not paid through payroll.' },
+    });
   });
 });

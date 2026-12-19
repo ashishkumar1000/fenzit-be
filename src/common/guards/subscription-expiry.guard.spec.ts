@@ -17,17 +17,20 @@ const EXPIRED = '2020-01-01T00:00:00.000Z';
 const FUTURE = '2999-01-01T00:00:00.000Z';
 
 /** Builds a guard whose tenants read returns the given validity_until. */
-function makeGuard(validityUntil: string | null) {
+function makeGuard(
+  validityUntil: string | null,
+  opts: { exempt?: boolean; error?: unknown } = {},
+) {
   const maybeSingle = jest.fn().mockResolvedValue({
     data: { validity_until: validityUntil },
-    error: null,
+    error: opts.error ?? null,
   });
   const eq = jest.fn().mockReturnValue({ maybeSingle });
   const select = jest.fn().mockReturnValue({ eq });
   const from = jest.fn().mockReturnValue({ select });
   const factory = { createAdmin: jest.fn().mockReturnValue({ from }) };
   const reflector = {
-    getAllAndOverride: jest.fn().mockReturnValue(false),
+    getAllAndOverride: jest.fn().mockReturnValue(opts.exempt ?? false),
   } as unknown as Reflector;
   const guard = new SubscriptionExpiryGuard(reflector, factory as never);
   return { guard, from };
@@ -153,5 +156,40 @@ describe('SubscriptionExpiryGuard', () => {
     const { guard } = makeGuard(null);
 
     await expect(guard.canActivate(ownerPost())).resolves.toBe(true);
+  });
+
+  it('lets an expiry-exempt route through for an owner write without reading the company', async () => {
+    const { guard, from } = makeGuard(EXPIRED, { exempt: true });
+
+    await expect(guard.canActivate(ownerPost())).resolves.toBe(true);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('refuses an owner write with 500 when the subscription lookup errors', async () => {
+    const { guard } = makeGuard(EXPIRED, { error: { message: 'down' } });
+
+    const error = await guard.canActivate(ownerPost()).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as InternalServerErrorException).getResponse()).toMatchObject(
+      {
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+        message: 'Could not check your subscription',
+      },
+    );
+  });
+
+  it('lets a user-less public request through without a subscription read', async () => {
+    const { guard, from } = makeGuard(EXPIRED);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ method: 'POST' }),
+      }),
+      getHandler: () => undefined,
+      getClass: () => undefined,
+    } as unknown as ExecutionContext;
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(from).not.toHaveBeenCalled();
   });
 });

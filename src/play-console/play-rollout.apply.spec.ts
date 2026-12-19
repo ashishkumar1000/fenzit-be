@@ -100,6 +100,10 @@ describe('apply — production rollout transitions', () => {
     expect(apply([run('inProgress', 0.2)], dto('resume')).changed).toBe(false);
   });
 
+  it('resume of a halted release with no current share and no new share is refused (422)', () => {
+    expect(statusOf(() => apply([run('halted')], dto('resume')))).toBe(422);
+  });
+
   it('completes: drops the share and replaces the old full release', () => {
     const old = { versionCodes: ['10300'], status: 'completed' };
     const out = apply([old, run('inProgress', 0.2)], dto('complete'));

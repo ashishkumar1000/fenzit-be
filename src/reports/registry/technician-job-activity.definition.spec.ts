@@ -135,3 +135,11 @@ describe('TechnicianJobActivityDefinition (story 12-5)', () => {
     });
   });
 });
+
+describe('TechnicianJobActivityDefinition — params union guard', () => {
+  it('refuses raw params without startDate/endDate', () => {
+    expect(() =>
+      technicianJobActivityDefinition.validateParams({} as never),
+    ).toThrow('startDate and endDate are required for this report');
+  });
+});

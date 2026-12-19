@@ -117,7 +117,10 @@ describe('PayrollConfigController — the routes that survive 28-6', () => {
   });
 
   it('still delegates each surviving route to its service, user and month included', async () => {
-    const settings = { get: jest.fn().mockResolvedValue('settings') };
+    const settings = {
+      get: jest.fn().mockResolvedValue('settings'),
+      saveDivisor: jest.fn().mockResolvedValue('saved-settings'),
+    };
     const months = { monthStatus: jest.fn().mockResolvedValue('month') };
     const lock = {
       lock: jest.fn().mockResolvedValue('locked'),
@@ -133,6 +136,10 @@ describe('PayrollConfigController — the routes that survive 28-6', () => {
     const user = { userId: 'admin-1', tenantId: 'tenant-1' };
 
     await expect(c.getSettings(user as never)).resolves.toBe('settings');
+    await expect(
+      c.saveSettings(user as never, { divisorConvention: 'fixed-30' } as never),
+    ).resolves.toBe('saved-settings');
+    expect(settings.saveDivisor).toHaveBeenCalledWith(user, 'fixed-30');
     await expect(c.monthStatus(user as never, '2026-11')).resolves.toBe(
       'month',
     );

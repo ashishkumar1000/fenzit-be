@@ -26,6 +26,10 @@ function build(
     saveError?: { message: string } | null;
     exclusionRows?: Array<Record<string, unknown>>;
     rosterRows?: Array<Record<string, unknown>>;
+    membershipError?: { message: string } | null;
+    existingError?: { message: string } | null;
+    exclusionsListError?: { message: string } | null;
+    rosterError?: { message: string } | null;
   } = {},
 ) {
   const upsertPayloads: Array<Record<string, unknown>> = [];
@@ -55,14 +59,18 @@ function build(
       } else if (table === 'memberships') {
         resolve({
           data: isProbe ? (opts.membership ?? null) : (opts.rosterRows ?? []),
-          error: null,
+          error: isProbe
+            ? (opts.membershipError ?? null)
+            : (opts.rosterError ?? null),
         });
       } else {
         resolve({
           data: isProbe
             ? (opts.existingRow ?? null)
             : (opts.exclusionRows ?? []),
-          error: null,
+          error: isProbe
+            ? (opts.existingError ?? null)
+            : (opts.exclusionsListError ?? null),
         });
       }
     };
@@ -197,6 +205,14 @@ describe('PayrollEsiExclusionService.read / list', () => {
     expect((await t.service.read(owner, 'u2')).excluded).toBe(false);
   });
 
+  it('read reports not excluded with the epoch timestamp when no row exists', async () => {
+    const t = build({ membership: withNumber, existingRow: null });
+    await expect(t.service.read(owner, 'u1')).resolves.toEqual({
+      excluded: false,
+      updatedAt: '1970-01-01T00:00:00.000Z',
+    });
+  });
+
   it('list splits the roster by number and drops a stale stop', async () => {
     const t = build({
       rosterRows: [withNumber, withoutNumber],
@@ -206,5 +222,39 @@ describe('PayrollEsiExclusionService.read / list', () => {
     expect(out.membershipIds).toEqual(['m1']);
     expect(out.configuredMembershipIds).toEqual(['m1']);
     expect(out.missingEsiNumberMembershipIds).toEqual(['m2']);
+  });
+
+  it('a failed membership probe answers 500, never 404 or false', async () => {
+    const t = build({ membershipError: { message: 'db down' } });
+    expect(await httpError(t.service.read(owner, 'u1'))).toBe(500);
+  });
+
+  it('a failed exclusions list read answers 500', async () => {
+    const t = build({ exclusionsListError: { message: 'db down' } });
+    expect(await httpError(t.service.list(owner))).toBe(500);
+  });
+
+  it('a failed roster read answers 500', async () => {
+    const t = build({ rosterError: { message: 'db down' } });
+    expect(await httpError(t.service.list(owner))).toBe(500);
+  });
+
+  it('a failed exclusion read answers 500', async () => {
+    const t = build({
+      membership: withNumber,
+      existingError: { message: 'db down' },
+    });
+    expect(await httpError(t.service.read(owner, 'u1'))).toBe(500);
+  });
+
+  it('a failed existing-exclusion probe in save answers 500 and writes nothing', async () => {
+    const t = build({
+      membership: withNumber,
+      existingError: { message: 'db down' },
+    });
+    expect(
+      await httpError(t.service.save(owner, 'u1', { excluded: true })),
+    ).toBe(500);
+    expect(t.upsertPayloads).toHaveLength(0);
   });
 });

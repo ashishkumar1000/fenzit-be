@@ -205,6 +205,17 @@ describe('invitedTrackedEmployeeReason', () => {
       invitedTrackedEmployeeReason(admin, TENANT),
     ).resolves.toBeNull();
   });
+
+  it('never throws when the lookup itself rejects (network failure)', async () => {
+    const admin = {
+      from: () => {
+        throw new Error('network down');
+      },
+    } as unknown as SupabaseClient;
+    await expect(
+      invitedTrackedEmployeeReason(admin, TENANT),
+    ).resolves.toBeNull();
+  });
 });
 
 describe('setupIncompleteMessage — the exact reason the owner sees', () => {

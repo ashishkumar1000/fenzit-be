@@ -30,6 +30,12 @@ describe('cursor.util', () => {
     );
   });
 
+  it('throws 400 when the cursor cannot be decoded at all (non-string input)', () => {
+    expect(() =>
+      decodeCursor(Symbol('cursor') as unknown as string, SCOPE),
+    ).toThrow(BadRequestException);
+  });
+
   it('throws 400 when required fields are missing', () => {
     const cursor = Buffer.from(JSON.stringify({ id: UUID })).toString(
       'base64url',

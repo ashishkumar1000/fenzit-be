@@ -8,18 +8,28 @@ import { MembershipResolver } from './membership-resolver';
  */
 function build(result: { data?: unknown; error?: unknown }) {
   const selects: string[] = [];
+  const tables: string[] = [];
+  const eqs: Array<[string, unknown]> = [];
   const builder: Record<string, unknown> = {};
   builder['select'] = jest.fn((cols: string) => {
     selects.push(cols);
     return builder;
   });
-  builder['eq'] = jest.fn(() => builder);
+  builder['eq'] = jest.fn((column: string, value: unknown) => {
+    eqs.push([column, value]);
+    return builder;
+  });
   builder['maybeSingle'] = jest.fn(() => Promise.resolve(result));
-  const admin = { from: jest.fn(() => builder) };
+  const admin = {
+    from: jest.fn((table: string) => {
+      tables.push(table);
+      return builder;
+    }),
+  };
   const factory = {
     createAdmin: jest.fn(() => admin),
   } as unknown as jest.Mocked<SupabaseClientFactory>;
-  return { resolver: new MembershipResolver(factory), selects };
+  return { resolver: new MembershipResolver(factory), selects, tables, eqs };
 }
 
 const userRow = (over: Record<string, unknown> = {}) => ({
@@ -101,6 +111,31 @@ describe('MembershipResolver (story 28-2)', () => {
     await expect(unknown.resolver.resolve('ghost')).resolves.toBeNull();
     const broken = build({ data: null, error: { message: 'down' } });
     await expect(broken.resolver.resolve('user-1')).rejects.toMatchObject({
+      message: 'down',
+    });
+  });
+
+  it('companyExists answers true when the tenant row is found, reading by id', async () => {
+    const { resolver, selects, tables, eqs } = build({
+      data: { id: 'tenant-1' },
+      error: null,
+    });
+    await expect(resolver.companyExists('tenant-1')).resolves.toBe(true);
+    expect(selects[0]).toBe('id');
+    expect(tables).toEqual(['tenants']);
+    expect(eqs).toEqual([['id', 'tenant-1']]);
+  });
+
+  it('companyExists answers false when the tenant row is missing', async () => {
+    const { resolver, tables, eqs } = build({ data: null, error: null });
+    await expect(resolver.companyExists('ghost')).resolves.toBe(false);
+    expect(tables).toEqual(['tenants']);
+    expect(eqs).toEqual([['id', 'ghost']]);
+  });
+
+  it('companyExists throws a database error instead of guessing false', async () => {
+    const { resolver } = build({ data: null, error: { message: 'down' } });
+    await expect(resolver.companyExists('tenant-1')).rejects.toMatchObject({
       message: 'down',
     });
   });

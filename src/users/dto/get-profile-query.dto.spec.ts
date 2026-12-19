@@ -1,3 +1,5 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { Controller, Get, Query, ValidationPipe } from '@nestjs/common';
 import { VALIDATION_PIPE_OPTIONS } from '../../common/validation-pipe-options';
 import { Test } from '@nestjs/testing';
@@ -88,5 +90,37 @@ describe('GetProfileQueryDto through the ValidationPipe (mirrors main.ts config)
   it('rejects a jobsScope that trims to empty with 422', async () => {
     const res = await get('/me?jobsScope=%20%20');
     expect(res.statusCode).toBe(422);
+  });
+});
+
+describe('GetProfileQueryDto limit boundaries', () => {
+  async function limitErrors(plain: object) {
+    const errors = await validate(plainToInstance(GetProfileQueryDto, plain));
+    return errors.map((e) => e.property);
+  }
+
+  it('coerces and accepts both limits at 1 and 50', async () => {
+    const dto = plainToInstance(GetProfileQueryDto, {
+      jobsLimit: '1',
+      customersLimit: '50',
+    });
+
+    expect(await limitErrors({ jobsLimit: '1', customersLimit: '50' })).toEqual(
+      [],
+    );
+    expect(dto.jobsLimit).toBe(1);
+    expect(dto.customersLimit).toBe(50);
+  });
+
+  it.each([
+    { jobsLimit: 0 },
+    { jobsLimit: 51 },
+    { jobsLimit: 1.5 },
+    { customersLimit: 0 },
+    { customersLimit: 51 },
+    { customersLimit: 1.5 },
+  ])('rejects an out-of-range limit %j', async (plain) => {
+    const failed = await limitErrors(plain);
+    expect(failed).toContain(Object.keys(plain)[0]);
   });
 });

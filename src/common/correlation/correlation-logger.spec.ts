@@ -93,6 +93,71 @@ describe('correlationLogFields', () => {
   });
 });
 
+describe('CorrelationLogger levels and object messages', () => {
+  const logger = new CorrelationLogger();
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['warn', 'debug', 'verbose'] as const)(
+    'merges correlation fields for %s lines',
+    (method) => {
+      const spy = jest
+        .spyOn(ConsoleLogger.prototype, method)
+        .mockImplementation(() => {});
+      runWithCorrelation(CONTEXT, () => logger[method](`${method} message`));
+      const arg = spy.mock.calls[0][0] as string;
+      expect(arg).toContain(`${method} message`);
+      expect(arg).toContain(CONTEXT.correlationId);
+      expect(spy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('forwards stack and context through error and fatal with merged fields', () => {
+    const errorSpy = jest
+      .spyOn(ConsoleLogger.prototype, 'error')
+      .mockImplementation(() => {});
+    runWithCorrelation(CONTEXT, () => logger.error('boom', 'the-stack', 'Ctx'));
+    expect(errorSpy.mock.calls[0][0]).toContain('boom');
+    expect(errorSpy.mock.calls[0][0]).toContain(CONTEXT.correlationId);
+    expect(errorSpy.mock.calls[0][1]).toBe('the-stack');
+    expect(errorSpy.mock.calls[0][2]).toBe('Ctx');
+
+    const fatalSpy = jest
+      .spyOn(ConsoleLogger.prototype, 'fatal')
+      .mockImplementation(() => {});
+    runWithCorrelation(CONTEXT, () =>
+      logger.fatal('fatal-boom', 'fatal-stack', 'Ctx'),
+    );
+    expect(fatalSpy.mock.calls[0][0]).toContain('fatal-boom');
+    expect(fatalSpy.mock.calls[0][0]).toContain(CONTEXT.correlationId);
+    expect(fatalSpy.mock.calls[0][1]).toBe('fatal-stack');
+    expect(fatalSpy.mock.calls[0][2]).toBe('Ctx');
+  });
+
+  it('merges fields into a plain object message as one JSON line', () => {
+    const spy = jest
+      .spyOn(ConsoleLogger.prototype, 'log')
+      .mockImplementation(() => {});
+    runWithCorrelation(CONTEXT, () =>
+      logger.log({ route: 'GET /jobs', nested: { ok: true } }),
+    );
+    const arg = spy.mock.calls[0][0] as string;
+    expect(JSON.parse(arg)).toEqual({
+      route: 'GET /jobs',
+      nested: { ok: true },
+      ...correlationLogFields(CONTEXT),
+    });
+    // Array messages keep the string-suffix form rather than spreading into an object.
+    const arrSpy = jest
+      .spyOn(ConsoleLogger.prototype, 'verbose')
+      .mockImplementation(() => {});
+    runWithCorrelation(CONTEXT, () => logger.verbose(['a', 'b']));
+    const arrArg = arrSpy.mock.calls[0][0] as string;
+    expect(arrArg).toContain('a,b');
+    expect(arrArg).toContain(CONTEXT.correlationId);
+  });
+});
+
 describe('CorrelationLogger wiring (the app.useLogger delegation)', () => {
   afterEach(() => {
     Logger.overrideLogger(false);

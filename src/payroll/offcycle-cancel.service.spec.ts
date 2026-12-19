@@ -218,4 +218,39 @@ describe('PayrollOffCycleCancelService — cancel (28-9)', () => {
     expect(status).toBe(404);
     expect(String(body['message'])).toBe('This extra payment no longer exists');
   });
+
+  it('a failed pre-read is a 500 and opens no transaction', async () => {
+    const t = build({ line: { data: null, error: { message: 'db down' } } });
+    const { status, body } = await errorOf(() =>
+      t.service.remove(adminUser, LINE_ID),
+    );
+    expect(status).toBe(500);
+    expect(String(body['message'])).toBe('Failed to cancel the extra payment');
+    expect(t.txQueries).toEqual([]);
+  });
+
+  it('a line that vanishes before the locked re-read answers 404', async () => {
+    const t = build({ line: { data: lineRow(), error: null } });
+    const { status, body } = await errorOf(() =>
+      t.service.remove(adminUser, LINE_ID),
+    );
+    expect(status).toBe(404);
+    expect(String(body['message'])).toBe('This extra payment no longer exists');
+  });
+
+  it('a delete that removes nothing answers 404 and writes no audit', async () => {
+    const t = build({
+      line: { data: lineRow(), error: null },
+      freshStatus: 'staged',
+      deleteRows: [],
+    });
+    const { status, body } = await errorOf(() =>
+      t.service.remove(adminUser, LINE_ID),
+    );
+    expect(status).toBe(404);
+    expect(String(body['message'])).toBe('This extra payment no longer exists');
+    expect(t.txQueries.some((c) => String(c[0]).includes('audit_log'))).toBe(
+      false,
+    );
+  });
 });

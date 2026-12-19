@@ -1,4 +1,6 @@
 import { Controller, Get, Query, Req, ValidationPipe } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { VALIDATION_PIPE_OPTIONS } from '../../common/validation-pipe-options';
 import { Test } from '@nestjs/testing';
 import {
@@ -213,6 +215,23 @@ describe('query-string dialect ListJobsQueryDto assumes', () => {
         status: null,
         scope: JobListScope.UPCOMING,
       });
+    });
+  });
+});
+
+describe('ListJobsQueryDto — date message and limit coercion', () => {
+  it('coerces the limit query string and accepts 1 to 50', async () => {
+    const dto = plainToInstance(ListJobsQueryDto, { limit: '20' });
+    expect(dto.limit).toBe(20);
+    expect(await validate(dto)).toEqual([]);
+  });
+
+  it('names the calendar date format when a date is impossible', async () => {
+    const dto = plainToInstance(ListJobsQueryDto, { date: '2026-02-30' });
+    const errors = await validate(dto);
+    expect(errors.map((e) => e.property)).toContain('date');
+    expect(errors[0].constraints).toMatchObject({
+      isCalendarDate: 'date must be a valid calendar date in YYYY-MM-DD format',
     });
   });
 });

@@ -1,6 +1,7 @@
 import {
   employeeLeftOn,
   repeatMonths,
+  repeatSummaries,
   runSkipReason,
   summaryOf,
   type RunFacts,
@@ -173,5 +174,21 @@ describe('runSkipReason', () => {
         runSkipReason(facts({ name, joinDate: null }), '2026-10', 'staged'),
       ).toBe('This employee has no joining date. Add it on their profile.');
     }
+  });
+});
+
+describe('repeatSummaries', () => {
+  it('turns a database failure into a plain 500, never a raw error', async () => {
+    const pg = {
+      withTransaction: jest
+        .fn()
+        .mockRejectedValue(new Error('connection refused')),
+    };
+    await expect(
+      repeatSummaries(pg as never, 'tenant-1', ['group-1']),
+    ).rejects.toMatchObject({
+      status: 500,
+      response: { message: 'Failed to load the repeating extra payments' },
+    });
   });
 });

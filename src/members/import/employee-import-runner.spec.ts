@@ -7,103 +7,24 @@
  * path answers, so a dev client's imported rows read `skipped_dev_client`
  * instead of "waiting to send".
  *
- * The DB-touching collaborators are mocked: this is a wiring test, and the
- * per-row writes have their own coverage.
+ * The DB-touching collaborators are mocked in the local test builder: this is
+ * a wiring test, and the per-row writes have their own coverage.
  */
-jest.mock('./employee-import-row-write', () => ({
-  writeImportRowInTx: jest
-    .fn()
-    .mockResolvedValue({ userId: 'user-1', wasReactivated: false }),
-}));
-
-jest.mock('./employee-import-batch.store', () => {
-  class RunStoppedError extends Error {}
-  return {
-    RunStoppedError,
-    touchRunning: jest.fn().mockResolvedValue(undefined),
-    markRowCreated: jest.fn().mockResolvedValue(undefined),
-    markRowFailed: jest.fn().mockResolvedValue(undefined),
-    setSmsStatus: jest.fn().mockResolvedValue(undefined),
-    finishBatch: jest
-      .fn()
-      .mockResolvedValue({ created: 1, failed: 0, skipped: 0 }),
-    interruptBatch: jest.fn().mockResolvedValue(undefined),
-  };
-});
-
-jest.mock('./employee-import-audit', () => ({
-  insertImportSummary: jest.fn().mockResolvedValue(true),
-}));
-
-import type { RequestUser } from '../../common/interfaces/request-user.interface';
-import { Role } from '../../common/enums/role.enum';
-import { setSmsStatus } from './employee-import-batch.store';
-import type { PendingRow } from './employee-import-plan';
-import { EmployeeImportRunner, type RunInput } from './employee-import-runner';
-
-const caller: RequestUser = {
-  userId: 'admin-1',
-  tenantId: 'tenant-1',
-  role: Role.COMPANY_ADMIN,
-  platformAdmin: false,
-  rawJwt: 'jwt',
-};
-
-const ROW: PendingRow = {
-  rowNumber: 2,
-  clean: {
-    rowNumber: 2,
-    fullName: 'Asha Rao',
-    mobile: '9876543210',
-    role: 'technician',
-    officeId: null,
-    skillIds: [],
-    reportsToRaw: '',
-    employeeCode: null,
-    designation: null,
-    department: null,
-    joinDate: null,
-    dateOfBirth: null,
-    fathersName: null,
-    mothersName: null,
-    spousesName: null,
-    pan: null,
-    uan: null,
-    esiNumber: null,
-    pfAccount: null,
-    bankAccount: null,
-    ifsc: null,
-    bankName: null,
-  },
-  parentRowNumber: null,
-  existingManagerUserId: null,
-};
-
-function harness(status: string = 'skipped_dev_client') {
-  const sendInviteSms = jest.fn().mockResolvedValue(status);
-  const tx = { query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }) };
-  const withTransaction = jest.fn((work: (t: unknown) => Promise<unknown>) =>
-    work(tx),
-  );
-  const runner = new EmployeeImportRunner(
-    { withTransaction } as never,
-    {} as never,
-    { sendInviteSms } as never,
-  );
-  const input: RunInput = {
-    batchId: 'batch-1',
-    caller,
-    tenantId: 'tenant-1',
-    inviteMode: 'now',
-    rows: [ROW],
-    today: '2026-12-02',
-    clientChannel: 'dev',
-  };
-  return { runner, input, sendInviteSms, withTransaction };
-}
+import { Logger } from '@nestjs/common';
+import {
+  harness,
+  interruptBatch,
+  markRowFailed,
+  setSmsStatus,
+  writeImportRowInTx,
+} from './employee-import-runner-test-builder';
 
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('EmployeeImportRunner — dev-client channel', () => {
@@ -157,5 +78,41 @@ describe('EmployeeImportRunner — dev-client channel', () => {
     await h.runner.run({ ...h.input, inviteMode: 'later' });
 
     expect(h.sendInviteSms).not.toHaveBeenCalled();
+  });
+});
+
+describe('EmployeeImportRunner — crash isolation', () => {
+  it('an unexpected loop error is logged without row values and the batch is interrupted', async () => {
+    (writeImportRowInTx as jest.Mock).mockRejectedValueOnce(
+      new Error('row write failed'),
+    );
+    (markRowFailed as jest.Mock).mockRejectedValueOnce(new Error('db down'));
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const h = harness();
+
+    await expect(h.runner.run(h.input)).resolves.toBeUndefined();
+
+    expect(interruptBatch).toHaveBeenCalled();
+    const logged = JSON.stringify(error.mock.calls);
+    expect(logged).toContain('Import run failed:');
+    expect(logged).not.toContain('9876543210');
+    expect(logged).not.toContain('Asha Rao');
+  });
+
+  it('an interrupt write failure is logged instead of throwing out of the run', async () => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const h = harness();
+    h.runner.stop();
+    h.withTransaction.mockRejectedValueOnce(new Error('pg down'));
+
+    await expect(h.runner.run(h.input)).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('Could not mark the import interrupted:'),
+    );
   });
 });

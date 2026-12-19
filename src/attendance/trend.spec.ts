@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { Role } from '../common/enums/role.enum';
+import { ErrorCode } from '../common/enums/error-code.enum';
 import { PgPoolFactory } from '../common/pg/pg-pool.factory';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { AttendanceTrendService } from './trend';
@@ -117,6 +119,19 @@ describe('the trend window guards', () => {
     await expect(
       service.trend(owner, '2026-01-01', '2026-03-15'),
     ).rejects.toBeDefined();
+    expect(mockReadDayStatusGrid).not.toHaveBeenCalled();
+  });
+
+  it('a malformed `to` date is refused 422 with VALIDATION_ERROR', async () => {
+    const service = serviceOver([], []);
+    const err = await service
+      .trend(owner, '2026-11-01', '2026-02-30')
+      .catch((e: unknown) => e as HttpException);
+    expect(err).toBeInstanceOf(HttpException);
+    expect(err.getStatus()).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+    expect((err.getResponse() as { error_code: string }).error_code).toBe(
+      ErrorCode.VALIDATION_ERROR,
+    );
     expect(mockReadDayStatusGrid).not.toHaveBeenCalled();
   });
 

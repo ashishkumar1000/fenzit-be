@@ -99,3 +99,93 @@ describe('AuthController — dev-client channel wiring', () => {
     expect(inviteMember).toHaveBeenCalledWith(user, dto, 'dev');
   });
 });
+
+describe('AuthController — login, email and company route delegation', () => {
+  const user: RequestUser = {
+    userId: '550e8400-e29b-41d4-a716-446655440000',
+    tenantId: 'tenant-uuid',
+    role: Role.COMPANY_ADMIN,
+    platformAdmin: false,
+    rawJwt: 'login-jwt',
+  };
+
+  function build(services: {
+    authService?: Record<string, jest.Mock>;
+    emailLoginService?: Record<string, jest.Mock>;
+    emailLinkService?: Record<string, jest.Mock>;
+  }) {
+    const authService = services.authService ?? {};
+    const emailLoginService = services.emailLoginService ?? {};
+    const emailLinkService = services.emailLinkService ?? {};
+    return new AuthController(
+      authService as unknown as AuthService,
+      emailLoginService as never,
+      emailLinkService as never,
+    );
+  }
+
+  it('verifyOtp delegates the dto to AuthService.verifyOtp', async () => {
+    const verifyOtp = jest.fn().mockResolvedValue({ token: 't' });
+    const c = build({ authService: { verifyOtp } });
+    const dto = {
+      otpSessionId: '550e8400-e29b-41d4-a716-446655440000',
+      otpCode: '1234',
+    };
+
+    await expect(c.verifyOtp(dto)).resolves.toEqual({ token: 't' });
+    expect(verifyOtp).toHaveBeenCalledWith(dto);
+  });
+
+  it('emailLogin delegates the dto to EmailLoginService.login', async () => {
+    const login = jest.fn().mockResolvedValue({ token: 't' });
+    const c = build({ emailLoginService: { login } });
+    const dto = { email: 'owner@example.com', password: 'secret' } as never;
+
+    await expect(c.emailLogin(dto)).resolves.toEqual({ token: 't' });
+    expect(login).toHaveBeenCalledWith(dto);
+  });
+
+  it('linkEmail delegates the signed-in user id and email to EmailLinkService.link', async () => {
+    const link = jest.fn().mockResolvedValue({ email: 'owner@example.com' });
+    const c = build({ emailLinkService: { link } });
+
+    await expect(
+      c.linkEmail(user, { email: 'owner@example.com' }),
+    ).resolves.toEqual({ email: 'owner@example.com' });
+    expect(link).toHaveBeenCalledWith(user.userId, 'owner@example.com');
+  });
+
+  it('setupCompany sets 201 when created and 200 on an idempotent repeat', async () => {
+    const tenant = { id: 'tenant-uuid', companyName: 'Jobzo' } as never;
+    const setupCompany = jest
+      .fn()
+      .mockResolvedValueOnce({ tenant, created: true, token: 't1' })
+      .mockResolvedValueOnce({ tenant, created: false, token: 't2' });
+    const c = build({ authService: { setupCompany } });
+    const dto = { companyName: 'Jobzo', stateCode: 'KA' } as never;
+    const createdReply = { status: jest.fn() };
+    const updatedReply = { status: jest.fn() };
+
+    await expect(
+      c.setupCompany(user, dto, createdReply as never),
+    ).resolves.toEqual({ token: 't1', tenant });
+    await expect(
+      c.setupCompany(user, dto, updatedReply as never),
+    ).resolves.toEqual({ token: 't2', tenant });
+
+    expect(setupCompany).toHaveBeenNthCalledWith(1, user, dto);
+    expect(createdReply.status).toHaveBeenCalledWith(201);
+    expect(updatedReply.status).toHaveBeenCalledWith(200);
+  });
+
+  it('setupCompany does not touch the reply status when the service rejects', async () => {
+    const setupCompany = jest.fn().mockRejectedValue(new Error('failed'));
+    const c = build({ authService: { setupCompany } });
+    const reply = { status: jest.fn() };
+
+    await expect(
+      c.setupCompany(user, {} as never, reply as never),
+    ).rejects.toThrow('failed');
+    expect(reply.status).not.toHaveBeenCalled();
+  });
+});

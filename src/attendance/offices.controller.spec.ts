@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { BadRequestException } from '@nestjs/common';
 import { OfficesController } from './offices.controller';
 import { OfficesService } from './offices.service';
 import { OfficeDetailResponse, OfficeResponse } from './offices-response.model';
@@ -135,6 +136,42 @@ describe('OfficesController (story 15-3)', () => {
         '00000000-0000-4000-8000-0000000000e1',
       );
     });
+  });
+
+  describe('malformed office id guard', () => {
+    it.each([
+      ['getOffice', (c: OfficesController) => c.getOffice(user, 'bad-id')],
+      [
+        'updateOffice',
+        (c: OfficesController) => c.updateOffice(user, 'bad-id', {} as never),
+      ],
+      [
+        'archiveOffice',
+        (c: OfficesController) => c.archiveOffice(user, 'bad-id'),
+      ],
+      [
+        'getArchiveBlockers',
+        (c: OfficesController) => c.getArchiveBlockers(user, 'bad-id'),
+      ],
+    ])(
+      '%s rejects a non-uuid :id with 400 before the service',
+      async (handler, call) => {
+        const service = {
+          getOffice: jest.fn(),
+          updateOffice: jest.fn(),
+          archiveOffice: jest.fn(),
+          getArchiveBlockers: jest.fn(),
+        };
+        const controller = controllerWith(service);
+
+        await expect(async () => call(controller)).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        for (const spy of Object.values(service)) {
+          expect(spy).not.toHaveBeenCalled();
+        }
+      },
+    );
   });
 
   describe('route metadata', () => {

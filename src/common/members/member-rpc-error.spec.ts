@@ -18,6 +18,15 @@ describe('memberRpcException', () => {
     });
   });
 
+  it('maps the not-an-employee refusal to 400 with its own code', () => {
+    const err = memberRpcException({ code: 'PT400', hint: 'NOT_AN_EMPLOYEE' });
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(err?.getResponse()).toEqual({
+      error_code: 'NOT_AN_EMPLOYEE',
+      message: 'Job settings can only be set for an Employee',
+    });
+  });
+
   it('maps any other 400 to a generic validation error', () => {
     const err = memberRpcException({ code: 'PT400', hint: 'SOMETHING_NEW' });
     expect(err).toBeInstanceOf(BadRequestException);

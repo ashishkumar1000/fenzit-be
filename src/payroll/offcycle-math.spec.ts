@@ -4,6 +4,7 @@ import {
   offCycleDeductionEntries,
   offCycleEarningEntries,
   offCycleEarningsTotal,
+  offCycleFor,
   pfBaseWithOffCycle,
   tdsAnnualWithOffCycle,
   type OffCycleLine,
@@ -35,6 +36,17 @@ describe('offcycle-math — the line joins', () => {
       { name: 'Festival bonus', amount: '5000.00' },
       { name: ' Arrear ', amount: '250.50' },
     ]);
+  });
+
+  it('offCycleFor keeps only the member’s lines, preserving order', () => {
+    const lines = [
+      line({ id: 'a', membershipId: 'm-1' }),
+      line({ id: 'b', membershipId: 'm-2' }),
+      line({ id: 'c', membershipId: 'm-1' }),
+    ];
+    expect(offCycleFor(lines, 'm-1').map((l) => l.id)).toEqual(['a', 'c']);
+    expect(offCycleFor(lines, 'm-3')).toEqual([]);
+    expect(offCycleFor([], 'm-1')).toEqual([]);
   });
 
   it('negative lines never appear as earnings and never join the gross', () => {

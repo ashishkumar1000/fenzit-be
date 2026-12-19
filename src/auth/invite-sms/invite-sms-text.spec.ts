@@ -1,6 +1,7 @@
 import {
   canonicalSubscriberNumber,
   fitCompanyName,
+  fitFirstName,
   maskPhone,
 } from './invite-sms-text';
 
@@ -61,6 +62,25 @@ describe('fitCompanyName', () => {
   it('never returns more than 20 characters for any input', () => {
     const long = 'Abcdefghijklmnopqrstuvwxyz0123456789';
     expect(fitCompanyName(long).length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe('fitFirstName', () => {
+  it('transliterates a Devanagari first name and capitalises it', () => {
+    expect(fitFirstName('रवि कुमार')).toBe('Ravi');
+  });
+
+  it('keeps a typed Latin first name in its own case and cuts to 12 characters', () => {
+    expect(fitFirstName('rAVI Kumar')).toBe('rAVI');
+    expect(fitFirstName('Abcdefghijklmnop')).toBe('Abcdefghijkl');
+  });
+
+  it('falls back to "there" for blank, emoji or non-Latin names', () => {
+    expect(fitFirstName('')).toBe('there');
+    expect(fitFirstName('   ')).toBe('there');
+    expect(fitFirstName('Ravi 😀')).toBe('Ravi');
+    expect(fitFirstName('😀')).toBe('there');
+    expect(fitFirstName('தமிழ்')).toBe('there');
   });
 });
 

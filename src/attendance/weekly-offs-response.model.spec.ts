@@ -5,6 +5,7 @@ import {
   toWeeklyOffHistory,
   toWeeklyOffView,
   WeeklyOffRow,
+  withQueuedClears,
 } from './weekly-offs-response.model';
 
 const TODAY = '2026-09-27';
@@ -146,6 +147,35 @@ describe('weekly-offs-response.model (story 15-5)', () => {
 
     it('an empty history stays empty (the never-configured tenant)', () => {
       expect(toWeeklyOffHistory([])).toEqual([]);
+    });
+  });
+
+  describe('withQueuedClears', () => {
+    it('adds a display-only clears-all stand-in at a future range end with no successor', () => {
+      const clipped = row({
+        id: 'current',
+        valid: '[2026-09-20,2026-09-28)',
+        days: [6, 7],
+      });
+      const result = withQueuedClears([clipped], TODAY);
+      expect(result).toHaveLength(2);
+      expect(result[1]).toMatchObject({
+        id: 'queued-clear-2026-09-28',
+        valid: '[2026-09-28,)',
+        days: [],
+      });
+      expect(result[0]).toBe(clipped);
+    });
+
+    it('does not duplicate a stand-in when a real row already starts at the end', () => {
+      const current = row({ id: 'c', valid: '[2026-09-20,2026-09-28)' });
+      const next = row({ id: 'n', valid: '[2026-09-28,)', days: [1] });
+      expect(withQueuedClears([current, next], TODAY)).toHaveLength(2);
+    });
+
+    it('ignores ranges that already ended today or earlier', () => {
+      const past = row({ id: 'p', valid: '[2026-09-01,2026-09-27)' });
+      expect(withQueuedClears([past], TODAY)).toEqual([past]);
     });
   });
 });

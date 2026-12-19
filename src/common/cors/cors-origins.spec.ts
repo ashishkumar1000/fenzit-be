@@ -72,6 +72,12 @@ describe('parseCorsOrigins', () => {
       expect(() => parseCorsOrigins(value)).toThrow(/CORS_ALLOWED_ORIGINS/);
     });
 
+    it('throws when the list is set but contains no origins', () => {
+      expect(() => parseCorsOrigins(',, ,')).toThrow(
+        'CORS_ALLOWED_ORIGINS is set but lists no origins',
+      );
+    });
+
     it('throws when one bad entry is mixed in with good ones', () => {
       expect(() =>
         parseCorsOrigins('https://fenzit.com,https://evil.example/path'),

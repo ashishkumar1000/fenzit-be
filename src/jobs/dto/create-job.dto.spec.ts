@@ -48,4 +48,38 @@ describe('CreateJobDto — schedule times must name a time zone', () => {
       await errorsFor({ scheduledStart: '2030-06-22T09:30:00+05:30' }),
     ).toEqual([]);
   });
+
+  describe('nested newCustomer validation', () => {
+    it('transforms newCustomer into the NewCustomerDto and validates it', async () => {
+      const dto = plainToInstance(CreateJobDto, {
+        serviceLocation: 'Loc',
+        skillId: '22222222-2222-4222-8222-222222222222',
+        technicianId: '33333333-3333-4333-8333-333333333333',
+        scheduledStart: '2030-06-22T09:30:00+05:30',
+        newCustomer: {
+          name: 'Asha',
+          countryCode: '+91',
+          phoneNumber: '9876543210',
+        },
+      });
+      expect(dto.newCustomer).toBeDefined();
+      expect(await validate(dto)).toEqual([]);
+    });
+
+    it('reports a malformed newCustomer child field', async () => {
+      const dto = plainToInstance(CreateJobDto, {
+        serviceLocation: 'Loc',
+        skillId: '22222222-2222-4222-8222-222222222222',
+        technicianId: '33333333-3333-4333-8333-333333333333',
+        scheduledStart: '2030-06-22T09:30:00+05:30',
+        newCustomer: {
+          name: 'Asha',
+          countryCode: '+91',
+          phoneNumber: '12',
+        },
+      });
+      const result = await validate(dto);
+      expect(result.map((e) => e.property)).toContain('newCustomer');
+    });
+  });
 });

@@ -7,7 +7,7 @@
     "scripts",
     "**/*spec.ts",
     "**/import-test.*.ts",
-    "**/offcycle-test-builder.ts",
+    "**/*-test-builder.ts",
     "cloudflare-worker"
   ]
 }

@@ -1,5 +1,5 @@
 import { PlayApiError, PlayUnavailableError } from '../play-http';
-import { PlaySyncService } from './play-sync.service';
+import { PlaySyncService, SYNC_KINDS } from './play-sync.service';
 
 function make(
   over: {
@@ -123,5 +123,50 @@ describe('PlaySyncService.onModuleInit', () => {
     svc.onModuleInit();
     expect((svc as unknown as { timer: unknown }).timer).not.toBeNull();
     svc.onModuleDestroy();
+  });
+});
+
+describe('PlaySyncService scheduled tick', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function armed() {
+    const made = make();
+    const syncKind = jest.spyOn(made.svc, 'syncKind').mockResolvedValue(null);
+    made.svc.onModuleInit();
+    return { ...made, syncKind };
+  }
+
+  it('syncs every kind once inside a configured IST slot and skips later ticks in that slot', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    // 21:30 UTC is 03:00 Asia/Kolkata, one of the configured quiet hours.
+    jest.setSystemTime(new Date('2026-12-17T21:30:00.000Z'));
+    const { svc, syncKind } = armed();
+    try {
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+
+      expect(syncKind.mock.calls.map((call) => call[0])).toEqual(SYNC_KINDS);
+
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      expect(syncKind).toHaveBeenCalledTimes(SYNC_KINDS.length);
+    } finally {
+      svc.onModuleDestroy();
+    }
+  });
+
+  it('does not sync when the tick lands outside the configured IST hours', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    // 06:30 UTC is 12:00 Asia/Kolkata, outside the quiet hours.
+    jest.setSystemTime(new Date('2026-12-18T06:30:00.000Z'));
+    const { svc, syncKind } = armed();
+    try {
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+
+      expect(syncKind).not.toHaveBeenCalled();
+    } finally {
+      svc.onModuleDestroy();
+    }
   });
 });

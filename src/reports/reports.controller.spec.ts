@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
+import { ReportQueueService } from './report-queue.service';
 import { IdempotencyInterceptor } from '../common/interceptors/idempotency.interceptor';
 import { RequestUser } from '../common/interfaces/request-user.interface';
 import { Role } from '../common/enums/role.enum';
@@ -182,5 +183,80 @@ describe('ReportsController — create/list/status routes (story 12-2)', () => {
       expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(0); // GET
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBe(200);
     });
+  });
+});
+
+describe('ReportsController — queue status/pause/resume routes (23-8)', () => {
+  const user: RequestUser = {
+    userId: 'owner-uuid',
+    tenantId: 'tenant-uuid',
+    role: Role.COMPANY_ADMIN,
+    platformAdmin: false,
+    rawJwt: 'mock-jwt',
+  };
+
+  function controllerWith(queue: Partial<ReportQueueService>) {
+    return new ReportsController(
+      {} as ReportsService,
+      queue as unknown as ReportQueueService,
+    );
+  }
+
+  it('getQueueStatus delegates the caller to the queue state read', async () => {
+    const state = {
+      paused: true,
+      pausedUntil: null,
+      pausedBy: 'owner-uuid',
+      pausedAt: '2026-11-18T08:00:00.000Z',
+    };
+    const getState = jest.fn().mockResolvedValue(state);
+    const controller = controllerWith({ getState });
+
+    await expect(controller.getQueueStatus(user)).resolves.toBe(state);
+    expect(getState).toHaveBeenCalledWith(user);
+    expect(
+      Reflect.getMetadata(CAN_KEY, ReportsController.prototype.getQueueStatus),
+    ).toEqual(['report.read']);
+  });
+
+  it('pauseQueue passes the minutes, defaulting an omitted body to null (indefinite)', async () => {
+    const paused = {
+      paused: true,
+      pausedUntil: null,
+      pausedBy: 'owner-uuid',
+      pausedAt: 'x',
+    };
+    const pause = jest.fn().mockResolvedValue(paused);
+    const controller = controllerWith({ pause });
+
+    await expect(
+      controller.pauseQueue(user, { minutes: 30 } as never),
+    ).resolves.toBe(paused);
+    expect(pause).toHaveBeenLastCalledWith(user, 30);
+
+    await expect(controller.pauseQueue(user, {} as never)).resolves.toBe(
+      paused,
+    );
+    expect(pause).toHaveBeenLastCalledWith(user, null);
+    expect(
+      Reflect.getMetadata(CAN_KEY, ReportsController.prototype.pauseQueue),
+    ).toEqual(['report.queue']);
+  });
+
+  it('resumeQueue delegates the caller and requires report.queue', async () => {
+    const running = {
+      paused: false,
+      pausedUntil: null,
+      pausedBy: null,
+      pausedAt: null,
+    };
+    const resume = jest.fn().mockResolvedValue(running);
+    const controller = controllerWith({ resume });
+
+    await expect(controller.resumeQueue(user)).resolves.toBe(running);
+    expect(resume).toHaveBeenCalledWith(user);
+    expect(
+      Reflect.getMetadata(CAN_KEY, ReportsController.prototype.resumeQueue),
+    ).toEqual(['report.queue']);
   });
 });

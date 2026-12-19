@@ -218,4 +218,43 @@ describe('staff forward geocode gaps (QA)', () => {
       expect(all).not.toContain('test-key');
     });
   });
+
+  describe('upstream network failure cause logging', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('logs the underlying cause stack for a fetch failure with a cause', async () => {
+      const cause = new Error('getaddrinfo ENOTFOUND places.googleapis.com');
+      const failure = Object.assign(new TypeError('fetch failed'), { cause });
+      const provider = {
+        forwardGeocode: jest.fn().mockRejectedValue(failure),
+      };
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await expect(
+        service(provider as unknown as PlacesProvider).geocodeAddress(staff, {
+          address: 'MG Road',
+        }),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(error).toHaveBeenCalledWith('Caused by:', cause.stack);
+    });
+
+    it('logs a non-Error cause as a plain string', async () => {
+      const failure = Object.assign(new TypeError('fetch failed'), {
+        cause: 'socket closed',
+      });
+      const provider = {
+        forwardGeocode: jest.fn().mockRejectedValue(failure),
+      };
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+      await expect(
+        service(provider as unknown as PlacesProvider).geocodeAddress(staff, {
+          address: 'MG Road',
+        }),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(error).toHaveBeenCalledWith('Caused by:', 'socket closed');
+    });
+  });
 });
