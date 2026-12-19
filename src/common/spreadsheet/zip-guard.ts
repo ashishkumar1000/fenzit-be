@@ -57,6 +57,7 @@ export function assertZipWithinLimit(
       throw new ZipGuardError('unreadable');
     const data = buffer.subarray(start, start + compressed);
     used += inflatedSize(method, data, maxInflatedBytes - used);
+    if (used > maxInflatedBytes) throw new ZipGuardError('too_much_data');
   }
 }
 
