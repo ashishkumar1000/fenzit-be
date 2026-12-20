@@ -7,6 +7,17 @@ export const trim = ({ value }: TransformFnParams): unknown =>
   typeof value === 'string' ? value.trim() : value;
 
 /**
+ * Trims a string and maps the empty result to null (null/non-string pass
+ * through untouched) — optional one-line description columns store NULL, never
+ * a blank string.
+ */
+export const trimToNull = ({ value }: TransformFnParams): unknown => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+};
+
+/**
  * Trims a string value and maps an empty result to undefined, so an empty or
  * whitespace-only query param (`?cursor=`) is treated as "not provided" rather
  * than surfacing as a validation error downstream.

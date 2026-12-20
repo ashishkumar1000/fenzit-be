@@ -177,14 +177,19 @@ export class HolidaysService {
     const admin = this.supabaseClientFactory.createAdmin();
     const today = await resolveTenantToday(admin, tenantId);
     const year = query.year;
+    const yearNumber = Number(year);
     // The DTO only pins the SHAPE (^\d{4}$) — year 0000 slips past it and the
     // weekly-off window string `-1-12-20` explodes inside Postgres as a 500.
-    if (Number(year) < 1) {
+    if (yearNumber < 1) {
       throw new BadRequestException({
         error_code: ErrorCode.VALIDATION_ERROR,
         message: 'Year must be 0001 or later.',
       });
     }
+    const padYear = (value: number): string => String(value).padStart(4, '0');
+    const weekWindowFrom =
+      yearNumber === 1 ? '0001-01-01' : `${padYear(yearNumber - 1)}-12-20`;
+    const weekWindowTo = `${padYear(yearNumber + 1)}-01-12`;
     return this.pg.withTransaction(async (tx) => {
       const [
         holidays,
@@ -204,12 +209,7 @@ export class HolidaysService {
         // The window must cover the web console's client-side long-weekend
         // scan (year edges ± 10 days): Dec 20 → Jan 12, not the narrower
         // Dec 30 → Jan 2 the FE once matched.
-        readWeeklyOffDefaults(
-          tx,
-          tenantId,
-          `${Number(year) - 1}-12-20`,
-          `${Number(year) + 1}-01-12`,
-        ),
+        readWeeklyOffDefaults(tx, tenantId, weekWindowFrom, weekWindowTo),
         readHolidayHeadcounts(tx, tenantId, `${year}-01-01`, `${year}-12-31`),
       ]);
       return {
@@ -242,23 +242,38 @@ export class HolidaysService {
     const admin = this.supabaseClientFactory.createAdmin();
     const today = await resolveTenantToday(admin, tenantId);
     const scope = dto.scope ?? 'all';
-    const officeIds = dto.officeIds ?? [];
+    const officeIds = [...new Set(dto.officeIds ?? [])];
+    if (scope !== 'offices' && officeIds.length > 0) {
+      throw new BadRequestException({
+        error_code: ErrorCode.VALIDATION_ERROR,
+        message: 'officeIds only apply when the scope is offices.',
+      });
+    }
+    if (scope === 'offices' && officeIds.length === 0) {
+      throw new BadRequestException({
+        error_code: ErrorCode.VALIDATION_ERROR,
+        message: 'Name at least one office when the scope is offices.',
+      });
+    }
 
-    return this.pg.withTransaction((tx) =>
-      this.insertHolidayInTx(
+    return this.pg.withTransaction(async (tx) => {
+      if (scope === 'offices') {
+        await assertActiveOffices(tx, tenantId, officeIds);
+      }
+      return this.insertHolidayInTx(
         tx,
         tenantId,
         {
           date: dto.date,
           name: dto.name,
-          description: dto.description ?? null,
+          description: normalizeDescription(dto.description),
           scope,
           officeIds,
         },
         { notify: true },
         today,
-      ),
-    );
+      );
+    });
   }
 
   /**
@@ -388,6 +403,17 @@ export class HolidaysService {
       }
       throw error;
     });
+    if (parsedRows.length === 0) {
+      throwBulkInvalid([
+        {
+          row: 0,
+          date: null,
+          name: null,
+          message:
+            'The sheet has no holidays on it. Add the new holidays below the pre-filled rows, or pick the sheet you downloaded from this page.',
+        },
+      ]);
+    }
 
     const admin = this.supabaseClientFactory.createAdmin();
     const today = await resolveTenantToday(admin, tenantId);
@@ -397,6 +423,7 @@ export class HolidaysService {
       const officeIdByName = new Map(
         offices.map((o) => [o.name.toLowerCase(), o.id] as const),
       );
+      const activeIdSet = new Set(offices.map((o) => o.id));
       const existing = new Map(
         (
           await tx.query<{
@@ -499,14 +526,35 @@ export class HolidaysService {
         if (stored !== undefined) {
           const sameName = stored.name.toLowerCase() === row.name.toLowerCase();
           const sameDescription =
-            (stored.description ?? '') === (row.description ?? '');
+            normalizeDescription(stored.description) ===
+            normalizeDescription(row.description);
+          const storedActiveIds =
+            stored.scope === 'offices'
+              ? stored.office_ids.filter((id) => activeIdSet.has(id))
+              : [];
+          // The template pre-fills only ACTIVE office names. A row that still
+          // carries that exact active subset (or blank when every stored office
+          // is now archived) leaves the stored applicability untouched — the
+          // legacy archived office ids stay instead of flipping to all offices.
+          const officeCellMatchesTemplate =
+            stored.scope === 'offices' &&
+            (storedActiveIds.length === 0
+              ? row.officesRaw === null &&
+                scope === 'all' &&
+                officeIds.length === 0
+              : scope === 'offices' &&
+                officeIds.length === storedActiveIds.length &&
+                officeIds.every((id) => storedActiveIds.includes(id)));
           const sameOffices =
-            scope === stored.scope &&
-            (scope === 'all' ||
-              (officeIds.length === stored.office_ids.length &&
-                [...officeIds]
-                  .sort()
-                  .every((id, i) => id === [...stored.office_ids].sort()[i])));
+            officeCellMatchesTemplate ||
+            (scope === stored.scope &&
+              (scope === 'all' ||
+                (officeIds.length === stored.office_ids.length &&
+                  [...officeIds]
+                    .sort()
+                    .every(
+                      (id, i) => id === [...stored.office_ids].sort()[i],
+                    ))));
           if (sameName && sameDescription && sameOffices) {
             skipped += 1;
           } else {
@@ -516,9 +564,11 @@ export class HolidaysService {
               // A case-only rename is Excel's autocorrect, not an intent to
               // rename (the comment above) — keep the stored casing.
               name: sameName ? stored.name : row.name,
-              description: row.description,
-              scope,
-              officeIds,
+              description: normalizeDescription(row.description),
+              scope: officeCellMatchesTemplate ? 'offices' : scope,
+              officeIds: officeCellMatchesTemplate
+                ? stored.office_ids
+                : officeIds,
             });
           }
           continue;
@@ -527,7 +577,7 @@ export class HolidaysService {
           row: row.row,
           date: row.date,
           name: row.name,
-          description: row.description,
+          description: normalizeDescription(row.description),
           scope,
           officeIds,
         });
@@ -607,17 +657,23 @@ export class HolidaysService {
     const today = await resolveTenantToday(admin, tenantId);
 
     return this.pg.withTransaction(async (tx) => {
-      const existing = await readScopedById(tx, tenantId, holidayId);
+      const existing = await readScopedById(tx, tenantId, holidayId, {
+        forUpdate: true,
+      });
       const scope = dto.scope ?? existing.scope;
       const officeIds =
-        dto.officeIds ??
-        (existing.scope === 'offices' ? existing.officeIds : []);
+        dto.officeIds !== undefined
+          ? [...new Set(dto.officeIds)]
+          : scope === 'offices'
+            ? [...new Set(existing.officeIds)]
+            : [];
       const date = dto.date ?? existing.holidayDate;
 
       // An applicability payload that would be silently discarded (officeIds
       // with scope 'all') or silently empty (scope 'offices' without offices)
-      // is a client bug — say so instead of storing a surprise.
-      if (dto.officeIds !== undefined && scope !== 'offices') {
+      // is a client bug — say so instead of storing a surprise. An empty list
+      // with scope 'all' is harmless and accepted for FE compatibility.
+      if (scope !== 'offices' && officeIds.length > 0) {
         throw new BadRequestException({
           error_code: ErrorCode.VALIDATION_ERROR,
           message: 'officeIds only apply when the scope is offices.',
@@ -628,6 +684,16 @@ export class HolidaysService {
           error_code: ErrorCode.VALIDATION_ERROR,
           message: 'Name at least one office when the scope is offices.',
         });
+      }
+      if (
+        scope === 'offices' &&
+        (dto.officeIds !== undefined || dto.scope !== undefined) &&
+        !(
+          existing.scope === 'offices' &&
+          sameIdSet(officeIds, existing.officeIds)
+        )
+      ) {
+        await assertActiveOffices(tx, tenantId, officeIds);
       }
 
       const updated = await tx
@@ -642,7 +708,7 @@ export class HolidaysService {
             tenantId,
             dto.name ?? existing.name,
             dto.description !== undefined
-              ? dto.description
+              ? normalizeDescription(dto.description)
               : existing.description,
             scope,
             date,
@@ -714,7 +780,9 @@ export class HolidaysService {
     const today = await resolveTenantToday(admin, tenantId);
 
     await this.pg.withTransaction(async (tx) => {
-      const existing = await readScopedById(tx, tenantId, holidayId);
+      const existing = await readScopedById(tx, tenantId, holidayId, {
+        forUpdate: true,
+      });
       const deleted = await tx.query(
         `delete from public.holidays where id = $1::uuid and tenant_id = $2::uuid`,
         [holidayId, tenantId],
@@ -792,6 +860,7 @@ async function readScopedById(
   tx: PoolClient,
   tenantId: string,
   holidayId: string,
+  options: { forUpdate?: boolean } = {},
 ): Promise<HolidaySource> {
   const holiday = await tx.query<HolidaySource>(
     `select h.id::text, h.name, h.scope, h.holiday_date::text as "holidayDate",
@@ -800,7 +869,7 @@ async function readScopedById(
                       from public.holiday_offices ho
                       where ho.holiday_id = h.id), '{}') as "officeIds"
      from public.holidays h
-     where h.id = $1::uuid and h.tenant_id = $2::uuid`,
+     where h.id = $1::uuid and h.tenant_id = $2::uuid${options.forUpdate ? ' for update of h' : ''}`,
     [holidayId, tenantId],
   );
   const row = holiday.rows[0];
@@ -808,6 +877,45 @@ async function readScopedById(
     throw holidayNotFound();
   }
   return row;
+}
+
+/**
+ * Holiday writes must not attach an office that no longer accepts new work.
+ * Legacy archived-office rows stay readable/editable by name-only PATCH; any
+ * write that supplies office ids must name active offices only.
+ */
+async function assertActiveOffices(
+  tx: PoolClient,
+  tenantId: string,
+  officeIds: string[],
+): Promise<void> {
+  const wanted = [...new Set(officeIds)];
+  if (wanted.length === 0) return;
+  const { rows } = await tx.query<{ id: string }>(
+    `select id::text as id
+     from public.attendance_offices
+     where tenant_id = $1::uuid and archived_at is null and id = any($2::uuid[])
+     for share`,
+    [tenantId, wanted],
+  );
+  if (rows.length !== wanted.length) {
+    throw new BadRequestException({
+      error_code: ErrorCode.VALIDATION_ERROR,
+      message: 'Unknown or archived office in officeIds',
+    });
+  }
+}
+
+function normalizeDescription(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+}
+
+function sameIdSet(left: string[], right: string[]): boolean {
+  const a = [...new Set(left)].sort();
+  const b = [...new Set(right)].sort();
+  return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
 /**

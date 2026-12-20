@@ -11,10 +11,16 @@ import {
   Matches,
   MaxLength,
   Validate,
+  ValidateIf,
+  ValidationArguments,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
-import { trim, trimArray } from '../../common/utils/trim.transformer';
+import {
+  trim,
+  trimArray,
+  trimToNull,
+} from '../../common/utils/trim.transformer';
 import { AttendanceCalendarDateConstraint } from './attendance-date.validator';
 import { HOLIDAY_SCOPES } from '../../common/day-status/holiday-scope';
 
@@ -43,10 +49,21 @@ export class HolidayOfficeScopeConstraint implements ValidatorConstraintInterfac
     if (scope === 'offices') {
       return Array.isArray(dto.officeIds) && dto.officeIds.length > 0;
     }
-    return true;
+    // A partial PATCH may omit scope and carry officeIds for an existing
+    // offices-scoped holiday — the service resolves the inherited scope. An
+    // explicit scope 'all' still never carries office ids.
+    if (dto.scope === undefined && dto instanceof UpdateHolidayDto) return true;
+    return !Array.isArray(dto.officeIds) || dto.officeIds.length === 0;
   }
 
-  defaultMessage(): string {
+  defaultMessage(args?: ValidationArguments): string {
+    if (args === undefined) {
+      return "scope 'offices' requires a non-empty officeIds list";
+    }
+    const dto = args.object as HolidayScopeFields | undefined;
+    if ((dto?.scope ?? 'all') === 'all') {
+      return 'officeIds only apply when the scope is offices';
+    }
     return "scope 'offices' requires a non-empty officeIds list";
   }
 }
@@ -74,6 +91,7 @@ export class CreateHolidayDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(HOLIDAY_NAME_MAX)
+  @Matches(/^[^\0]*$/, { message: 'must not contain a NUL character' })
   name: string;
 
   @ApiProperty({
@@ -82,10 +100,11 @@ export class CreateHolidayDto {
     example: 'National holiday — birthday of the Father of the Nation',
     required: false,
   })
-  @Transform(trim)
+  @Transform(trimToNull)
   @IsOptional()
   @IsString()
   @MaxLength(HOLIDAY_DESCRIPTION_MAX)
+  @Matches(/^[^\0]*$/, { message: 'must not contain a NUL character' })
   description?: string | null;
 
   @ApiProperty({
@@ -94,7 +113,7 @@ export class CreateHolidayDto {
     example: 'all',
     required: false,
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsIn(HOLIDAY_SCOPES)
   scope?: string;
 
@@ -106,7 +125,7 @@ export class CreateHolidayDto {
   })
   @Transform(trimArray)
   @Type(() => String)
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(200)
   @IsUUID('all', { each: true })
@@ -129,20 +148,22 @@ export class UpdateHolidayDto {
     required: false,
   })
   @Transform(trim)
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @IsNotEmpty()
   @MaxLength(HOLIDAY_NAME_MAX)
+  @Matches(/^[^\0]*$/, { message: 'must not contain a NUL character' })
   name?: string;
 
   @ApiProperty({
     description: 'New description; null clears it.',
     required: false,
   })
-  @Transform(trim)
+  @Transform(trimToNull)
   @IsOptional()
   @IsString()
   @MaxLength(HOLIDAY_DESCRIPTION_MAX)
+  @Matches(/^[^\0]*$/, { message: 'must not contain a NUL character' })
   description?: string | null;
 
   @ApiProperty({
@@ -151,7 +172,7 @@ export class UpdateHolidayDto {
     example: '2026-11-08',
     required: false,
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Validate(AttendanceCalendarDateConstraint)
   date?: string;
 
@@ -159,7 +180,7 @@ export class UpdateHolidayDto {
     description: "'all' or 'offices'.",
     required: false,
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsIn(HOLIDAY_SCOPES)
   scope?: string;
 
@@ -171,7 +192,7 @@ export class UpdateHolidayDto {
   })
   @Transform(trimArray)
   @Type(() => String)
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(200)
   @IsUUID('all', { each: true })

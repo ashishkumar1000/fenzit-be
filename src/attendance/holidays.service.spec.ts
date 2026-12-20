@@ -61,6 +61,8 @@ function build(
     writeError?: { code: string };
     /** The notification gate's verdict (default: enabled). */
     notificationsAllowed?: boolean;
+    /** Office ids treated as archived by the active-office lookup. */
+    archivedOfficeIds?: string[];
     members?: Array<Record<string, unknown>>;
   } = {},
 ) {
@@ -157,6 +159,16 @@ function build(
       }
       if (sql.includes('from public.leave_request_days d')) {
         return Promise.resolve({ rows: opts.approvedLeave ?? [] });
+      }
+      if (
+        sql.includes('from public.attendance_offices') &&
+        sql.includes('id = any($2::uuid[])')
+      ) {
+        const wanted = (params?.[1] as string[]) ?? [];
+        const active = wanted.filter(
+          (id) => !(opts.archivedOfficeIds ?? []).includes(id),
+        );
+        return Promise.resolve({ rows: active.map((id) => ({ id })) });
       }
       if (sql.includes('as tracked')) {
         return Promise.resolve({ rows: [{ tracked: opts.tracked ?? 0 }] });
@@ -360,6 +372,26 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
       ]);
     });
 
+    it('year 0001 is a 200 with a zero-padded weekly-off window (no 0-12-20 explosion)', async () => {
+      const { service, txStatements } = build();
+      await expect(
+        service.getOverview(ownerUser, { year: '0001' }),
+      ).resolves.toMatchObject({ year: '0001' });
+      const weekly = txStatements.find((s) =>
+        s.sql.includes('from public.attendance_weekly_off_defaults'),
+      );
+      expect(weekly?.params).toEqual([TENANT_ID, '0001-01-01', '0002-01-12']);
+    });
+
+    it('year 9999 keeps the padded edge window', async () => {
+      const { service, txStatements } = build();
+      await service.getOverview(ownerUser, { year: '9999' });
+      const weekly = txStatements.find((s) =>
+        s.sql.includes('from public.attendance_weekly_off_defaults'),
+      );
+      expect(weekly?.params).toEqual([TENANT_ID, '9998-12-20', '10000-01-12']);
+    });
+
     it('year 0000 is a 400 — the weekly-off window string would explode in Postgres', async () => {
       const { service } = build();
       await expectErrorCode(
@@ -535,6 +567,192 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
       expect(params?.[6]).toBe(true);
     });
 
+    it('accepts empty officeIds with scope all on PATCH (the FE edit payload)', async () => {
+      const { service, txStatements } = build({ holidayById: [BY_ID_ROW] });
+      await expect(
+        service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          scope: 'all',
+          officeIds: [],
+        }),
+      ).resolves.toMatchObject({ scope: 'all', officeIds: [] });
+      const read = txStatements.find((s) =>
+        s.sql.includes('where h.id = $1::uuid and h.tenant_id = $2::uuid'),
+      );
+      expect(read?.sql).toContain('for update of h');
+    });
+
+    it('rejects non-empty officeIds with scope all on create and update', async () => {
+      const { service } = build();
+      await expectErrorCode(
+        service.createHoliday(ownerUser, {
+          date: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          scope: 'all',
+          officeIds: ['office-1'],
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+    });
+
+    it('dedupes repeated officeIds in create/update responses and join writes', async () => {
+      const { service, holidayOfficeRows } = build();
+      await expect(
+        service.createHoliday(ownerUser, {
+          date: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          scope: 'offices',
+          officeIds: ['office-1', 'office-1', 'office-2'],
+        }),
+      ).resolves.toMatchObject({ officeIds: ['office-1', 'office-2'] });
+      expect(holidayOfficeRows).toEqual([['office-1', 'office-2']]);
+
+      const updateBuild = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-1'] },
+        ],
+      });
+      await expect(
+        updateBuild.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          scope: 'offices',
+          officeIds: ['office-2', 'office-2'],
+        }),
+      ).resolves.toMatchObject({ officeIds: ['office-2'] });
+      expect(updateBuild.holidayOfficeRows).toEqual([['office-2']]);
+    });
+
+    it('normalizes a whitespace-only description to null on create and update', async () => {
+      const createBuild = build();
+      await expect(
+        createBuild.service.createHoliday(ownerUser, {
+          date: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: '   ',
+        }),
+      ).resolves.toMatchObject({ description: null });
+
+      const updateBuild = build({
+        holidayById: [{ ...BY_ID_ROW, description: 'old' }],
+      });
+      const result = await updateBuild.service.updateHoliday(
+        ownerUser,
+        HOLIDAY_ID,
+        {
+          description: '  \t ',
+        },
+      );
+      expect(result.description).toBeNull();
+    });
+
+    it('rejects an archived office id on create and changed office-supplying PATCH, allows legacy unchanged/PATCH name', async () => {
+      const createBuild = build({ archivedOfficeIds: ['office-archived'] });
+      await expectErrorCode(
+        createBuild.service.createHoliday(ownerUser, {
+          date: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          scope: 'offices',
+          officeIds: ['office-archived'],
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+
+      const updateBuild = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-1'] },
+        ],
+        archivedOfficeIds: ['office-archived'],
+      });
+      await expectErrorCode(
+        updateBuild.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          scope: 'offices',
+          officeIds: ['office-archived'],
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+      const guardQuery = updateBuild.txStatements.find((s) =>
+        s.sql.includes('from public.attendance_offices'),
+      );
+      expect(guardQuery?.sql).toContain('archived_at is null');
+      expect(guardQuery?.sql).toContain('for share');
+
+      // A partial officeIds-only PATCH (no scope) inherits the existing scope
+      // and must still reject an archived id, while an active id succeeds.
+      const partialArchived = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-1'] },
+        ],
+        archivedOfficeIds: ['office-archived'],
+      });
+      await expectErrorCode(
+        partialArchived.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          officeIds: ['office-archived'],
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+      const partialActive = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-2'] },
+        ],
+      });
+      await expect(
+        partialActive.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          officeIds: ['office-1'],
+        }),
+      ).resolves.toMatchObject({
+        scope: 'offices',
+        officeIds: ['office-1'],
+      });
+
+      const legacyBuild = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-archived'] },
+        ],
+        archivedOfficeIds: ['office-archived'],
+      });
+      await expect(
+        legacyBuild.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          name: 'Renamed legacy',
+        }),
+      ).resolves.toMatchObject({
+        name: 'Renamed legacy',
+        scope: 'offices',
+        officeIds: ['office-archived'],
+      });
+      expect(
+        legacyBuild.txStatements.some((s) =>
+          s.sql.includes('from public.attendance_offices'),
+        ),
+      ).toBe(false);
+
+      // The edit modal sends scope + the seeded archived officeIds on every
+      // save; when that set is unchanged the write must still succeed.
+      const uiShaped = build({
+        holidayById: [
+          { ...BY_ID_ROW, scope: 'offices', officeIds: ['office-archived'] },
+        ],
+        archivedOfficeIds: ['office-archived'],
+      });
+      await expect(
+        uiShaped.service.updateHoliday(ownerUser, HOLIDAY_ID, {
+          scope: 'offices',
+          officeIds: ['office-archived'],
+          name: 'Modal rename',
+        }),
+      ).resolves.toMatchObject({
+        name: 'Modal rename',
+        scope: 'offices',
+        officeIds: ['office-archived'],
+      });
+      expect(
+        uiShaped.txStatements.some((s) =>
+          s.sql.includes('from public.attendance_offices'),
+        ),
+      ).toBe(false);
+    });
+
     it('officeIds with scope all is a 400, not a silent discard', async () => {
       const { service } = build({ holidayById: [BY_ID_ROW] });
       await expectErrorCode(
@@ -607,7 +825,7 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
 
   describe('removeHoliday', () => {
     it('deletes and fans the removal out for a future holiday', async () => {
-      const { service, notificationRows } = build({
+      const { service, notificationRows, txStatements } = build({
         holidayById: [BY_ID_ROW],
       });
 
@@ -615,6 +833,10 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
         service.removeHoliday(ownerUser, HOLIDAY_ID),
       ).resolves.toBeNull();
       expect(notificationRows).toHaveLength(1);
+      const lockedRead = txStatements.find((s) =>
+        s.sql.includes('where h.id = $1::uuid and h.tenant_id = $2::uuid'),
+      );
+      expect(lockedRead?.sql).toContain('for update of h');
     });
 
     it('maps a vanished row (rowCount 0) to 404 ATTENDANCE_HOLIDAY_NOT_FOUND', async () => {

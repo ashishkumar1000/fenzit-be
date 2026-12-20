@@ -1,5 +1,10 @@
 import type { TransformFnParams } from 'class-transformer';
-import { trim, trimArray, trimToUndefined } from './trim.transformer';
+import {
+  trim,
+  trimArray,
+  trimToNull,
+  trimToUndefined,
+} from './trim.transformer';
 
 const params = (value: unknown) => ({ value }) as TransformFnParams;
 
@@ -31,6 +36,21 @@ describe('trimToUndefined', () => {
     expect(trimToUndefined(params(undefined))).toBeUndefined();
     const obj = { a: 1 };
     expect(trimToUndefined(params(obj))).toBe(obj);
+  });
+});
+
+describe('trimToNull', () => {
+  it('trims strings and maps empty/whitespace-only strings to null', () => {
+    expect(trimToNull(params('  Gandhi Jayanti  '))).toBe('Gandhi Jayanti');
+    expect(trimToNull(params(''))).toBeNull();
+    expect(trimToNull(params('   \t '))).toBeNull();
+  });
+
+  it('passes non-strings through untouched', () => {
+    expect(trimToNull(params(null))).toBeNull();
+    expect(trimToNull(params(undefined))).toBeUndefined();
+    const obj = { a: 1 };
+    expect(trimToNull(params(obj))).toBe(obj);
   });
 });
 

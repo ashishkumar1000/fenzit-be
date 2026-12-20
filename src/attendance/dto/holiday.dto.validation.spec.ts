@@ -30,9 +30,12 @@ describe('HolidayOfficeScopeConstraint', () => {
   const args = (object: Record<string, unknown>) =>
     ({ object }) as ValidationArguments;
 
-  it('accepts all (default) and offices with a non-empty officeIds list', () => {
+  it('accepts all (default + empty ids) and offices with a non-empty officeIds list', () => {
     expect(constraint.validate(undefined, args({}))).toBe(true);
     expect(constraint.validate(undefined, args({ scope: 'all' }))).toBe(true);
+    expect(
+      constraint.validate(undefined, args({ scope: 'all', officeIds: [] })),
+    ).toBe(true);
     expect(
       constraint.validate(
         undefined,
@@ -41,7 +44,7 @@ describe('HolidayOfficeScopeConstraint', () => {
     ).toBe(true);
   });
 
-  it('rejects missing dto, unknown scopes and offices without officeIds', () => {
+  it('rejects missing dto, unknown scopes, offices without officeIds, and all with officeIds', () => {
     expect(constraint.validate(undefined, undefined)).toBe(false);
     expect(constraint.validate(undefined, args({ scope: 'region' }))).toBe(
       false,
@@ -52,12 +55,23 @@ describe('HolidayOfficeScopeConstraint', () => {
     expect(
       constraint.validate(undefined, args({ scope: 'offices', officeIds: [] })),
     ).toBe(false);
+    expect(
+      constraint.validate(
+        undefined,
+        args({ scope: 'all', officeIds: [OFFICE_A] }),
+      ),
+    ).toBe(false);
   });
 
-  it('carries the plain scope message', () => {
+  it('carries the plain scope message, or the all-scope mismatch message with args', () => {
     expect(constraint.defaultMessage()).toBe(
       "scope 'offices' requires a non-empty officeIds list",
     );
+    expect(
+      constraint.defaultMessage(
+        args({ scope: 'all', officeIds: [OFFICE_A] }) as ValidationArguments,
+      ),
+    ).toBe('officeIds only apply when the scope is offices');
   });
 });
 
@@ -158,6 +172,55 @@ describe('CreateHolidayDto validation', () => {
     ).toContain('officeIds');
   });
 
+  it('rejects non-empty officeIds on an all-office create, and maps blank descriptions to null', async () => {
+    const bad = await errorsFor(CreateHolidayDto, {
+      ...base,
+      scope: 'all',
+      officeIds: [OFFICE_A],
+    });
+    expect(props(bad.errors)).toContain('scopeCheck');
+
+    const blank = await errorsFor(CreateHolidayDto, {
+      ...base,
+      description: '   ',
+    });
+    expect(blank.errors).toHaveLength(0);
+    expect(blank.instance.description).toBeNull();
+  });
+
+  it('rejects NUL in name or description (Postgres cannot carry it) as a validation error', async () => {
+    const badName = await errorsFor(CreateHolidayDto, {
+      ...base,
+      name: 'Diwali\u0000Night',
+    });
+    expect(props(badName.errors)).toContain('name');
+    const badDesc = await errorsFor(CreateHolidayDto, {
+      ...base,
+      description: 'Lights\u0000everywhere',
+    });
+    expect(props(badDesc.errors)).toContain('description');
+    // CR/LF stay accepted; the ICS export normalizes them.
+    const crlf = await errorsFor(CreateHolidayDto, {
+      ...base,
+      description: 'Line one\r\nLine two',
+    });
+    expect(crlf.errors).toHaveLength(0);
+  });
+
+  it('rejects explicit null scope/officeIds on create (no silent default coercion)', async () => {
+    expect(
+      props(
+        (await errorsFor(CreateHolidayDto, { ...base, scope: null })).errors,
+      ),
+    ).toContain('scope');
+    expect(
+      props(
+        (await errorsFor(CreateHolidayDto, { ...base, officeIds: null }))
+          .errors,
+      ),
+    ).toContain('officeIds');
+  });
+
   it('caps officeIds at 200 entries', async () => {
     const many = Array.from({ length: 201 }, (_, i) => {
       const suffix = String(i + 1).padStart(12, '0');
@@ -189,6 +252,58 @@ describe('UpdateHolidayDto validation', () => {
 
     const missing = await errorsFor(UpdateHolidayDto, { scope: 'offices' });
     expect(props(missing.errors)).toContain('scopeCheck');
+  });
+
+  it('rejects explicit null for non-clearing fields while omitted fields stay valid', async () => {
+    for (const field of ['name', 'date', 'scope', 'officeIds']) {
+      const { errors } = await errorsFor(UpdateHolidayDto, {
+        [field]: null,
+      });
+      expect(props(errors)).toContain(field);
+    }
+    // Omitted fields are a valid partial PATCH.
+    expect(
+      (await errorsFor(UpdateHolidayDto, { name: 'Renamed' })).errors,
+    ).toHaveLength(0);
+    // Blank description still clears to null.
+    const blank = await errorsFor(UpdateHolidayDto, { description: '   ' });
+    expect(blank.errors).toHaveLength(0);
+    expect(blank.instance.description).toBeNull();
+  });
+
+  it('accepts officeIds without scope (existing offices holiday) and rejects all+officeIds', async () => {
+    const partial = await errorsFor(UpdateHolidayDto, {
+      officeIds: [OFFICE_A],
+      name: 'Renamed',
+    });
+    expect(partial.errors).toHaveLength(0);
+    expect(partial.instance.officeIds).toEqual([OFFICE_A]);
+
+    const bad = await errorsFor(UpdateHolidayDto, {
+      scope: 'all',
+      officeIds: [OFFICE_A],
+    });
+    expect(props(bad.errors)).toContain('scopeCheck');
+    // Empty officeIds with scope all is accepted (FE payload compatibility).
+    expect(
+      (await errorsFor(UpdateHolidayDto, { scope: 'all', officeIds: [] }))
+        .errors,
+    ).toHaveLength(0);
+  });
+
+  it('rejects NUL in name or description', async () => {
+    expect(
+      props(
+        (await errorsFor(UpdateHolidayDto, { name: 'Diwali\u0000Night' }))
+          .errors,
+      ),
+    ).toContain('name');
+    expect(
+      props(
+        (await errorsFor(UpdateHolidayDto, { description: 'Bad\u0000desc' }))
+          .errors,
+      ),
+    ).toContain('description');
   });
 
   it('rejects a malformed date when supplied', async () => {

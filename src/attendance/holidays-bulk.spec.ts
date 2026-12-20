@@ -555,6 +555,141 @@ describe('HolidaysService bulkCreateHolidays', () => {
     ]);
   });
 
+  it('rejects a header-only/zero-row sheet with 422 (matches the FE empty-sheet error)', async () => {
+    const { service } = build();
+    const file = await sheetBuffer([]);
+    await expect(service.bulkCreateHolidays(OWNER, file)).rejects.toMatchObject(
+      {
+        status: 422,
+        response: {
+          error_code: ErrorCode.ATTENDANCE_HOLIDAY_BULK_INVALID,
+          errors: [
+            expect.objectContaining({
+              row: 0,
+              message:
+                'The sheet has no holidays on it. Add the new holidays below the pre-filled rows, or pick the sheet you downloaded from this page.',
+            }),
+          ],
+        },
+      },
+    );
+  });
+
+  it('preserves legacy archived-office scope: unchanged template row skips, description edit keeps archived office', async () => {
+    const archivedId = '00000000-0000-4000-8000-0000000000a9';
+    const existingRow = {
+      d: '2026-10-02',
+      name: 'Gandhi Jayanti',
+      description: null,
+      scope: 'offices',
+      office_ids: [archivedId],
+      id: HOLIDAY_ID,
+    };
+    const unchangedBuild = build({
+      offices: OFFICES,
+      existing: [existingRow],
+    });
+    const unchanged = await unchangedBuild.service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([['2026-10-02', 'Gandhi Jayanti', null, null]]),
+    );
+    expect(unchanged).toMatchObject({ created: 0, updated: 0, skipped: 1 });
+    expect(
+      unchangedBuild.txStatements.filter((s) =>
+        s.sql.includes('update public.holidays'),
+      ),
+    ).toEqual([]);
+
+    const editBuild = build({
+      offices: OFFICES,
+      existing: [existingRow],
+    });
+    const edited = await editBuild.service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([
+        ['2026-10-02', 'Gandhi Jayanti', 'New description', null],
+      ]),
+    );
+    expect(edited.updated).toBe(1);
+    expect(edited.updates[0]).toMatchObject({
+      scope: 'offices',
+      officeIds: [archivedId],
+    });
+    expect(editBuild.holidayOfficeRows).toEqual([[archivedId]]);
+
+    // Explicitly naming "All Offices" is a real request to broaden scope —
+    // only a BLANK cell matches the template's active-only prefill.
+    const broadenBuild = build({
+      offices: OFFICES,
+      existing: [existingRow],
+    });
+    const broadened = await broadenBuild.service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([
+        ['2026-10-02', 'Gandhi Jayanti', null, 'All Offices'],
+      ]),
+    );
+    expect(broadened.updated).toBe(1);
+    expect(broadened.updates[0]).toMatchObject({ scope: 'all', officeIds: [] });
+    expect(broadenBuild.holidayOfficeRows).toEqual([]);
+  });
+
+  it('preserves mixed active+archived office sets: active-only template cell skips or keeps both ids on edit', async () => {
+    const archivedId = '00000000-0000-4000-8000-0000000000a9';
+    const mixedRow = {
+      d: '2026-10-02',
+      name: 'Gandhi Jayanti',
+      description: null,
+      scope: 'offices',
+      office_ids: [OFFICES[0].office_id, archivedId],
+      id: HOLIDAY_ID,
+    };
+    const unchangedBuild = build({ offices: OFFICES, existing: [mixedRow] });
+    const unchanged = await unchangedBuild.service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([
+        ['2026-10-02', 'Gandhi Jayanti', null, 'Head Office'],
+      ]),
+    );
+    expect(unchanged).toMatchObject({ created: 0, updated: 0, skipped: 1 });
+    expect(
+      unchangedBuild.txStatements.filter((s) =>
+        s.sql.includes('update public.holidays'),
+      ),
+    ).toEqual([]);
+
+    const editBuild = build({ offices: OFFICES, existing: [mixedRow] });
+    const edited = await editBuild.service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([
+        ['2026-10-02', 'Gandhi Jayanti', 'Edited mixed', 'Head Office'],
+      ]),
+    );
+    expect(edited.updated).toBe(1);
+    expect(edited.updates[0]).toMatchObject({
+      scope: 'offices',
+      officeIds: [OFFICES[0].office_id, archivedId],
+    });
+    expect(editBuild.holidayOfficeRows).toEqual([
+      [OFFICES[0].office_id, archivedId],
+    ]);
+  });
+
+  it('normalizes blank and padded descriptions through the bulk create path', async () => {
+    const { service } = build({ offices: OFFICES });
+    const result = await service.bulkCreateHolidays(
+      OWNER,
+      await sheetBuffer([
+        ['2026-08-15', 'Blank Desc', '   ', null],
+        ['2026-08-16', 'Padded Desc', '  Trim me  ', null],
+      ]),
+    );
+    expect(result.holidays.map((h) => h.description)).toEqual([
+      null,
+      'Trim me',
+    ]);
+  });
+
   it('surfaces a non-xlsx upload as the plain 422, nothing created', async () => {
     const { service, txStatements } = build();
     await expect(
