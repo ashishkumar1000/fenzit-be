@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsString,
   Matches,
@@ -10,8 +11,10 @@ import {
   IsIn,
   IsOptional,
   IsUUID,
+  MaxLength,
   ValidateIf,
 } from 'class-validator';
+import { trim } from '../../common/utils/trim.transformer';
 import { MEMBERSHIP_ROLES, Role } from '../../common/enums/role.enum';
 import type { MembershipRole } from '../../common/enums/role.enum';
 
@@ -33,7 +36,9 @@ export class InviteMemberDto {
 
   @ApiProperty({ example: 'Ravi Kumar' })
   @IsString()
-  @MinLength(1)
+  @Transform(trim)
+  @MinLength(1, { message: 'name must not be blank' })
+  @MaxLength(80, { message: 'name must be 80 characters or fewer' })
   name: string;
 
   @ApiPropertyOptional({

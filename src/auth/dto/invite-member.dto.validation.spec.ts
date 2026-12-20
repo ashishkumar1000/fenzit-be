@@ -75,6 +75,27 @@ describe('InviteMemberDto validation', () => {
     ).toBe(true);
   });
 
+  it('trims a padded name and rejects a whitespace-only name after trim', async () => {
+    const padded = await errorsFor({ ...base, name: '  Ravi Kumar  ' });
+    expect(padded.errors).toHaveLength(0);
+    expect(padded.instance.name).toBe('Ravi Kumar');
+
+    const blank = await errorsFor({ ...base, name: '   ' });
+    expect(constraintsOf(blank.errors, 'name')).toEqual({
+      minLength: 'name must not be blank',
+    });
+  });
+
+  it('caps the name at 80 characters like the invite dialog and bulk import', async () => {
+    expect(
+      (await errorsFor({ ...base, name: 'a'.repeat(80) })).errors,
+    ).toHaveLength(0);
+    const tooLong = await errorsFor({ ...base, name: 'a'.repeat(81) });
+    expect(constraintsOf(tooLong.errors, 'name')).toEqual({
+      maxLength: 'name must be 80 characters or fewer',
+    });
+  });
+
   it('accepts only company_admin, employee or viewer as role', async () => {
     for (const role of ['company_admin', 'employee', 'viewer']) {
       expect((await errorsFor({ ...base, role })).errors).toHaveLength(0);

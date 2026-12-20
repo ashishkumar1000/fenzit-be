@@ -109,6 +109,43 @@ const membershipInsert = (calls: Array<{ sql: string; params: unknown[] }>) =>
 describe.each([Role.COMPANY_ADMIN, Role.VIEWER] as MembershipRole[])(
   'invite a %s with a manager',
   (role) => {
+    it('refuses a whitespace-only name before any user or membership write', async () => {
+      const { tx, calls } = fakeTx();
+      const blank = Object.assign(new InviteMemberDto(), {
+        countryCode: '+91',
+        phoneNumber: '9876543210',
+        name: '   ',
+      });
+      await expect(
+        inviteInTx(tx, {
+          caller,
+          dto: blank,
+          tenantId: TENANT,
+          role: Role.EMPLOYEE,
+          skillIds: [],
+          employeeCode: 'EMP-9',
+        }),
+      ).rejects.toMatchObject({
+        status: 400,
+        response: {
+          error_code: 'VALIDATION_ERROR',
+          message: "Please enter the employee's name.",
+        },
+      });
+      expect(
+        calls.some((c) => c.sql.includes('insert into public.users')),
+      ).toBe(false);
+      expect(
+        calls.some((c) => c.sql.includes('insert into public.memberships')),
+      ).toBe(false);
+      expect(calls.some((c) => c.sql.includes('from public.tenants'))).toBe(
+        false,
+      );
+      expect(
+        calls.some((c) => c.sql.includes('from public.country_codes')),
+      ).toBe(false);
+    });
+
     it('stores the named manager and the role', async () => {
       const { tx, calls } = fakeTx();
       await invite(tx, role, 'a1');

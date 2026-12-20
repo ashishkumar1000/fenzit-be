@@ -57,6 +57,42 @@ describe('MembersPageQueryDto — query-string contract', () => {
     await expect(transform(query)).rejects.toHaveProperty('status', 422);
   });
 
+  it('names every valid sort value in the refusal so the API copy is complete', async () => {
+    const validSorts = [
+      'joined_new',
+      'joined_old',
+      'name_az',
+      'name_za',
+      'code_az',
+      'code_za',
+    ];
+    let thrown: unknown;
+    try {
+      await transform({ sort: 'random' });
+    } catch (err) {
+      thrown = err;
+    }
+    const response = (
+      thrown as { getResponse?: () => unknown }
+    ).getResponse?.();
+    const text = JSON.stringify(response);
+    expect(text).toContain(
+      'sort must be joined_new, joined_old, name_az, name_za, code_az or code_za',
+    );
+    for (const sort of validSorts) expect(text).toContain(sort);
+  });
+
+  it.each([
+    'joined_new',
+    'joined_old',
+    'name_az',
+    'name_za',
+    'code_az',
+    'code_za',
+  ])('accepts sort %s', async (sort) => {
+    await expect(transform({ sort })).resolves.toMatchObject({ sort });
+  });
+
   it('strips unknown keys instead of letting them reach the service', async () => {
     const dto = await transform({ status: 'active', tenantId: 'other' });
 

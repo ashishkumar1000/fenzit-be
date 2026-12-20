@@ -25,6 +25,7 @@ const SORTS = [
   'code_az',
   'code_za',
 ] as const;
+const SORT_LIST = `${SORTS.slice(0, -1).join(', ')} or ${SORTS[SORTS.length - 1]}`;
 
 type RoleFilter = 'all' | MembershipRole;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
@@ -92,6 +93,8 @@ export class MembersPageQueryDto {
 
   @ApiPropertyOptional({ enum: SORTS, default: 'joined_new' })
   @IsOptional()
-  @IsIn(SORTS, { message: 'sort must be joined_new, joined_old or name_az' })
+  @IsIn(SORTS, {
+    message: `sort must be ${SORT_LIST}`,
+  })
   sort?: Sort;
 }

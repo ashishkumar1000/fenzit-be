@@ -96,6 +96,16 @@ export async function inviteInTx(
     });
   }
 
+  // DTO validation refuses a blank name over HTTP; this guard keeps direct
+  // callers (batch import, internal helpers) from writing one too.
+  const name = dto.name.trim();
+  if (name.length === 0) {
+    throw new BadRequestException({
+      error_code: ErrorCode.VALIDATION_ERROR,
+      message: "Please enter the employee's name.",
+    });
+  }
+
   // The company must exist (404) and the dial code must be one we serve.
   const tenant = await tx.query('select 1 from public.tenants where id = $1', [
     tenantId,
@@ -125,7 +135,6 @@ export async function inviteInTx(
   // serializes against setupCompany (it takes the same users-row lock for
   // the caller), so the "one live membership per person" rule below can
   // never be raced past.
-  const name = dto.name.trim();
   const found = (
     await tx.query<{
       id: string;
