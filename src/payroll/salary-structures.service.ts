@@ -166,13 +166,19 @@ export class SalaryStructuresService {
     // An identical re-save of the same dated revision writes nothing and
     // audits nothing (the employment-save precedent): the owner pressing
     // save twice must not manufacture a change trail.
-    const { data: existing } = await admin
+    const { data: existing, error: existingError } = await admin
       .from('salary_structures')
       .select(STRUCTURE_COLUMNS)
       .eq('tenant_id', tenantId)
       .eq('membership_id', membership.id)
       .eq('effective_from', dto.effectiveFrom)
       .maybeSingle<SalaryStructureRow>();
+    if (existingError) {
+      this.logger.error('Failed to read the existing salary structure:', {
+        error: existingError,
+      });
+      throw internalError('Failed to save the salary structure');
+    }
     if (
       existing &&
       canonicalJson(existing.lines) ===

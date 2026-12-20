@@ -75,6 +75,7 @@ export type WorldOpts = {
   recoveryCount?: number;
   structureRows?: Array<{ effective_from: string; lines: unknown[] }>;
   freshAmount?: string;
+  freshAcknowledged?: boolean;
   freshTag?: string;
   freshLabel?: string;
   sourceEmployeeActive?: boolean;
@@ -182,6 +183,7 @@ export function buildWorld(opts: WorldOpts = {}) {
                       opts.freshAmount ??
                       (opts.line?.data as { amount?: string } | null)?.amount ??
                       '5000.00',
+                    acknowledged: opts.freshAcknowledged ?? false,
                     tag: opts.freshTag ?? 'bonus',
                     label:
                       opts.freshLabel ??

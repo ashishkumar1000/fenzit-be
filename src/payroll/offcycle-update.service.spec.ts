@@ -305,11 +305,34 @@ describe('PayrollOffCycleUpdateService — edit (28-9)', () => {
     expect(body['error_code']).toBe(ErrorCode.RECOVERY_MORE_THAN_PAY);
   });
 
-  it('a label-only edit under a concurrent amount change stores the fresh amount', async () => {
+  it('a label-only edit of a concurrently-flipped unacknowledged recovery is refused', async () => {
     const t = build({
       line: { data: lineRow({ amount: '50.00' }), error: null },
       freshStatus: 'staged',
       freshAmount: '-1200.00',
+      freshAcknowledged: false,
+      freshTag: 'wage',
+    });
+    const { status, body } = await errorOf(() =>
+      t.service.update(adminUser, LINE_ID, { label: 'Renamed' }),
+    );
+    expect(status).toBe(422);
+    expect(String(body['message'])).toBe(
+      'To recover money, confirm that the company takes responsibility for this deduction.',
+    );
+    expect(
+      t.txQueries.some((c) =>
+        String(c[0]).startsWith('update public.payroll_off_cycle_lines'),
+      ),
+    ).toBe(false);
+  });
+
+  it('a label-only edit of a concurrently-flipped acknowledged recovery stores the fresh amount', async () => {
+    const t = build({
+      line: { data: lineRow({ amount: '50.00' }), error: null },
+      freshStatus: 'staged',
+      freshAmount: '-1200.00',
+      freshAcknowledged: true,
       freshTag: 'wage',
       insertRows: [lineRow({ amount: '-1200.00', label: 'Renamed' })],
     });
@@ -356,6 +379,7 @@ describe('PayrollOffCycleUpdateService — edit (28-9)', () => {
       line: { data: lineRow({ amount: '-1200.00' }), error: null },
       freshStatus: 'staged',
       freshAmount: '-1200.00',
+      freshAcknowledged: true,
       insertRows: [lineRow({ amount: '-1200.00', label: 'Renamed' })],
     });
     await expect(
@@ -372,6 +396,7 @@ describe('PayrollOffCycleUpdateService — edit (28-9)', () => {
       line: { data: lineRow({ amount: '-1200.00' }), error: null },
       freshStatus: 'staged',
       freshAmount: '-1200.00',
+      freshAcknowledged: true,
       insertRows: [lineRow({ amount: '-1200.00' })],
     });
     await expect(

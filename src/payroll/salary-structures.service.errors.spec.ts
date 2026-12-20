@@ -30,6 +30,7 @@ function setup(opts: {
   upsert?: Result;
 }) {
   const rpcCalls: Array<Record<string, unknown>> = [];
+  const upserts: unknown[] = [];
   const from = jest.fn((table: string) => {
     if (table === 'memberships') {
       const result = opts.membership ?? {
@@ -65,8 +66,9 @@ function setup(opts: {
       qb['select'] = jest.fn(() => qb);
       qb['eq'] = jest.fn(() => qb);
       qb['order'] = jest.fn(() => qb);
-      qb['upsert'] = jest.fn(() => {
+      qb['upsert'] = jest.fn((payload: unknown) => {
         upserted = true;
+        upserts.push(payload);
         return qb;
       });
       qb['maybeSingle'] = jest.fn(() =>
@@ -96,6 +98,7 @@ function setup(opts: {
   return {
     service: new SalaryStructuresService(factory as never),
     rpcCalls,
+    upserts,
   };
 }
 
@@ -118,6 +121,23 @@ describe('SalaryStructuresService — failed reads and writes', () => {
       status: 500,
       response: { message: 'Failed to load the salary structures' },
     });
+  });
+
+  it('turns a failed existing-revision lookup into a 500 and writes nothing', async () => {
+    const { service, rpcCalls, upserts } = setup({
+      existing: { data: null, error: { message: 'down' } },
+    });
+    await expect(
+      service.save(user, 'u1', {
+        effectiveFrom: '2026-09-01',
+        lines: [{ componentId: BASIC_ID, amount: '20000.00' }],
+      }),
+    ).rejects.toMatchObject({
+      status: 500,
+      response: { message: 'Failed to save the salary structure' },
+    });
+    expect(rpcCalls).toHaveLength(0);
+    expect(upserts).toHaveLength(0);
   });
 
   it('turns a generic upsert failure into a 500 and audits nothing', async () => {

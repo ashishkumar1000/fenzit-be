@@ -33,6 +33,9 @@ interface SalaryComponentRow {
 const COMPONENT_COLUMNS =
   'id, tenant_id, name, is_basic, active, created_at, updated_at';
 
+/** Page size for the paginated structure-reference read. */
+const DEACTIVATION_PAGE_SIZE = 1000;
+
 /** How a create/update answer reads on the wire. */
 export function toComponentView(row: SalaryComponentRow): SalaryComponentView {
   return {
@@ -186,6 +189,17 @@ export class PayrollComponentsService {
       updates['is_basic'] = dto.isBasic;
       changedFields.push('isBasic');
     }
+    const nextIsBasic = dto.isBasic === undefined ? row.is_basic : dto.isBasic;
+    const nextActive = dto.active === undefined ? row.active : dto.active;
+    if (
+      nextIsBasic &&
+      !nextActive &&
+      (dto.isBasic !== undefined || dto.active !== undefined)
+    ) {
+      throw validationError(
+        'The basic salary component must stay active — turn it on or remove its Basic status first',
+      );
+    }
     if (dto.active === false && row.active) {
       await this.refuseDeactivation(admin, tenantId, row.name, id);
     }
@@ -293,16 +307,11 @@ export class PayrollComponentsService {
 
   /**
    * Deactivation is refused while ANY structure row of the company references
-   * the component — the answer lists the employees (capped), so the admin
-   * knows exactly whose structure to fix first. The probe is a server-side
-   * JSONB containment filter with an exact count, so its cost does not grow
-   * with how many structures a company has and no row limit can silently
-   * truncate the answer; only the first five referencing memberships are
-   * read, for the display names. A structure save that slips in between this
-   * probe and the update below leaves a deactivated-but-referenced component
-   * behind — accepted and self-healing: the stored structure stays valid for
-   * the run, and the next deactivation attempt refuses (the probe runs
-   * before every attempt).
+   * the component — the answer lists the DISTINCT employees (capped at five
+   * names plus the exact remainder), so the admin knows exactly whose
+   * structure to fix first. Structure rows are paginated through the server's
+   * row cap, so one person with many dated revisions is never miscounted as
+   * several employees and large companies are not truncated.
    */
   private async refuseDeactivation(
     admin: ReturnType<SupabaseClientFactory['createAdmin']>,
@@ -310,41 +319,51 @@ export class PayrollComponentsService {
     componentName: string,
     componentId: string,
   ): Promise<void> {
-    const referenceFilter = () =>
-      admin
+    const membershipIds = new Set<string>();
+    let from = 0;
+    let total: number | null = null;
+    for (;;) {
+      const {
+        data: rows,
+        error: rowsError,
+        count,
+      } = await admin
         .from('salary_structures')
-        .select('id', { count: 'exact', head: true })
-        .eq('tenant_id', tenantId)
-        .contains('lines', JSON.stringify([{ componentId }]));
-    const { count, error } = await referenceFilter();
-    if (error) {
-      this.logger.error('Failed to probe the structure references:', { error });
-      throw internalError('Failed to update the salary component');
-    }
-    const references = count ?? 0;
-    if (references > 0) {
-      const { data: firstRows, error: rowsError } = await admin
-        .from('salary_structures')
-        .select('membership_id')
+        .select('membership_id', { count: from === 0 ? 'exact' : undefined })
         .eq('tenant_id', tenantId)
         .contains('lines', JSON.stringify([{ componentId }]))
         .order('membership_id')
-        .range(0, 4);
+        .order('id')
+        .range(from, from + DEACTIVATION_PAGE_SIZE - 1);
       if (rowsError) {
         this.logger.error('Failed to read the referencing structures:', {
           error: rowsError,
         });
         throw internalError('Failed to update the salary component');
       }
-      const membershipIds = (firstRows ?? [])
-        .map((row) => String(row.membership_id))
-        .filter((id) => id.length > 0);
-      const names = await this.employeeNamesFor(admin, tenantId, membershipIds);
-      throw new ConflictException({
-        error_code: ErrorCode.SALARY_COMPONENT_IN_USE,
-        message: `"${componentName}" is part of the salary structure of ${employeeNameList(names, references)} — replace it in those structures before deactivating it`,
-      });
+      const page = (rows ?? []) as unknown as Array<{
+        membership_id?: unknown;
+      }>;
+      for (const row of page) {
+        const membershipId = String(row.membership_id ?? '');
+        if (membershipId.length > 0) membershipIds.add(membershipId);
+      }
+      if (total === null && typeof count === 'number') total = count;
+      if (page.length < DEACTIVATION_PAGE_SIZE) break;
+      if (total !== null && from + page.length >= total) break;
+      from += DEACTIVATION_PAGE_SIZE;
     }
+    const distinct = [...membershipIds];
+    if (distinct.length === 0) return;
+    const names = await this.employeeNamesFor(
+      admin,
+      tenantId,
+      distinct.slice(0, 5),
+    );
+    throw new ConflictException({
+      error_code: ErrorCode.SALARY_COMPONENT_IN_USE,
+      message: `"${componentName}" is part of the salary structure of ${employeeNameList(names, distinct.length)} — replace it in those structures before deactivating it`,
+    });
   }
 
   /** Employee display names for membership ids, tenant-scoped, ordered. */

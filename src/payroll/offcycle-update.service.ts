@@ -89,8 +89,11 @@ export class PayrollOffCycleUpdateService {
     const amount = dto.amount ?? Number(line.amount);
     const amountChanged =
       dto.amount !== undefined && dto.amount !== Number(line.amount);
-    const acknowledged = dto.acknowledged === true || !amountChanged;
-    assertAmount(amount, acknowledged);
+    // Early feedback only: the locked fresh row is the authority for the
+    // acknowledgment below, so a concurrent flip to negative cannot borrow
+    // the pre-read line's state.
+    const acknowledgedSeen = dto.acknowledged === true || !amountChanged;
+    assertAmount(amount, acknowledgedSeen);
     assertLabel(dto.label);
     const monthChanged = dto.month !== undefined && dto.month !== line.month;
     if (monthChanged) {
@@ -128,12 +131,13 @@ export class PayrollOffCycleUpdateService {
           month: string;
           membership_id: string;
           amount: string;
+          acknowledged: boolean;
           tag: string;
           label: string;
           user_id: string;
         }>(
           `select l.status, l.month, l.membership_id::text as membership_id,
-                  l.amount::text as amount, l.tag, l.label,
+                  l.amount::text as amount, l.acknowledged, l.tag, l.label,
                   m.user_id::text as user_id
              from public.payroll_off_cycle_lines l
              join public.memberships m on m.id = l.membership_id
@@ -171,8 +175,14 @@ export class PayrollOffCycleUpdateService {
         }
         // Validate the RESULT from the fresh, locked row, including the
         // request's acknowledgment — a concurrent flip to negative must not
-        // manufacture consent.
+        // manufacture consent. A label-only edit of a recovery keeps the
+        // stored acknowledgment only; a new/changed negative needs this
+        // request's explicit acknowledgment.
         const resultAmount = dto.amount ?? freshAmount;
+        const resultChanged = resultAmount !== freshAmount;
+        const acknowledged =
+          dto.acknowledged === true ||
+          (!resultChanged && freshRow.acknowledged === true);
         assertAmount(resultAmount, acknowledged);
         const sameSlot =
           membershipId === freshRow.membership_id && month === freshRow.month;

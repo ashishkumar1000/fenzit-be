@@ -83,7 +83,7 @@ function setup(opts: Handlers) {
       }
       if (table === 'salary_structures') {
         if (state.count) {
-          return opts.structureCount ?? { data: null, count: 0, error: null };
+          return opts.referenceRows ?? { data: [], count: 0, error: null };
         }
         return opts.referenceRows ?? { data: [], error: null };
       }
@@ -257,22 +257,9 @@ describe('PayrollComponentsService — failure branches', () => {
     expect(body['message']).toBe('Failed to save the salary component');
   });
 
-  it('deactivation turns a failed reference count into a 500', async () => {
+  it('deactivation turns a failed reference read into a 500', async () => {
     const { service } = setup({
       componentRow: row(),
-      structureCount: { data: null, count: null, error: { message: 'down' } },
-    });
-    const { status, body } = await errorOf(
-      service.update(user, 'c2', { active: false } as never),
-    );
-    expect(status).toBe(500);
-    expect(body['message']).toBe('Failed to update the salary component');
-  });
-
-  it('deactivation turns a failed display-rows read into a 500', async () => {
-    const { service } = setup({
-      componentRow: row(),
-      structureCount: { data: null, count: 1, error: null },
       referenceRows: { data: null, error: { message: 'down' } },
     });
     const { status, body } = await errorOf(
@@ -285,7 +272,6 @@ describe('PayrollComponentsService — failure branches', () => {
   it('deactivation turns a failed employee-name read into a 500', async () => {
     const { service } = setup({
       componentRow: row(),
-      structureCount: { data: null, count: 1, error: null },
       referenceRows: { data: [{ membership_id: 'm1' }], error: null },
       nameRows: { data: null, error: { message: 'down' } },
     });

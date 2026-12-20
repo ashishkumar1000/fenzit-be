@@ -42,6 +42,8 @@ function build(
     let selectArg: unknown = null;
     let headCount = false;
     let ranged = false;
+    let rangeFrom = 0;
+    let rangeTo = 999;
     const eqCalls: Array<[string, unknown]> = [];
     let ordered = false;
     let insertPayload: Record<string, unknown> | undefined;
@@ -50,8 +52,10 @@ function build(
       b[name] = jest.fn(() => b);
     }
     b['contains'] = jest.fn(() => b);
-    b['range'] = jest.fn(() => {
+    b['range'] = jest.fn((from: number, to: number) => {
       ranged = true;
+      rangeFrom = from;
+      rangeTo = to;
       return b;
     });
     b['eq'] = jest.fn((col: string, value: unknown) => {
@@ -124,7 +128,12 @@ function build(
           return;
         }
         if (ranged) {
-          resolve({ data: opts.referenceRows ?? [], error: null });
+          const all = opts.referenceRows ?? [];
+          resolve({
+            data: all.slice(rangeFrom, rangeTo + 1),
+            count: opts.structureRefCount ?? all.length,
+            error: null,
+          });
           return;
         }
         resolve({ data: null, error: null });
@@ -360,6 +369,70 @@ describe('PayrollComponentsService — the library (CAP-1)', () => {
     expect(t.updatePayloads).toHaveLength(0);
   });
 
+  it('counts distinct employees, not revisions, in the deactivation refusal', async () => {
+    const t = build({
+      row: componentRow({ name: 'HRA', is_basic: false }),
+      structureRefCount: 3,
+      referenceRows: [
+        { membership_id: 'm-1' },
+        { membership_id: 'm-1' },
+        { membership_id: 'm-1' },
+      ],
+      nameRows: [{ id: 'm-1', users: { name: 'Asha V' } }],
+    });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'comp-1', { active: false }),
+    );
+    expect(err.status).toBe(409);
+    expect(String(err.body['message'])).toContain('Asha V —');
+    expect(String(err.body['message'])).not.toContain('more');
+    expect(t.updatePayloads).toHaveLength(0);
+  });
+
+  it('refuses making an inactive component Basic with a 422', async () => {
+    const t = build({
+      row: componentRow({
+        id: 'comp-2',
+        name: 'HRA',
+        is_basic: false,
+        active: false,
+      }),
+    });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'comp-2', { isBasic: true }),
+    );
+    expect(err.status).toBe(422);
+    expect(String(err.body['message'])).toContain('must stay active');
+    expect(t.updatePayloads).toHaveLength(0);
+  });
+
+  it('refuses deactivating the Basic component even with no structures', async () => {
+    const t = build({
+      row: componentRow({ name: 'Basic', is_basic: true, active: true }),
+      referenceRows: [],
+    });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'comp-1', { active: false }),
+    );
+    expect(err.status).toBe(422);
+    expect(String(err.body['message'])).toContain('must stay active');
+    expect(t.updatePayloads).toHaveLength(0);
+  });
+
+  it('refuses deactivating a referenced Basic component with must-stay-active before probing structures', async () => {
+    const t = build({
+      row: componentRow({ name: 'Basic', is_basic: true, active: true }),
+      referenceRows: [{ membership_id: 'm-1' }],
+      nameRows: [{ id: 'm-1', users: { name: 'Asha' } }],
+    });
+    const err = await httpError(
+      t.service.update(companyAdmin, 'comp-1', { active: false }),
+    );
+    expect(err.status).toBe(422);
+    expect(String(err.body['message'])).toContain('must stay active');
+    expect(t.updatePayloads).toHaveLength(0);
+  });
+
   it('deactivates a component nothing references', async () => {
     const t = build({
       row: componentRow({ name: 'HRA', is_basic: false }),
@@ -431,11 +504,14 @@ describe('PayrollComponentsService — the library (CAP-1)', () => {
   });
 });
 
-it('a truncated display list still states the full count', async () => {
+it('paginates past the row cap and counts distinct employees exactly', async () => {
+  const rows = Array.from({ length: 1001 }, (_, i) => ({
+    membership_id: `m-${(i % 6) + 1}`,
+  }));
   const t = build({
     row: componentRow({ name: 'HRA', is_basic: false }),
-    structureRefCount: 7,
-    referenceRows: [1, 2, 3, 4, 5].map((i) => ({ membership_id: `m-${i}` })),
+    structureRefCount: 1001,
+    referenceRows: rows,
     nameRows: [1, 2, 3, 4, 5].map((i) => ({
       id: `m-${i}`,
       users: { name: `E${i}` },
@@ -446,8 +522,11 @@ it('a truncated display list still states the full count', async () => {
   );
   expect(err.status).toBe(409);
   expect(String(err.body['message'])).toContain(
-    'E1, E2, E3, E4, E5 and 2 more',
+    'E1, E2, E3, E4, E5 and 1 more',
   );
+  expect(
+    t.from.mock.calls.filter(([table]) => table === 'salary_structures'),
+  ).toHaveLength(2);
 });
 
 it('renaming into a taken name is refused before any write (probe excludes self)', async () => {
