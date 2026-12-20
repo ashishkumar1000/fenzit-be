@@ -483,6 +483,38 @@ describe('HolidaysService bulkCreateHolidays', () => {
     ]);
   });
 
+  it('OVERRIDES an offices holiday when the row names a different active office set', async () => {
+    const file = await sheetBuffer([
+      ['2026-10-02', 'Gandhi Jayanti', null, 'Test Branch'],
+    ]);
+    const { service, txStatements, holidayOfficeRows } = build({
+      offices: OFFICES,
+      existing: [
+        {
+          d: '2026-10-02',
+          name: 'Gandhi Jayanti',
+          description: null,
+          scope: 'offices',
+          office_ids: [OFFICES[0].office_id],
+          id: HOLIDAY_ID,
+        },
+      ],
+    });
+    const result = await service.bulkCreateHolidays(OWNER, file);
+
+    expect(result.updated).toBe(1);
+    expect(result.skipped).toBe(0);
+    expect(result.updates[0]).toMatchObject({
+      scope: 'offices',
+      officeIds: [OFFICES[1].office_id],
+    });
+    const update = txStatements.find((s) =>
+      s.sql.includes('update public.holidays'),
+    );
+    expect(update?.params?.[4]).toBe('offices');
+    expect(holidayOfficeRows).toEqual([[OFFICES[1].office_id]]);
+  });
+
   it('a sheet that adds one AND overrides another answers both in one transaction', async () => {
     const file = await sheetBuffer([
       ['2026-10-02', 'Gandhi Jayanti', 'Father of the nation', null],

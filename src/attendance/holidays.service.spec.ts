@@ -491,6 +491,22 @@ describe('HolidaysService (pg rewrite, console redesign 2026-11-26)', () => {
       );
     });
 
+    it('rejects offices scope with no officeIds at the service guard', async () => {
+      const { service, txStatements } = build();
+      await expectErrorCode(
+        service.createHoliday(ownerUser, {
+          ...dto,
+          scope: 'offices',
+          officeIds: [],
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+      expect(
+        txStatements.some((s) => s.sql.includes('insert into public.holidays')),
+      ).toBe(false);
+    });
+
     it('requires a tenant — 400 before anything runs', async () => {
       const { service } = build();
       await expectErrorCode(
