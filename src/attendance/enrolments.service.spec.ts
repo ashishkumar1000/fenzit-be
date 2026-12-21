@@ -475,6 +475,55 @@ describe('EnrolmentsService (story 15-7)', () => {
       expect(members.eq).toHaveBeenCalledWith('is_owner', false);
     });
 
+    it('includes disabled history-only members only when includeHistory is requested', async () => {
+      const admin = {
+        from: jest.fn((table: string) => {
+          const qb: Record<string, jest.Mock> = {};
+          for (const m of ['select', 'eq', 'neq', 'in', 'order']) {
+            qb[m] = jest.fn().mockReturnValue(qb);
+          }
+          const result =
+            table === 'memberships'
+              ? {
+                  data: [
+                    {
+                      user_id: EMPLOYEE,
+                      role: 'employee',
+                      status: 'active',
+                      employee_code: 'E-001',
+                      created_at: '2026-09-01T00:00:00Z',
+                      users: {
+                        name: 'Ravi',
+                        country_code: '+91',
+                        phone_number: '9876543210',
+                        disabled: true,
+                      },
+                    },
+                  ],
+                  error: null,
+                }
+              : { data: [VIEW_ROW], error: null };
+          qb.then = jest.fn((resolve: (v: unknown) => unknown) =>
+            Promise.resolve(resolve(result)),
+          );
+          return qb;
+        }),
+      };
+      const service = new EnrolmentsService(
+        { createAdmin: () => admin } as unknown as SupabaseClientFactory,
+        {} as unknown as PgPoolFactory,
+        storageStub,
+      );
+
+      await expect(service.listEnrolments(owner)).resolves.toEqual([]);
+      const history = await service.listEnrolments(owner, true);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({
+        employeeId: EMPLOYEE,
+        employeeName: 'Ravi',
+      });
+    });
+
     it('gives a roster row its employee photo link', async () => {
       const builders: Record<string, Record<string, jest.Mock>[]> = {};
       const admin = {

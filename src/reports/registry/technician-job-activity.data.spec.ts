@@ -338,6 +338,40 @@ describe('TechnicianJobActivityData — fetchTechnicianJobActivityData (story 12
       expect(members.calls.get('neq')).toBeUndefined();
     });
 
+    it('keeps a disabled technician name and EMP code from history', async () => {
+      const client = makeSupabase({
+        tenants: [TENANT_OK],
+        jobs: [
+          {
+            data: [rawJob({ id: 'j1', technician_id: 't1' })],
+            error: null,
+            count: 1,
+          },
+        ],
+        memberships: [
+          {
+            data: [
+              memberRow('t1', {
+                name: 'Ravi Disabled',
+                employeeCode: 'EMP-t1',
+                disabled: true,
+              }),
+            ],
+            error: null,
+          },
+        ],
+        attachments: [{ data: [], error: null }],
+      });
+
+      const result = await fetchTechnicianJobActivityData(
+        makeCtx(client.supabase),
+      );
+
+      expect(result.technicians).toEqual([
+        { id: 't1', name: 'Ravi Disabled', employeeCode: 'EMP-t1' },
+      ]);
+    });
+
     it('a selected technician with zero jobs keeps their section (FR18)', async () => {
       const client = makeSupabase({
         tenants: [TENANT_OK],

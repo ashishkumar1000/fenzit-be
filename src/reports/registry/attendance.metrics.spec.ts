@@ -336,6 +336,47 @@ describe('computeAttendanceExceptions — needs attention, from real shapes', ()
     ).toHaveLength(0);
   });
 
+  it('an untracked gap breaks an absence streak', () => {
+    const rows = [
+      row({ workDate: '2026-09-24' }),
+      row({
+        workDate: '2026-09-25',
+        ctx: { tracked: false },
+        record: null,
+      }),
+      row({ workDate: '2026-09-26' }),
+    ];
+    expect(
+      computeAttendanceExceptions(rows, new Map()).filter(
+        (e) => e.kind === 'absent_streak',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('untracked rows never emit fake-location, late, missing-checkout or corrected exceptions', () => {
+    const rows = [
+      fullDay('2026-09-25'),
+      row({
+        workDate: '2026-09-26',
+        ctx: { tracked: false },
+        record: null,
+        hasUnackMockedAttempt: true,
+        override: override({ work_date: '2026-09-26', status: 'present' }),
+      }),
+    ];
+    const exceptions = computeAttendanceExceptions(rows, new Map());
+    expect(
+      exceptions.filter((e) =>
+        [
+          'fake_location',
+          'repeat_late',
+          'missing_checkout',
+          'corrected',
+        ].includes(e.kind),
+      ),
+    ).toHaveLength(0);
+  });
+
   it('repeat late fires from 3 late days', () => {
     const rows = [
       row({

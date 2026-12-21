@@ -90,6 +90,14 @@ function monthlyRangeError(message: string): HttpException {
   );
 }
 
+/** Same month/day two years out, clamped to the target month's last day so a
+ *  leap day (2028-02-29) never becomes an invalid SQL date (2030-02-29). */
+function twoYearsWindowEnd(today: string): string {
+  const [year, month, day] = today.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year + 2, month, 0)).getUTCDate();
+  return `${year + 2}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
 /**
  * The owner's monthly read: every enrolment covering ANY date of the range
  * (a mid-month joiner still gets their covered dates; FR-28's
@@ -301,7 +309,7 @@ export class MonthlyService {
     // Two years out is plenty for a "next 10" list — an unbounded window
     // makes the read (and the assignment join over its last date) grow with
     // the tenant's whole calendar forever.
-    const windowEnd = `${Number(today.slice(0, 4)) + 2}${today.slice(4)}`;
+    const windowEnd = twoYearsWindowEnd(today);
     const holidays = await readScopedHolidaysBetween(
       tx,
       tenantId,

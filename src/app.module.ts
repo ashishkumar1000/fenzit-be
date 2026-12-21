@@ -153,6 +153,12 @@ import { TelemetryShutdown } from './telemetry';
           .positive()
           .max(2147483647)
           .default(5000),
+        // Employee-day oversize guard for the attendance report (pipeline default 25_000).
+        REPORT_MAX_ATTENDANCE_ROWS: Joi.number()
+          .integer()
+          .positive()
+          .max(2147483647)
+          .default(25000),
         REPORT_MAX_ATTEMPTS: Joi.number()
           .integer()
           .positive()

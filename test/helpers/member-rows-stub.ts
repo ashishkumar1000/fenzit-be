@@ -18,6 +18,7 @@ export interface StubMemberRow {
     country_code: string;
     phone_number: string;
     avatar_key: string | null;
+    disabled?: boolean;
     user_skills?: unknown;
   } | null;
 }
@@ -35,6 +36,7 @@ export function memberRow(
     phoneNumber?: string;
     skills?: Array<{ id: string; name: string }>;
     avatarKey?: string | null;
+    disabled?: boolean;
   } = {},
 ): StubMemberRow {
   return {
@@ -48,6 +50,7 @@ export function memberRow(
       country_code: over.countryCode ?? '+91',
       phone_number: over.phoneNumber ?? '9000000000',
       avatar_key: over.avatarKey ?? null,
+      disabled: over.disabled ?? false,
       ...(over.skills
         ? { user_skills: over.skills.map((skills) => ({ skills })) }
         : {}),

@@ -1,5 +1,7 @@
+import { InternalServerErrorException } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { attendanceReportDefinition } from './attendance.definition';
+import { ErrorCode } from '../../common/enums/error-code.enum';
 
 function chain(result: { data: unknown; error: unknown }) {
   return {
@@ -48,18 +50,23 @@ describe('AttendanceReportDefinition — validation and access read failures', (
     ).toThrow('You can include at most 50 offices in one report.');
   });
 
-  it('maps a settings read error to VALIDATION_ERROR', async () => {
+  it('maps a settings read error to 500 INTERNAL_SERVER_ERROR', async () => {
     const admin = adminFor({
       attendance_settings: { data: null, error: { message: 'db down' } },
     });
-    await expect(
-      attendanceReportDefinition.validateAccess!(admin, TENANT, { ...base }),
-    ).rejects.toMatchObject({
-      response: { message: 'Failed to verify the attendance module' },
+    const error = await attendanceReportDefinition.validateAccess!(
+      admin,
+      TENANT,
+      { ...base },
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as InternalServerErrorException).getResponse()).toEqual({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'Failed to verify the attendance module',
     });
   });
 
-  it('maps an offices read error to VALIDATION_ERROR', async () => {
+  it('maps an offices read error to 500 INTERNAL_SERVER_ERROR', async () => {
     const admin = adminFor({
       attendance_settings: {
         data: { enabled: true, setup_completed_at: 'x' },
@@ -67,17 +74,19 @@ describe('AttendanceReportDefinition — validation and access read failures', (
       },
       attendance_offices: { data: null, error: { message: 'offices down' } },
     });
-    await expect(
-      attendanceReportDefinition.validateAccess!(admin, TENANT, {
-        ...base,
-        office_ids: ['o1'],
-      }),
-    ).rejects.toMatchObject({
-      response: { message: 'Failed to verify the selected offices' },
+    const error = await attendanceReportDefinition.validateAccess!(
+      admin,
+      TENANT,
+      { ...base, office_ids: ['o1'] },
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as InternalServerErrorException).getResponse()).toEqual({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'Failed to verify the selected offices',
     });
   });
 
-  it('maps an enrolments read error to VALIDATION_ERROR', async () => {
+  it('maps an enrolments read error to 500 INTERNAL_SERVER_ERROR', async () => {
     const admin = adminFor({
       attendance_settings: {
         data: { enabled: true, setup_completed_at: 'x' },
@@ -88,13 +97,15 @@ describe('AttendanceReportDefinition — validation and access read failures', (
         error: { message: 'enrolments down' },
       },
     });
-    await expect(
-      attendanceReportDefinition.validateAccess!(admin, TENANT, {
-        ...base,
-        technician_ids: ['e1'],
-      }),
-    ).rejects.toMatchObject({
-      response: { message: 'Failed to verify the selected employees' },
+    const error = await attendanceReportDefinition.validateAccess!(
+      admin,
+      TENANT,
+      { ...base, technician_ids: ['e1'] },
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as InternalServerErrorException).getResponse()).toEqual({
+      error_code: ErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'Failed to verify the selected employees',
     });
   });
 });

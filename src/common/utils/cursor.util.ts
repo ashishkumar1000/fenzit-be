@@ -19,6 +19,9 @@ export type CursorScope =
   | 'profile-jobs-today'
   | 'notifications-list'
   | 'reports-list'
+  /** Reports list filtered by reportType: one scope per type so a cursor
+   *  minted under one filter can never be replayed under another. */
+  | `reports-list:${string}`
   | 'approval-queue'
   | 'leave-me-list'
   | 'leave-owner-list'

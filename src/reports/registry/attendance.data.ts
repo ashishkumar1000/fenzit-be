@@ -159,7 +159,8 @@ function weekLabel(start: string, end: string): string {
 function tooLarge(): BadRequestException {
   return new BadRequestException({
     error_code: ErrorCode.REPORT_TOO_LARGE,
-    message: 'That date range is too large. Please choose a shorter range.',
+    message:
+      'That report is too large. Choose a shorter date range or fewer employees.',
   });
 }
 
@@ -224,6 +225,8 @@ async function fetchEmployeeNames(
       members = await listCompanyMembers(supabase, tenantId, {
         userIds: employeeIds.slice(i, i + IN_CHUNK_SIZE),
         includeRemoved: true,
+        // A disabled account still owns its past days — show its name/code.
+        includeDisabled: true,
         // Names and codes for the report — never the create-jobs read.
         withJobSettings: false,
       });

@@ -76,6 +76,20 @@ describe('listCompanyMembers', () => {
     expect(members.map((m) => m.userId)).toEqual(['u-live']);
   });
 
+  it('returns disabled people only when a history read opts in', async () => {
+    const { admin } = stub({
+      data: [
+        row({ user_id: 'u-live' }),
+        row({ user_id: 'u-off', users: identity({ disabled: true }) }),
+      ],
+      error: null,
+    });
+    const members = await listCompanyMembers(admin, 'tenant-A', {
+      includeDisabled: true,
+    });
+    expect(members.map((m) => m.userId)).toEqual(['u-live', 'u-off']);
+  });
+
   it('skips a membership whose identity row is missing rather than inventing one', async () => {
     const { admin } = stub({
       data: [row({ user_id: 'u-orphan', users: null }), row()],
@@ -97,6 +111,12 @@ describe('listCompanyMembers', () => {
     const { admin, calls } = stub({ data: [], error: null });
     await listCompanyMembers(admin, 'tenant-A', { userIds: ['u-1', 'u-2'] });
     expect(calls).toContainEqual(['in', ['user_id', ['u-1', 'u-2']]]);
+  });
+
+  it('leaves the company owner out when asked', async () => {
+    const { admin, calls } = stub({ data: [], error: null });
+    await listCompanyMembers(admin, 'tenant-A', { excludeOwner: true });
+    expect(calls).toContainEqual(['eq', ['is_owner', false]]);
   });
 
   it('filters by role when a role is asked for', async () => {
@@ -138,7 +158,7 @@ describe('listCompanyMembers', () => {
     const [member] = await listCompanyMembers(admin, 'tenant-A');
     expect(member.isOwner).toBe(true);
     // The select must ask for the column, or the flag above could never be true.
-    expect((calls[0][1] as unknown[])[0]).toContain('is_owner');
+    expect(calls[0][1][0]).toContain('is_owner');
   });
 
   it('carries the photo key through, and null when the person has no photo', async () => {

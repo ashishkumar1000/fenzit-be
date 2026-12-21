@@ -277,6 +277,29 @@ function baseFixtures(): Parameters<typeof pgStub>[0] {
 }
 
 describe('fetchAttendanceReportData (21-2)', () => {
+  it('resolves a disabled employee name from history instead of falling back to the raw id', async () => {
+    const pg = pgStub(baseFixtures());
+    const supa = supabaseStub({
+      tenants: [{ company_name: 'Acme Services' }],
+      memberships: [
+        memberRow(E1, { name: 'Asha Disabled', disabled: true }),
+        memberRow(E2, { name: 'Bimal' }),
+      ] as unknown as PgRow[],
+      attendance_enrolments: [{ employee_id: E1 }, { employee_id: E2 }],
+      attendance_attempts: [],
+    });
+
+    const data = await fetchAttendanceReportData(
+      makeCtx({ supabase: supa.client, pg: pg.client }),
+    );
+
+    expect(data.employees.map((e) => e.name)).toEqual([
+      'Asha Disabled',
+      'Bimal',
+    ]);
+    expect(data.exceptions.every((e) => e.employeeName !== E1)).toBe(true);
+  });
+
   it('aggregates the grid through the shared reader: summaries, offices, register, names', async () => {
     const pg = pgStub(baseFixtures());
     const supa = supabaseStub({
@@ -430,7 +453,11 @@ describe('fetchAttendanceReportData (21-2)', () => {
         makeCtx({ supabase: supa.client, pg: pg.client, maxRows: 5 }), // 2 × 3 = 6 > 5
       ),
     ).rejects.toMatchObject({
-      response: { error_code: ErrorCode.REPORT_TOO_LARGE },
+      response: {
+        error_code: ErrorCode.REPORT_TOO_LARGE,
+        message:
+          'That report is too large. Choose a shorter date range or fewer employees.',
+      },
     });
     // The guard ran before the grid: the reader never issued its reads.
     expect(pg.queries.some((q) => q.includes('attendance_records'))).toBe(

@@ -84,6 +84,7 @@ function presentRow(workDate: string): DayGridRow {
 }
 
 type TxOptions = {
+  today?: string;
   weeklyOffOverrides?: Array<Record<string, unknown>>;
   weeklyOffDefaults?: Array<Record<string, unknown>>;
   holidays?: Array<Record<string, unknown>>;
@@ -95,7 +96,10 @@ function txOver(opts: TxOptions = {}) {
   const query = jest.fn((sql: string, params: unknown[] = []) => {
     queries.push({ sql, params });
     if (sql.includes('attendance_today'))
-      return Promise.resolve({ rows: [{ today: TODAY }], rowCount: 1 });
+      return Promise.resolve({
+        rows: [{ today: opts.today ?? TODAY }],
+        rowCount: 1,
+      });
     if (sql.includes('from public.attendance_weekly_off_overrides'))
       return Promise.resolve({
         rows: opts.weeklyOffOverrides ?? [],
@@ -266,6 +270,25 @@ describe('MonthlyService.forMe', () => {
       q.sql.includes('from public.attendance_weekly_off_defaults'),
     );
     expect(defaultsQuery?.params).toEqual([TENANT, TODAY]);
+  });
+
+  it('clamps the two-year holiday window end on a leap day', async () => {
+    mockGrid.mockResolvedValue([]);
+    const { tx, queries } = txOver({
+      today: '2028-02-29',
+      weeklyOffDefaults: [{ valid: '[2026-01-01,)', days: [5] }],
+      holidays: [],
+    });
+    const result = await serviceOver(tx).forMe(
+      tech,
+      '2028-02-01',
+      '2028-02-29',
+    );
+    expect(result.today).toBe('2028-02-29');
+    const holidayQuery = queries.find((q) =>
+      q.sql.includes('from public.holidays h'),
+    );
+    expect(holidayQuery?.params).toEqual([TENANT, '2028-02-29', '2030-02-28']);
   });
 
   it('short-circuits the assignments read when there are no holidays in the window', async () => {

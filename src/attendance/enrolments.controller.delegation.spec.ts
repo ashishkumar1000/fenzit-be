@@ -27,12 +27,14 @@ describe('EnrolmentsController (story 15-7)', () => {
   }
 
   describe('delegation', () => {
-    it('listEnrolments passes the user', async () => {
+    it('listEnrolments passes the user and includeHistory flag', async () => {
       const listEnrolments = jest.fn().mockResolvedValue([]);
       const controller = controllerWith({ listEnrolments });
 
       await expect(controller.listEnrolments(user)).resolves.toEqual([]);
-      expect(listEnrolments).toHaveBeenCalledWith(user);
+      expect(listEnrolments).toHaveBeenCalledWith(user, false);
+      await controller.listEnrolments(user, 'true');
+      expect(listEnrolments).toHaveBeenLastCalledWith(user, true);
     });
 
     it('setEnrolment passes the user, validated employee id and dto', async () => {

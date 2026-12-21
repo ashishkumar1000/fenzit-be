@@ -1,4 +1,7 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ErrorCode } from '../../common/enums/error-code.enum';
 import {
@@ -100,8 +103,8 @@ export const attendanceReportDefinition: ReportDefinition = {
       .eq('tenant_id', tenantId)
       .maybeSingle<{ enabled: boolean; setup_completed_at: string | null }>();
     if (settingsError) {
-      throw new BadRequestException({
-        error_code: ErrorCode.VALIDATION_ERROR,
+      throw new InternalServerErrorException({
+        error_code: ErrorCode.INTERNAL_SERVER_ERROR,
         message: 'Failed to verify the attendance module',
       });
     }
@@ -121,8 +124,8 @@ export const attendanceReportDefinition: ReportDefinition = {
         .eq('tenant_id', tenantId)
         .in('id', params.office_ids);
       if (officesError) {
-        throw new BadRequestException({
-          error_code: ErrorCode.VALIDATION_ERROR,
+        throw new InternalServerErrorException({
+          error_code: ErrorCode.INTERNAL_SERVER_ERROR,
           message: 'Failed to verify the selected offices',
         });
       }
@@ -142,8 +145,8 @@ export const attendanceReportDefinition: ReportDefinition = {
         .eq('tenant_id', tenantId)
         .in('employee_id', params.technician_ids);
       if (enrolmentsError) {
-        throw new BadRequestException({
-          error_code: ErrorCode.VALIDATION_ERROR,
+        throw new InternalServerErrorException({
+          error_code: ErrorCode.INTERNAL_SERVER_ERROR,
           message: 'Failed to verify the selected employees',
         });
       }

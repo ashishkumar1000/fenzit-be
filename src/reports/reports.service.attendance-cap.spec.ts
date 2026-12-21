@@ -35,7 +35,10 @@ function emptyModuleChain() {
   return builder;
 }
 
-function makeService(ids: string[]) {
+function makeService(
+  ids: string[],
+  memberRows = ids.map((id) => memberRow(id)),
+) {
   const inserted: unknown[] = [];
   const single = jest.fn().mockResolvedValue({
     data: {
@@ -50,7 +53,7 @@ function makeService(ids: string[]) {
     return { select: jest.fn(() => ({ single })) };
   });
   const members = membersTable({
-    data: ids.map((id) => memberRow(id)),
+    data: memberRows,
     error: null,
   });
   const settings = {
@@ -92,7 +95,14 @@ function makeService(ids: string[]) {
     new ReportRegistry(),
     { get: jest.fn() } as unknown as ConfigService,
   );
-  return { service, factory, from, insert, inserted };
+  return {
+    service,
+    factory,
+    from,
+    insert,
+    inserted,
+    memberFilters: members.filters,
+  };
 }
 
 describe('ReportsService.createReport — attendance 200-employee cap', () => {
@@ -139,6 +149,118 @@ describe('ReportsService.createReport — attendance 200-employee cap', () => {
     });
     expect(factory.createAdmin).not.toHaveBeenCalled();
     expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('accepts tracked non-employee members and disabled accounts for an attendance report and requests owner exclusion', async () => {
+    const adminId = idFor(1);
+    const viewerId = idFor(2);
+    const disabledId = idFor(3);
+    const { service, inserted, memberFilters } = makeService(
+      [],
+      [
+        memberRow(adminId, { role: Role.COMPANY_ADMIN }),
+        memberRow(viewerId, { role: Role.VIEWER }),
+        memberRow(disabledId, { disabled: true }),
+      ],
+    );
+
+    const result = await service.createReport(OWNER, {
+      ...RANGE,
+      reportType: ATTENDANCE_REPORT_TYPE,
+      technicianIds: [adminId, viewerId, disabledId],
+    });
+
+    expect(result.id).toBe(REQUEST_ID);
+    expect(inserted).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({
+          technician_ids: [adminId, viewerId, disabledId],
+        }),
+      }),
+    ]);
+    expect(memberFilters).toEqual(
+      expect.arrayContaining([
+        ['eq', 'tenant_id', 'tenant-uuid'],
+        ['eq', 'is_owner', false],
+        ['in', 'user_id', [adminId, viewerId, disabledId]],
+      ]),
+    );
+    expect(memberFilters).not.toContainEqual(['eq', 'role', Role.EMPLOYEE]);
+    expect(memberFilters).not.toContainEqual(['neq', 'status', 'removed']);
+  });
+
+  it('rejects an attendance selection that resolves to no eligible member (owner-only or unknown id)', async () => {
+    const ownerLikeId = idFor(1);
+    const { service, insert, memberFilters } = makeService([], []);
+
+    const error = await service
+      .createReport(OWNER, {
+        ...RANGE,
+        reportType: ATTENDANCE_REPORT_TYPE,
+        technicianIds: [ownerLikeId],
+      })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toEqual({
+      error_code: ErrorCode.VALIDATION_ERROR,
+      message: 'technicianIds must all be technicians of your company',
+    });
+    expect(memberFilters).toContainEqual(['eq', 'is_owner', false]);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a disabled account for the job activity report (employee filter keeps the old default)', async () => {
+    const disabledId = idFor(1);
+    const { service, insert } = makeService(
+      [],
+      [memberRow(disabledId, { role: Role.EMPLOYEE, disabled: true })],
+    );
+
+    const error = await service
+      .createReport(OWNER, {
+        startDate: '2026-08-01',
+        endDate: '2026-08-07',
+        reportType: 'technician_job_activity',
+        technicianIds: [disabledId],
+      })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toEqual({
+      error_code: ErrorCode.VALIDATION_ERROR,
+      message: 'technicianIds must all be technicians of your company',
+    });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('keeps the employee-role filter for the job activity report', async () => {
+    const employeeId = idFor(1);
+    const { service, inserted, memberFilters } = makeService(
+      [],
+      [memberRow(employeeId, { role: Role.EMPLOYEE })],
+    );
+
+    await service.createReport(OWNER, {
+      startDate: '2026-08-01',
+      endDate: '2026-08-07',
+      reportType: 'technician_job_activity',
+      technicianIds: [employeeId],
+    });
+
+    expect(memberFilters).toEqual(
+      expect.arrayContaining([
+        ['eq', 'role', Role.EMPLOYEE],
+        ['in', 'user_id', [employeeId]],
+      ]),
+    );
+    expect(memberFilters).not.toContainEqual(['eq', 'is_owner', false]);
+    expect(inserted).toEqual([
+      expect.objectContaining({
+        report_type: 'technician_job_activity',
+        params: expect.objectContaining({ technician_ids: [employeeId] }),
+      }),
+    ]);
   });
 
   it('accepts 201 submitted ids when they dedupe to 200 unique technicians', async () => {

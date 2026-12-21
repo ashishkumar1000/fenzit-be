@@ -74,8 +74,14 @@ export class EnrolmentsController {
     status: 404,
     description: 'ATTENDANCE_TENANT_NOT_FOUND — stale/unknown tenant',
   })
-  listEnrolments(@CurrentUser() user: RequestUser) {
-    return this.enrolmentsService.listEnrolments(user);
+  listEnrolments(
+    @CurrentUser() user: RequestUser,
+    @Query('includeHistory') includeHistory?: string,
+  ) {
+    return this.enrolmentsService.listEnrolments(
+      user,
+      includeHistory === 'true',
+    );
   }
 
   @Put(':employeeId')

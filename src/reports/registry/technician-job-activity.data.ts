@@ -227,6 +227,8 @@ async function fetchTechnicianNames(
       members = await listCompanyMembers(supabase, tenantId, {
         userIds: chunk,
         includeRemoved: true,
+        // A disabled account still owns its past jobs — keep its name/code.
+        includeDisabled: true,
       });
     } catch (error) {
       throw new Error(

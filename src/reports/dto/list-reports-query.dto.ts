@@ -12,4 +12,13 @@ export class ListReportsQueryDto {
   @IsString()
   @MaxLength(512)
   cursor?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter history to one report type (registry id)',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(64)
+  reportType?: string;
 }

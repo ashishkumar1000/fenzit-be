@@ -90,6 +90,7 @@ export class EnrolmentsService {
    */
   async listEnrolments(
     user: RequestUser,
+    includeHistory = false,
   ): Promise<EnrolmentOverviewResponse[]> {
     const tenantId = requireTenant(user);
     const admin = this.supabaseClientFactory.createAdmin();
@@ -99,6 +100,10 @@ export class EnrolmentsService {
       members = await listCompanyMembers(admin, tenantId, {
         withJobSettings: false,
         excludeOwner: true,
+        // Report scoping needs history-only rows too (disabled/removed).
+        ...(includeHistory
+          ? { includeRemoved: true, includeDisabled: true }
+          : {}),
       });
     } catch (error) {
       this.logger.error('Failed to list tenant technicians:', { error });

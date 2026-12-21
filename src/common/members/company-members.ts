@@ -46,6 +46,8 @@ export interface CompanyMemberFilter {
   userIds?: string[];
   /** Include `removed` members (history views). Default: false. */
   includeRemoved?: boolean;
+  /** Include disabled accounts (history reads that must still show names). Default: false. */
+  includeDisabled?: boolean;
   withSkills?: boolean;
   /**
    * Resolve each member's `createJobs` from the employee-app module view.
@@ -131,7 +133,11 @@ export async function listCompanyMembers(
   // are left out of every member read. A membership with no identity row is
   // skipped: there is no name or phone to show.
   return rows
-    .filter((row) => row.users !== null && !row.users.disabled)
+    .filter(
+      (row) =>
+        row.users !== null &&
+        (filter.includeDisabled === true || !row.users.disabled),
+    )
     .map((row) => ({
       membershipId: row.id,
       userId: row.user_id,

@@ -23,6 +23,7 @@ import { isPayslipParams, isRangeParams } from './registry/report-definition';
 import { StorageService } from '../storage/storage.service';
 import { ReportRegistry } from './registry/report-registry';
 import { TECHNICIAN_JOB_ACTIVITY_TYPE } from './registry/technician-job-activity.definition';
+import { ATTENDANCE_REPORT_TYPE } from './registry/attendance.definition';
 import { ReportRequestStatus } from './enums/report-status.enum';
 import {
   CreateReportResponse,
@@ -98,6 +99,7 @@ export class ReportsService {
       user.tenantId,
       dto.technicianIds,
       definition.maxTechnicianIds ?? MAX_TECHNICIANS_PER_REPORT,
+      definition.type === ATTENDANCE_REPORT_TYPE,
     );
     // Plain INSERT — the in-flight cap is enforced declaratively by the
     // report_requests guard trigger (PT429), so a plain write cannot race
@@ -252,15 +254,30 @@ export class ReportsService {
       });
     }
 
+    const reportType = query.reportType?.trim();
+    if (query.reportType !== undefined) {
+      // Registry owns the valid ids and answers 400 VALIDATION_ERROR; a DTO
+      // decorator cannot inject the registry (shape/too-long stays 422).
+      this.registry.getOrThrow(reportType ?? '');
+    }
+
     const admin = this.supabaseClientFactory.createAdmin();
     let qb = admin
       .from('report_requests')
       .select('*')
       .eq('tenant_id', user.tenantId);
+    if (reportType !== undefined && reportType !== '') {
+      qb = qb.eq('report_type', reportType);
+    }
 
-    // Keyset pagination, newest first (created_at desc, id tiebreaker).
+    // Keyset pagination, newest first (created_at desc, id tiebreaker). A
+    // filtered list uses its own cursor scope so changing reportType mid-
+    // pagination rejects the stale cursor instead of silently skipping rows.
+    const cursorScope = reportType
+      ? (`reports-list:${reportType}` as const)
+      : REPORTS_CURSOR_SCOPE;
     if (query.cursor) {
-      const c = decodeCursor(query.cursor, REPORTS_CURSOR_SCOPE);
+      const c = decodeCursor(query.cursor, cursorScope);
       qb = qb.or(
         `created_at.lt.${c.createdAt},and(created_at.eq.${c.createdAt},id.lt.${c.id})`,
       );
@@ -285,7 +302,7 @@ export class ReportsService {
     const last = pageRows[pageRows.length - 1];
     const nextCursor =
       hasMore && last
-        ? encodeCursor(last.id, last.created_at, REPORTS_CURSOR_SCOPE)
+        ? encodeCursor(last.id, last.created_at, cursorScope)
         : null;
 
     return new PaginatedResponse(
@@ -402,6 +419,7 @@ export class ReportsService {
     tenantId: string,
     technicianIds: string[] | null | undefined,
     maxIds: number,
+    attendanceReport = false,
   ): Promise<string[]> {
     const requested = [...new Set(technicianIds ?? [])];
     if (requested.length === 0) {
@@ -430,11 +448,24 @@ export class ReportsService {
     let members: Awaited<ReturnType<typeof listCompanyMembers>>;
     try {
       // Reports may cover a removed employee's past work, so history is kept.
-      members = await listCompanyMembers(admin, tenantId, {
-        role: Role.EMPLOYEE,
-        userIds: requested,
-        includeRemoved: true,
-      });
+      // Attendance may enrol non-owner admins/viewers and disabled accounts:
+      // membership only proves tenant scope, validateAccess proves enrolment.
+      members = await listCompanyMembers(
+        admin,
+        tenantId,
+        attendanceReport
+          ? {
+              userIds: requested,
+              includeRemoved: true,
+              includeDisabled: true,
+              excludeOwner: true,
+            }
+          : {
+              role: Role.EMPLOYEE,
+              userIds: requested,
+              includeRemoved: true,
+            },
+      );
     } catch (error) {
       this.logger.error('Failed to validate report technicians:', { error });
       throw new InternalServerErrorException({

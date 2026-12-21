@@ -210,7 +210,9 @@ export function computeAttendanceExceptions(
 ): AttendanceException[] {
   const byEmployee = new Map<string, DayGridRow[]>();
   for (const row of rows) {
-    if (!row.ctx.tracked) continue;
+    // Keep untracked rows in the grouping: they emit nothing themselves but
+    // must break an absence streak (an untracked gap is not a consecutive
+    // expected day).
     const list = byEmployee.get(row.employeeId) ?? [];
     list.push(row);
     byEmployee.set(row.employeeId, list);
@@ -225,7 +227,7 @@ export function computeAttendanceExceptions(
 
     // Unacknowledged fake-location attempts — the fraud alarm.
     const fakeDates = sorted
-      .filter((r) => r.hasUnackMockedAttempt)
+      .filter((r) => r.ctx.tracked && r.hasUnackMockedAttempt)
       .map((r) => r.workDate);
     if (fakeDates.length > 0) {
       out.push({
@@ -239,7 +241,11 @@ export function computeAttendanceExceptions(
 
     // Missing check-outs — payroll blockers.
     const missingDates = sorted
-      .filter((r) => attendanceOutcome(r).markers.includes('checkout_missing'))
+      .filter(
+        (r) =>
+          r.ctx.tracked &&
+          attendanceOutcome(r).markers.includes('checkout_missing'),
+      )
       .map((r) => r.workDate);
     if (missingDates.length > 0) {
       out.push({
@@ -266,7 +272,9 @@ export function computeAttendanceExceptions(
       streak = [];
     };
     for (const row of sorted) {
-      if (attendanceOutcome(row).status === 'absent') {
+      if (!row.ctx.tracked) {
+        flushStreak();
+      } else if (attendanceOutcome(row).status === 'absent') {
         streak.push(row.workDate);
       } else {
         flushStreak();
@@ -276,7 +284,7 @@ export function computeAttendanceExceptions(
 
     // Repeat lateness (≥ 3 late days in range).
     const lateDates = sorted
-      .filter((r) => attendanceOutcome(r).isLate)
+      .filter((r) => r.ctx.tracked && attendanceOutcome(r).isLate)
       .map((r) => r.workDate);
     if (lateDates.length >= 3) {
       out.push({
@@ -290,7 +298,7 @@ export function computeAttendanceExceptions(
 
     // Corrections applied — informational.
     const correctedDates = sorted
-      .filter((r) => r.override)
+      .filter((r) => r.ctx.tracked && r.override)
       .map((r) => r.workDate);
     if (correctedDates.length > 0) {
       out.push({

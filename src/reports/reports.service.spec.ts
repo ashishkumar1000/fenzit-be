@@ -977,6 +977,7 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
       expect(from).toHaveBeenCalledWith('report_requests');
       expect(qb.select).toHaveBeenCalledWith('*');
       expect(qb.eq).toHaveBeenCalledWith('tenant_id', TENANT);
+      expect(qb.eq).not.toHaveBeenCalledWith('report_type', expect.anything());
       expect(qb.or).not.toHaveBeenCalled();
       expect(qb.order).toHaveBeenCalledWith('created_at', {
         ascending: false,
@@ -1039,6 +1040,68 @@ describe('ReportsService — story 12-2 (createReport / listReports / getReportS
       expect(qb.eq).toHaveBeenCalledWith('tenant_id', TENANT);
       expect(result.data[0].technicianCount).toBeNull();
     });
+
+    it('filters by a valid reportType through the registry and tenant query', async () => {
+      const { qb } = mockListAdmin({ data: [], error: null });
+
+      await service.listReports(ownerUser, { reportType: 'attendance_report' });
+
+      expect(qb.eq).toHaveBeenCalledWith('tenant_id', TENANT);
+      expect(qb.eq).toHaveBeenCalledWith('report_type', 'attendance_report');
+    });
+
+    it('trims reportType before validating and filtering', async () => {
+      const { qb } = mockListAdmin({ data: [], error: null });
+
+      await service.listReports(ownerUser, {
+        reportType: '  attendance_report  ',
+      });
+
+      expect(qb.eq).toHaveBeenCalledWith('report_type', 'attendance_report');
+    });
+
+    it('binds a filtered cursor to its reportType scope and rejects a cross-filter cursor', async () => {
+      const { qb } = mockListAdmin({ data: [], error: null });
+      const scoped = encodeCursor(
+        '00000000-0000-4000-8000-000000000099',
+        '2026-09-01T10:00:00Z',
+        'reports-list:attendance_report',
+      );
+
+      await service.listReports(ownerUser, {
+        cursor: scoped,
+        reportType: 'attendance_report',
+      });
+      expect(qb.or).toHaveBeenCalledWith(
+        'created_at.lt.2026-09-01T10:00:00Z,and(created_at.eq.2026-09-01T10:00:00Z,id.lt.00000000-0000-4000-8000-000000000099)',
+      );
+
+      const unfiltered = encodeCursor(
+        '00000000-0000-4000-8000-000000000099',
+        '2026-09-01T10:00:00Z',
+        'reports-list',
+      );
+      await expectErrorCode(
+        service.listReports(ownerUser, {
+          cursor: unfiltered,
+          reportType: 'attendance_report',
+        }),
+        400,
+        ErrorCode.VALIDATION_ERROR,
+      );
+    });
+
+    it.each(['bogus_report', '   '])(
+      'rejects an unknown or blank reportType with 400 VALIDATION_ERROR: %p',
+      async (reportType) => {
+        await expectErrorCode(
+          service.listReports(ownerUser, { reportType }),
+          400,
+          ErrorCode.VALIDATION_ERROR,
+        );
+        expect(supabaseClientFactory.createAdmin).not.toHaveBeenCalled();
+      },
+    );
 
     it('mints a reports-list cursor from the 20th row when a lookahead row exists', async () => {
       const rows = Array.from({ length: 21 }, (_, i) => listRow(i));
